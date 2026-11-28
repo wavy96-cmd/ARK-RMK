@@ -96,6 +96,7 @@ interface MemoryManagerPanelProps {
   onUpdateMemory: (
     updater: (prev: MemoryManagerConfig) => MemoryManagerConfig,
   ) => void;
+  onAfterManualClockSave?: (nextClock: StoryClockState) => void;
   onExtractMemories: (turnIndex: number) => void;
   onExtractStates: (turnIndex: number) => void;
   onRunRollingSummary: (forceAllOlder?: boolean) => void;
@@ -117,6 +118,7 @@ export function MemoryManagerPanel({
   onNavigate,
   onJumpToPage,
   onUpdateMemory,
+  onAfterManualClockSave,
   onExtractMemories,
   onExtractStates,
   onRunRollingSummary,
@@ -263,6 +265,14 @@ export function MemoryManagerPanel({
     const deltaMinutes =
       clockToEpochMinutes(clean) - clockToEpochMinutes(currentClock);
 
+    const finalSavedClock: StoryClockState =
+      deltaMinutes > 0
+        ? {
+            ...clean,
+            lastDeltaMinutes: deltaMinutes,
+          }
+        : clean;
+
     onUpdateMemory((prev) => {
       const nextCultivation =
         deltaMinutes > 0 && prev.cultivation?.enabled
@@ -272,16 +282,11 @@ export function MemoryManagerPanel({
           : prev.cultivation;
       return {
         ...prev,
-        storyClock:
-          deltaMinutes > 0
-            ? {
-                ...clean,
-                lastDeltaMinutes: deltaMinutes,
-              }
-            : clean,
+        storyClock: finalSavedClock,
         ...(nextCultivation ? { cultivation: nextCultivation } : {}),
       };
     });
+    onAfterManualClockSave?.(finalSavedClock);
     setEditingClock(false);
   };
 

@@ -573,7 +573,7 @@ export function formatInGameRelativeTime(options: {
   return 'Vừa xong';
 }
 
-function stripThinkingForTimeScan(raw: string): string {
+function stripThinkingPreserveLines(raw: string): string {
   const safeRaw = String(raw ?? '');
   if (!safeRaw) return '';
   let text = String(splitNarrativeAndMeta(safeRaw, false).mainText ?? '');
@@ -581,11 +581,141 @@ function stripThinkingForTimeScan(raw: string): string {
     text = safeRaw
       .replace(
         /<(?:thinking|thought|reasoning|analysis|plan|outline|draft|scratchpad|cot|preset|system|meta)\b[^>]*>[\s\S]*?<\/(?:thinking|thought|reasoning|analysis|plan|outline|draft|scratchpad|cot|preset|system|meta)\s*>/gi,
-        ' ',
+        '\n',
       )
       .replace(/<\/?[a-zA-Z][\w-]*[^>]*>/g, ' ');
   }
-  return String(text ?? '').replace(/\s+/g, ' ').trim();
+  return String(text ?? '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+}
+
+function stripThinkingForTimeScan(raw: string): string {
+  return stripThinkingPreserveLines(raw).replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Removes quoted dialogue and em-dash dialogue lines so spoken plans, schedules,
+ * or memories inside dialogue are never misread as elapsed narrative time.
+ */
+function stripQuotedDialogue(rawWithLines: string): string {
+  if (!rawWithLines) return '';
+  const noQuotes = rawWithLines
+    .replace(/"[^"\n]{1,1200}"/g, ' ')
+    .replace(/“[^”\n]{1,1200}”/g, ' ')
+    .replace(/«[^»\n]{1,1200}»/g, ' ')
+    .replace(/「[^」\n]{1,1200}」/g, ' ')
+    .replace(/『[^』\n]{1,1200}』/g, ' ');
+  return noQuotes
+    .split('\n')
+    .filter((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return false;
+      // Drop standalone dialogue lines starting with dash or quotation mark
+      if (/^(?:[—–-]\s+|["“«「『])/.test(trimmed)) return false;
+      return true;
+    })
+    .join('\n');
+}
+
+const PLAN_FUTURE_OR_FLASHBACK_CLAUSE_RE =
+  /\b(?:dự\s*định|kế\s*hoạch|lên\s*lịch|dự\s*kiến|mục\s*tiêu|hứa\s*hẹn|hẹn\s*(?:nhau|gặp|sáng|trưa|chiều|tối|đêm|ngày|mai|tuần|tháng)|sắp\s*(?:tới|ra\s*mắt|phát\s*hành|diễn|có|vào|sang|đến)|chờ\s*(?:đến|tới)|đợi\s*(?:đến|tới)|tới\s*tận|đến\s*tận|cuối\s*năm\s*nay|đầu\s*năm\s*sau|giữa\s*năm\s*sau|cuối\s*năm\s*sau|năm\s*sau|tháng\s*sau|tuần\s*sau|tháng\s*\d{1,2}\s*(?:tới|sau|năm\s*nay|năm\s*sau)|cuối\s*tháng(?:\s*\d{1,2})?|đầu\s*tháng\s*(?:tới|sau)|giữa\s*tháng\s*(?:tới|sau)|mùa\s*(?:xuân|hạ|hè|thu|đông)\s*(?:tới|sau|năm\s*nay|năm\s*sau|năm\s*ngoái)|ngày\s*mai\s*(?:sẽ|có|đi|họp|gặp|bay|diễn|quay)|hôm\s*sau\s*(?:sẽ|có|đi|họp|gặp|bay|diễn|quay)|sẽ\s*(?:diễn|ra\s*mắt|phát\s*hành|bay|gặp|họp|tới|đến|có|làm|đi|về|sang|khởi\s*quay|tổ\s*chức)|ra\s*mắt\s*vào|phát\s*hành\s*vào|khởi\s*chiếu\s*vào|lịch\s*(?:trình|diễn|quay|họp|bay|làm\s*việc)|deadline|hồi\s*tưởng|nhớ\s*lại|nhớ\s*về|ký\s*ức|kỷ\s*niệm|năm\s*ngoái|tháng\s*trước|tuần\s*trước|hôm\s*qua|ngày\s*hôm\s*qua|hồi\s*đó|ngày\s*xưa|trước\s*đây|từng\s*(?:là|có|ở|gặp|đến|diễn|ra\s*mắt)|trong\s*đầu\s*(?:nghĩ|chợt|vẫn)|thầm\s*nghĩ|tự\s*nhủ|suy\s*nghĩ|nghĩ\s*thầm|nhẩm\s*tính|tưởng\s*tượng|ước\s*tính|bàn\s*(?:về|bạc|chuyện|kế\s*hoạch)|thảo\s*luận\s*(?:về|kế\s*hoạch|lịch)|release\s*(?:date|in)|scheduled\s*for|plan(?:ning)?\s*to|next\s*(?:week|month|year)|by\s*the\s*end\s*of\s*the\s*year|flashback|last\s*(?:year|month|week)|yesterday|years?\s*ago|months?\s*ago|weeks?\s*ago|days?\s*ago)\b/i;
+
+/**
+ * Strips dialogue, character thoughts, future plans/schedules, and flashbacks from story prose
+ * so only factual present-turn narration remains for time-progression scanning.
+ */
+function stripDialoguePlansAndFlashbacksForTimeScan(raw: string): string {
+  const withLines = stripThinkingPreserveLines(raw);
+  if (!withLines) return '';
+  // 1. Strip quoted speech and dash-dialogue lines
+  let cleaned = stripQuotedDialogue(withLines);
+  // 2. Strip italicized internal thoughts (*...*) when they mention time/plans/memories
+  cleaned = cleaned.replace(/\*[^*\n]{2,500}\*/g, (seg) =>
+    PLAN_FUTURE_OR_FLASHBACK_CLAUSE_RE.test(seg) ? ' ' : seg,
+  );
+  // 3. Filter out sentences/clauses discussing future plans, schedules, thoughts, or flashbacks
+  const keptClauses: string[] = [];
+  for (const rawClause of cleaned.split(/(?<=[.!?\n;])|\n+/)) {
+    const clause = rawClause.trim();
+    if (!clause) continue;
+    if (PLAN_FUTURE_OR_FLASHBACK_CLAUSE_RE.test(clause)) {
+      continue;
+    }
+    keptClauses.push(clause);
+  }
+  return keptClauses.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+const NUM_PATTERN =
+  '(\\d+(?:[.,]\\d+)?|một vài|mười lăm|mười hai|hai mươi|ba mươi|bốn mươi lăm|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|vài|nửa|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|few|several|half)';
+
+const USER_EXPLICIT_SKIP_VERB_RE =
+  /(?:tua\s*(?:thời\s*gian|nhanh|đến|tới|sang|qua)|nhảy\s*(?:thời\s*gian|cóc|đến|tới|sang)|bỏ\s*qua\s*(?:thời\s*gian|đến|tới|sang)?|chuyển\s*(?:nhanh\s*)?(?:đến|tới|sang)\s*(?:ngày|tháng|năm|tuần|sáng|trưa|chiều|tối|đêm|hôm\s*sau)|time\s*skip|timeskip|skip\s*(?:to|ahead|forward)|fast[\s-]*forward)/i;
+
+/**
+ * Returns true ONLY when the player's own command (outside spoken dialogue & future plans)
+ * explicitly instructs a multi-day / week / month / year time skip or jumps to a specific calendar date.
+ */
+export function hasExplicitUserMultiDaySkipCommand(userText: string): boolean {
+  const cleanAction = stripDialoguePlansAndFlashbacksForTimeScan(userText || '');
+  if (!cleanAction) return false;
+
+  const multiUnitRe = new RegExp(
+    `\\b${NUM_PATTERN}\\s+(?:năm|years?|tháng|months?|tuần|weeks?)\\s+(?:sau|trôi qua|kế tiếp|later)\\b`,
+    'i',
+  );
+  if (multiUnitRe.test(cleanAction)) return true;
+
+  const multiDayRe = new RegExp(
+    `\\b${NUM_PATTERN}\\s+(?:ngày|hôm|days?)\\s+(?:sau|trôi qua|kế tiếp|later)\\b`,
+    'i',
+  );
+  const dm = multiDayRe.exec(cleanAction);
+  if (dm) {
+    const val = parseNumericToken(dm[1]);
+    if (val && val > 1) return true;
+  }
+
+  // Player explicitly commands skipping to a specific calendar date (e.g. "tua đến ngày 20/8", "chuyển sang 15/12/2025")
+  if (USER_EXPLICIT_SKIP_VERB_RE.test(cleanAction)) {
+    if (
+      /(?:ngày|ngay)\s*\d{1,2}\s*(?:tháng|thang|\/|-)\s*\d{1,2}|\b\d{1,2}[/-]\d{1,2}[/-]\d{4}\b|\b\d{4}-\d{1,2}-\d{1,2}\b|(?:tháng|thang)\s*\d{1,2}\s*(?:năm|nam)\s*\d{4}/i.test(
+        cleanAction,
+      )
+    ) {
+      return true;
+    }
+    if (/\b(?:tuần|tháng|năm|nhiều ngày|vài ngày)\b/i.test(cleanAction)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Returns true when the player explicitly instructs ANY time skip (including going to sleep / next morning).
+ */
+export function hasExplicitUserTimeSkipCommand(userText: string): boolean {
+  const cleanAction = stripDialoguePlansAndFlashbacksForTimeScan(userText || '');
+  if (!cleanAction) return false;
+  if (hasExplicitUserMultiDaySkipCommand(cleanAction)) return true;
+  if (USER_EXPLICIT_SKIP_VERB_RE.test(cleanAction)) return true;
+  if (
+    /\b(?:đi\s*ngủ|ngủ\s*qua\s*đêm|qua\s*một\s*đêm|ngủ\s*đến\s*sáng|ngủ\s*tới\s*sáng|lên\s*giường\s*ngủ|tắt\s*đèn\s*đi\s*ngủ|sáng\s*hôm\s*sau|ngày\s*hôm\s*sau|trưa\s*hôm\s*sau|chiều\s*hôm\s*sau|tối\s*hôm\s*sau|đêm\s*hôm\s*sau|hôm\s*kế\s*tiếp|ngày\s*kế\s*tiếp|the\s*next\s*(?:morning|afternoon|evening|night|day)|next\s*(?:morning|day))\b/i.test(
+      cleanAction,
+    )
+  ) {
+    return true;
+  }
+  const day1Re = new RegExp(
+    `\\b${NUM_PATTERN}\\s+(?:ngày|hôm|days?|tiếng|giờ|hours?)\\s*(?:rưỡi|ruoi)?\\s*(?:sau|trôi qua|kế tiếp|later)\\b`,
+    'i',
+  );
+  if (day1Re.test(cleanAction)) return true;
+  return false;
 }
 
 function parseNumericToken(token: string): number | null {
@@ -773,31 +903,59 @@ interface ExplicitSkipResult {
   nextClock: StoryClockState;
   deltaMinutes: number;
   reason: string;
+  isOvernight?: boolean;
+  isPlayerCommand?: boolean;
+}
+
+function resolveNextDayTargetTime(periodHint: string): {
+  targetHour: number;
+  targetMinute: number;
+} {
+  let targetHour = 8;
+  let targetMinute = 0;
+  if (/rạng sáng/.test(periodHint)) {
+    targetHour = 5;
+    targetMinute = 30;
+  } else if (/sáng|morning/.test(periodHint)) {
+    targetHour = 8;
+    targetMinute = 0;
+  } else if (/trưa/.test(periodHint)) {
+    targetHour = 12;
+    targetMinute = 0;
+  } else if (/chiều|afternoon/.test(periodHint)) {
+    targetHour = 14;
+    targetMinute = 30;
+  } else if (/tối|evening/.test(periodHint)) {
+    targetHour = 19;
+    targetMinute = 30;
+  } else if (/đêm|night/.test(periodHint)) {
+    targetHour = 22;
+    targetMinute = 0;
+  }
+  return { targetHour, targetMinute };
 }
 
 function detectExplicitTimeSkip(
   baseClock: StoryClockState,
-  userText: string,
-  storyText: string,
+  rawUserText: string,
+  rawStoryText: string,
 ): ExplicitSkipResult | null {
-  const sources = [
-    { text: userText, label: 'lượt gọi' },
-    { text: storyText, label: 'diễn biến' },
-  ];
+  // Strip dialogue, thoughts, future plans, and flashbacks BEFORE scanning either userText or storyText!
+  const cleanUserAction = stripDialoguePlansAndFlashbacksForTimeScan(rawUserText);
+  const cleanStoryNarration = stripDialoguePlansAndFlashbacksForTimeScan(rawStoryText);
 
-  const numPattern =
-    '(\\d+(?:[.,]\\d+)?|một vài|mười lăm|mười hai|hai mươi|ba mươi|bốn mươi lăm|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|vài|nửa|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|few|several|half)';
-
-  for (const src of sources) {
-    const t = src.text;
-    if (!t) continue;
-
-    // 1. Years skip
+  // =========================================================================
+  // PART A: PLAYER-ONLY MULTI-DAY / WEEK / MONTH / YEAR SKIPS
+  // Strictly forbidden from triggering on AI narrative prose alone!
+  // Also NEVER match "nữa" (e.g. "3 tháng nữa ra album" is a future plan, not elapsed time).
+  // =========================================================================
+  if (cleanUserAction) {
+    // 1. Years skip (player command only)
     const yearRe = new RegExp(
-      `\\b${numPattern}\\s+(?:năm|years?)\\s+(?:sau|trôi qua|nữa|kế tiếp|later)\\b`,
+      `\\b${NUM_PATTERN}\\s+(?:năm|years?)\\s+(?:sau|trôi qua|kế tiếp|later)\\b`,
       'i',
     );
-    const ym = yearRe.exec(t);
+    const ym = yearRe.exec(cleanUserAction);
     if (ym) {
       const val = parseNumericToken(ym[1]);
       if (val && val > 0 && val <= 100) {
@@ -812,17 +970,18 @@ function detectExplicitTimeSkip(
         return {
           nextClock,
           deltaMinutes: delta,
-          reason: `Bước nhảy thời gian (${ym[0].trim()})`,
+          reason: `Lệnh tua thời gian (${ym[0].trim()})`,
+          isPlayerCommand: true,
         };
       }
     }
 
-    // 2. Months skip
+    // 2. Months skip (player command only)
     const monthRe = new RegExp(
-      `\\b${numPattern}\\s+(?:tháng|months?)\\s+(?:sau|trôi qua|nữa|kế tiếp|later)\\b`,
+      `\\b${NUM_PATTERN}\\s+(?:tháng|months?)\\s+(?:sau|trôi qua|kế tiếp|later)\\b`,
       'i',
     );
-    const mom = monthRe.exec(t);
+    const mom = monthRe.exec(cleanUserAction);
     if (mom) {
       const val = parseNumericToken(mom[1]);
       if (val && val > 0 && val <= 120) {
@@ -837,17 +996,18 @@ function detectExplicitTimeSkip(
         return {
           nextClock,
           deltaMinutes: delta,
-          reason: `Bước nhảy thời gian (${mom[0].trim()})`,
+          reason: `Lệnh tua thời gian (${mom[0].trim()})`,
+          isPlayerCommand: true,
         };
       }
     }
 
-    // 3. Weeks skip
+    // 3. Weeks skip (player command only)
     const weekRe = new RegExp(
-      `\\b${numPattern}\\s+(?:tuần|weeks?)\\s+(?:sau|trôi qua|nữa|kế tiếp|later)\\b`,
+      `\\b${NUM_PATTERN}\\s+(?:tuần|weeks?)\\s+(?:sau|trôi qua|kế tiếp|later)\\b`,
       'i',
     );
-    const wm = weekRe.exec(t);
+    const wm = weekRe.exec(cleanUserAction);
     if (wm) {
       const val = parseNumericToken(wm[1]);
       if (val && val > 0 && val <= 52) {
@@ -856,17 +1016,18 @@ function detectExplicitTimeSkip(
         return {
           nextClock,
           deltaMinutes: days * 1440,
-          reason: `Bước nhảy thời gian (${wm[0].trim()})`,
+          reason: `Lệnh tua thời gian (${wm[0].trim()})`,
+          isPlayerCommand: true,
         };
       }
     }
 
-    // 4. Days skip ("3 ngày sau", "2 hôm sau", "2 days later")
+    // 4. Days skip (player command only: "3 ngày sau", "2 hôm sau", "1 ngày sau")
     const dayRe = new RegExp(
-      `\\b${numPattern}\\s+(?:ngày|hôm|days?)\\s+(?:sau|trôi qua|nữa|kế tiếp|later)\\b`,
+      `\\b${NUM_PATTERN}\\s+(?:ngày|hôm|days?)\\s+(?:sau|trôi qua|kế tiếp|later)\\b`,
       'i',
     );
-    const dm = dayRe.exec(t);
+    const dm = dayRe.exec(cleanUserAction);
     if (dm) {
       const val = parseNumericToken(dm[1]);
       if (val && val > 0 && val <= 365) {
@@ -875,43 +1036,25 @@ function detectExplicitTimeSkip(
         return {
           nextClock,
           deltaMinutes: days * 1440,
-          reason: `Bước nhảy thời gian (${dm[0].trim()})`,
+          reason: `Lệnh tua thời gian (${dm[0].trim()})`,
+          isPlayerCommand: true,
         };
       }
     }
 
-    // 5. Next day / overnight skip ("sáng hôm sau", "ngày hôm sau", "ngủ qua đêm", "the next morning")
-    const nextDayRe =
-      /\b(?:(rạng sáng|sáng|trưa|chiều|tối|đêm)\s+)?(?:hôm sau|ngày hôm sau|hôm kế tiếp|ngày kế tiếp|the next (?:morning|afternoon|evening|night|day)|next morning|next day|following morning)\b|\b(?:ngủ qua đêm|qua một đêm|ngủ đến sáng|tỉnh dậy vào sáng hôm sau)\b/i;
-    const ndm = nextDayRe.exec(t);
-    if (ndm) {
-      const periodHint = (ndm[1] || ndm[0]).toLowerCase();
-      let targetHour = 8;
-      let targetMinute = 0;
-      if (/rạng sáng/.test(periodHint)) {
-        targetHour = 5;
-        targetMinute = 30;
-      } else if (/sáng|morning/.test(periodHint)) {
-        targetHour = 8;
-        targetMinute = 0;
-      } else if (/trưa/.test(periodHint)) {
-        targetHour = 12;
-        targetMinute = 0;
-      } else if (/chiều|afternoon/.test(periodHint)) {
-        targetHour = 14;
-        targetMinute = 30;
-      } else if (/tối|evening/.test(periodHint)) {
-        targetHour = 19;
-        targetMinute = 30;
-      } else if (/đêm|night/.test(periodHint)) {
-        targetHour = 22;
-        targetMinute = 0;
-      }
-      // If it's already very early morning (00:00–04:59) and story says "ngủ đến sáng", stay on same calendar day at 08:00
+    // 5a. Player explicit overnight / next-day command ("đi ngủ", "ngủ qua đêm", "sáng hôm sau")
+    const userNextDayRe =
+      /\b(?:(rạng sáng|sáng|trưa|chiều|tối|đêm)\s+)?(?:hôm sau|ngày hôm sau|hôm kế tiếp|ngày kế tiếp|the next (?:morning|afternoon|evening|night|day)|next morning|next day|following morning)\b|\b(?:đi ngủ|ngủ qua đêm|qua một đêm|ngủ đến sáng|ngủ tới sáng|tắt đèn đi ngủ|lên giường đi ngủ)\b/i;
+    const undm = userNextDayRe.exec(cleanUserAction);
+    if (undm) {
+      const periodHint = (undm[1] || undm[0]).toLowerCase();
+      const { targetHour, targetMinute } = resolveNextDayTargetTime(periodHint);
       const sameDayMorning =
-        /ngủ đến sáng|ngủ qua đêm|qua một đêm/i.test(ndm[0]) &&
+        /đi ngủ|ngủ đến sáng|ngủ tới sáng|ngủ qua đêm|qua một đêm|tắt đèn đi ngủ|lên giường đi ngủ/i.test(
+          undm[0],
+        ) &&
         baseClock.hour >= 0 &&
-        baseClock.hour <= 4;
+        baseClock.hour <= 5;
       const nextClock = sameDayMorning
         ? normalizeStoryClock({
             ...baseClock,
@@ -926,46 +1069,128 @@ function detectExplicitTimeSkip(
         60,
         clockToEpochMinutes(nextClock) - clockToEpochMinutes(baseClock),
       );
-      return {
-        nextClock,
-        deltaMinutes: delta,
-        reason: `Chuyển sang ${ndm[0].trim()}`,
-      };
-    }
-
-    // 6. Hours skip ("2 tiếng sau", "nửa tiếng sau", "1 giờ rưỡi sau")
-    const hourRe = new RegExp(
-      `\\b${numPattern}\\s+(?:tiếng|giờ|hours?)\\s*(rưỡi|ruoi)?\\s*(?:sau|trôi qua|nữa|later)\\b`,
-      'i',
-    );
-    const hm = hourRe.exec(t);
-    if (hm) {
-      const baseVal = parseNumericToken(hm[1]);
-      if (baseVal && baseVal > 0 && baseVal <= 48) {
-        const hours = baseVal + (hm[2] ? 0.5 : 0);
-        const mins = Math.max(15, Math.round(hours * 60));
+      if (delta <= 1440) {
         return {
-          nextClock: addMinutesToClock(baseClock, mins),
-          deltaMinutes: mins,
-          reason: `Trôi qua ${hm[0].trim()}`,
+          nextClock,
+          deltaMinutes: delta,
+          reason: `Chuyển sang ${undm[0].trim()}`,
+          isOvernight: true,
+          isPlayerCommand: true,
         };
       }
     }
 
-    // 7. Minutes skip ("15 phút sau", "20 minutes later")
-    const minRe = new RegExp(
-      `\\b${numPattern}\\s+(?:phút|minutes?|mins?)\\s+(?:sau|trôi qua|nữa|later)\\b`,
+    // 6a. Player explicit hours skip ("2 tiếng sau", "nửa tiếng sau")
+    const hourRe = new RegExp(
+      `\\b${NUM_PATTERN}\\s+(?:tiếng|giờ|hours?)\\s*(rưỡi|ruoi)?\\s*(?:sau|trôi qua|later)\\b`,
       'i',
     );
-    const mm = minRe.exec(t);
-    if (mm) {
-      const val = parseNumericToken(mm[1]);
-      if (val && val > 0 && val <= 360) {
+    const uhm = hourRe.exec(cleanUserAction);
+    if (uhm) {
+      const baseVal = parseNumericToken(uhm[1]);
+      if (baseVal && baseVal > 0 && baseVal <= 24) {
+        const hours = baseVal + (uhm[2] ? 0.5 : 0);
+        const mins = Math.max(15, Math.min(1440, Math.round(hours * 60)));
+        return {
+          nextClock: addMinutesToClock(baseClock, mins),
+          deltaMinutes: mins,
+          reason: `Trôi qua ${uhm[0].trim()}`,
+          isOvernight: mins >= 360,
+          isPlayerCommand: true,
+        };
+      }
+    }
+
+    // 7a. Player explicit minutes skip ("15 phút sau", "30 phút trôi qua")
+    const minRe = new RegExp(
+      `\\b${NUM_PATTERN}\\s+(?:phút|minutes?|mins?)\\s+(?:sau|trôi qua|later)\\b`,
+      'i',
+    );
+    const umm = minRe.exec(cleanUserAction);
+    if (umm) {
+      const val = parseNumericToken(umm[1]);
+      if (val && val > 0 && val <= 180) {
         const mins = Math.max(2, Math.round(val));
         return {
           nextClock: addMinutesToClock(baseClock, mins),
           deltaMinutes: mins,
-          reason: `Trôi qua ${mm[0].trim()}`,
+          reason: `Trôi qua ${umm[0].trim()}`,
+          isPlayerCommand: true,
+        };
+      }
+    }
+  }
+
+  // =========================================================================
+  // PART B: FACTUAL NARRATION ONLY (already stripped of dialogue, plans, thoughts & flashbacks)
+  // NEVER allowed to skip > 1 day or jump months/years!
+  // =========================================================================
+  if (cleanStoryNarration) {
+    // 5b. Narration explicitly describes actually sleeping overnight & waking up the next morning
+    // (Strict: requires real sleep/wake transition, NOT casual mentions like "ngày hôm sau")
+    const narrativeOvernightRe =
+      /\b(?:ngủ qua đêm|qua một đêm dài|ngủ đến sáng|ngủ tới sáng|ngủ một giấc đến sáng|tỉnh dậy vào sáng hôm sau|thức dậy vào sáng hôm sau|ánh nắng sáng hôm sau|bình minh ngày hôm sau|chìm vào giấc ngủ sâu cho đến sáng)\b/i;
+    const nndm = narrativeOvernightRe.exec(cleanStoryNarration);
+    if (nndm) {
+      const sameDayMorning = baseClock.hour >= 0 && baseClock.hour <= 5;
+      const nextClock = sameDayMorning
+        ? normalizeStoryClock({ ...baseClock, hour: 8, minute: 0 })
+        : addDaysToClock(baseClock, 1, { hour: 8, minute: 0 });
+      const delta = Math.max(
+        60,
+        clockToEpochMinutes(nextClock) - clockToEpochMinutes(baseClock),
+      );
+      if (delta <= 1440) {
+        return {
+          nextClock,
+          deltaMinutes: delta,
+          reason: `Qua đêm (${nndm[0].trim()})`,
+          isOvernight: true,
+        };
+      }
+    }
+
+    // 6b. Narration elapsed hours (strictly capped to <= 3 hours / 180 min; NEVER "nữa")
+    const narrHourRe = new RegExp(
+      `\\b${NUM_PATTERN}\\s+(?:tiếng|giờ|hours?)\\s*(rưỡi|ruoi)?\\s*(?:sau|trôi qua|later)\\b`,
+      'i',
+    );
+    const nhm = narrHourRe.exec(cleanStoryNarration);
+    if (nhm) {
+      const baseVal = parseNumericToken(nhm[1]);
+      if (baseVal && baseVal > 0 && baseVal <= 3) {
+        const hours = baseVal + (nhm[2] ? 0.5 : 0);
+        const mins = Math.max(15, Math.min(180, Math.round(hours * 60)));
+        const candidate = addMinutesToClock(baseClock, mins);
+        // Do not let narration-only hour phrases jump across midnight unless already late evening (>= 21:00)
+        const sameDay =
+          candidate.year === baseClock.year &&
+          candidate.month === baseClock.month &&
+          candidate.day === baseClock.day;
+        if (sameDay || baseClock.hour >= 21) {
+          return {
+            nextClock: candidate,
+            deltaMinutes: mins,
+            reason: `Trôi qua ${nhm[0].trim()}`,
+          };
+        }
+      }
+    }
+
+    // 7b. Narration elapsed minutes (strictly <= 90 min; NEVER "nữa")
+    const narrMinRe = new RegExp(
+      `\\b${NUM_PATTERN}\\s+(?:phút|minutes?|mins?)\\s+(?:sau|trôi qua|later)\\b`,
+      'i',
+    );
+    const nmm = narrMinRe.exec(cleanStoryNarration);
+    if (nmm) {
+      const val = parseNumericToken(nmm[1]);
+      if (val && val > 0 && val <= 90) {
+        const mins = Math.max(2, Math.round(val));
+        return {
+          nextClock: addMinutesToClock(baseClock, mins),
+          deltaMinutes: mins,
+          reason: `Trôi qua ${nmm[0].trim()}`,
         };
       }
     }
@@ -976,113 +1201,128 @@ function detectExplicitTimeSkip(
 
 /**
  * Estimates natural elapsed minutes for continuous gameplay turns (dialogue, phone calls, actions, movements)
- * so time progresses smoothly instead of freezing or jumping erratically.
+ * so time progresses smoothly (typically 5–30 minutes for in-place chat/music/eating on the same day)
+ * instead of freezing or jumping erratically.
  */
 function estimateContinuousSceneMinutes(
-  userText: string,
-  storyText: string,
+  rawUserText: string,
+  rawStoryText: string,
 ): { minutes: number; reason: string } {
-  const combined = `${userText}\n${storyText}`.trim();
-  const words = combined ? combined.split(/\s+/).filter(Boolean).length : 0;
+  const cleanUserFull = stripThinkingForTimeScan(rawUserText);
+  const cleanStoryFull = stripThinkingForTimeScan(rawStoryText);
+  const combinedFull = `${cleanUserFull}\n${cleanStoryFull}`.trim();
+  const words = combinedFull ? combinedFull.split(/\s+/).filter(Boolean).length : 0;
 
-  // Count dialogue exchanges (quoted spans & em-dash dialogue lines)
-  const quoteMatches = storyText.match(/["“«][^"”»]{4,}["”»]/g) || [];
-  const dashLines = storyText.match(/(?:^|\n)\s*[—–-]\s+[^\n]{4,}/g) || [];
+  // Count dialogue exchanges on full story text (with line breaks preserved)
+  const storyWithLines = stripThinkingPreserveLines(rawStoryText);
+  const quoteMatches = storyWithLines.match(/["“«][^"”»]{4,}["”»]/g) || [];
+  const dashLines = storyWithLines.match(/(?:^|\n)\s*[—–-]\s+[^\n]{4,}/g) || [];
   const dialogueCount = quoteMatches.length + dashLines.length;
 
-  // Base continuous dialogue / narration pacing
-  // ~130 words of rich prose ≈ 1 minute, plus ~0.75 minute per spoken exchange
+  // Scan physical scene activities ONLY on narration stripped of dialogue, plans & flashbacks
+  // so talking about "phòng thu", "sân bay", or "show diễn" never falsely adds travel/work hours!
+  const narrationOnly = `${stripDialoguePlansAndFlashbacksForTimeScan(rawUserText)}\n${stripDialoguePlansAndFlashbacksForTimeScan(rawStoryText)}`
+    .trim()
+    .toLowerCase();
+
+  // Base continuous dialogue / narration pacing: naturally 5 to 16 minutes
   let minutes = Math.max(
-    3,
-    Math.min(18, Math.round(words / 135) + Math.round(dialogueCount * 0.75) + 2),
+    5,
+    Math.min(16, Math.round(words / 150) + Math.round(dialogueCount * 0.7) + 3),
   );
 
   const activities: string[] = [];
-  const lower = combined.toLowerCase();
   const isNpcCutscene =
     /(?:cắt\s*cảnh|chuyển\s*cảnh|chuyển\s*góc\s*nhìn|đổi\s*góc\s*nhìn|góc\s*nhìn\s*của|trong\s*lúc\s*đó|cùng\s*lúc\s*đó|ở\s*một\s*(?:nơi|diễn\s*biến)\s*khác|phía\s*bên\s*kia|\bpov\b|scene\s*cut|cut\s*to|meanwhile)/i.test(
-      lower,
+      narrationOnly,
     );
 
-  // Check natural scene & NPC cutscene activities
+  let hasHeavyPhysicalActivity = false;
+
+  // Check real physical activities happening in the present scene
   if (
-    /(?:gọi điện|cuộc gọi|bắt máy|nghe máy|facetime|call|điện thoại reo|nói chuyện điện thoại)/i.test(
-      lower,
+    /(?:gọi điện|cuộc gọi|bắt máy|nghe máy|facetime|điện thoại reo|nói chuyện điện thoại)/i.test(
+      narrationOnly,
     )
   ) {
-    minutes += Math.min(12, 5 + Math.round(dialogueCount * 0.4));
+    minutes += Math.min(8, 4 + Math.round(dialogueCount * 0.3));
     activities.push('gọi điện');
   }
   if (
-    /(?:nghe\s*(?:nhạc|trọn|bài|album|ep|bản\s*thu|demo)|bật\s*(?:nhạc|bài|loa|spotify|youtube)|đeo\s*tai\s*nghe|tai\s*nghe|xem\s*mv|phát\s*bài|playlist|reaction|nghe\s*thử)/i.test(
-      lower,
+    /(?:bật\s*(?:nhạc|bài|loa|spotify|youtube)|đeo\s*tai\s*nghe|nghe\s*(?:nhạc|trọn\s*bài|bản\s*thu|demo|thử)|xem\s*mv|phát\s*bài)/i.test(
+      narrationOnly,
     )
   ) {
-    minutes += 10;
+    minutes += 6;
     activities.push('nghe nhạc');
   }
   if (
-    /(?:phòng\s*thu|thu\s*âm|mix\s*nhạc|master\s*nhạc|làm\s*beat|tập\s*nhảy|luyện\s*thanh|tập\s*luyện|soundcheck|chạy\s*sân\s*khấu|studio)/i.test(
-      lower,
+    /(?:ăn tối|ăn trưa|ăn sáng|dùng bữa|uống rượu|nhâm nhi|pha trà|uống cà phê|bữa tiệc|quán bar)/i.test(
+      narrationOnly,
     )
   ) {
-    minutes += 32;
-    activities.push('phòng thu / tập luyện');
+    minutes += 8;
+    activities.push('ăn uống');
   }
   if (
-    /(?:hậu\s*trường|chụp\s*hình|chụp\s*ảnh|phỏng\s*vấn|thảm\s*đỏ|show\s*diễn|sự\s*kiện|lịch\s*trình|backstage|photoshoot|concert|livestream)/i.test(
-      lower,
+    /(?:tắm rửa|vào phòng tắm|thay đồ|thay trang phục|trang điểm|chỉnh trang)/i.test(
+      narrationOnly,
     )
   ) {
-    minutes += 24;
-    activities.push('hậu trường / lịch trình');
-  }
-  if (
-    /(?:chuyến\s*bay|lên\s*máy\s*bay|hạ\s*cánh|sân\s*bay|nhận\s*phòng|khách\s*sạn|di\s*chuyển\s*giữa)/i.test(
-      lower,
-    )
-  ) {
-    minutes += 42;
-    activities.push('bay / di chuyển xa');
-  } else if (
-    /(?:lái xe|lên xe|ngồi xe|taxi|uber|di chuyển tới|đến nhà|về nhà|tới quán|tới câu lạc bộ|đến biệt thự|ra sân bay|rời khỏi)/i.test(
-      lower,
-    )
-  ) {
-    minutes += 15;
-    activities.push('di chuyển');
-  }
-  if (
-    /(?:ăn tối|ăn trưa|ăn sáng|dùng bữa|uống rượu|nhâm nhi|pha trà|cà phê|bữa tiệc|tiệc tùng|quán bar|khiêu vũ)/i.test(
-      lower,
-    )
-  ) {
-    minutes += 14;
-    activities.push('ăn uống / tiệc');
-  }
-  if (
-    /(?:tắm rửa|vào phòng tắm|thay đồ|thay trang phục|trang điểm|chỉnh trang|chuẩn bị xong)/i.test(
-      lower,
-    )
-  ) {
-    minutes += 10;
+    minutes += 8;
     activities.push('chuẩn bị');
   }
   if (
-    /(?:một lát sau|một lúc sau|ít phút sau|lát sau|chốc lát sau|a while later|moments later)/i.test(
-      lower,
+    /(?:thu\s*âm|mix\s*nhạc|master\s*nhạc|tập\s*nhảy|luyện\s*thanh|soundcheck|chạy\s*sân\s*khấu)/i.test(
+      narrationOnly,
     )
   ) {
-    minutes += 9;
+    minutes += 18;
+    hasHeavyPhysicalActivity = true;
+    activities.push('phòng thu / tập luyện');
+  }
+  if (
+    /(?:chụp\s*hình|chụp\s*ảnh|phỏng\s*vấn|đi\s*thảm\s*đỏ|biểu\s*diễn\s*trên\s*sân\s*khấu|livestream)/i.test(
+      narrationOnly,
+    )
+  ) {
+    minutes += 16;
+    hasHeavyPhysicalActivity = true;
+    activities.push('lịch trình / sân khấu');
+  }
+  if (
+    /(?:lên\s*máy\s*bay|máy\s*bay\s*cất\s*cánh|hạ\s*cánh\s*xuống|làm\s*thủ\s*tục\s*sân\s*bay|nhận\s*phòng\s*khách\s*sạn)/i.test(
+      narrationOnly,
+    )
+  ) {
+    minutes += 28;
+    hasHeavyPhysicalActivity = true;
+    activities.push('di chuyển xa');
+  } else if (
+    /(?:lái xe|lên xe|ngồi xe|bắt taxi|gọi uber|di chuyển tới|trở về nhà|tới quán|đến biệt thự|rời khỏi)/i.test(
+      narrationOnly,
+    )
+  ) {
+    minutes += 12;
+    hasHeavyPhysicalActivity = true;
+    activities.push('di chuyển');
+  }
+  if (
+    /(?:một lát sau|một lúc sau|ít phút sau|lát sau|chốc lát sau|a while later|moments later)/i.test(
+      narrationOnly,
+    )
+  ) {
+    minutes += 6;
   }
 
-  // Ensure NPC cutscene turns always progress meaningfully (never stuck at a tiny 3m increment)
   if (isNpcCutscene) {
-    minutes = Math.max(minutes + 6, 12);
+    minutes = Math.max(minutes + 4, 10);
   }
 
-  // Keep continuous unskipped scene & cutscene turns realistic (3 to 90 minutes)
-  const clamped = Math.max(3, Math.min(90, Math.round(minutes)));
+  // Quiet in-place turns (chatting, listening to music, eating): strictly 5–30 minutes!
+  // Active physical travel / studio / live show turns: capped at 60 minutes max.
+  const maxAllowed = hasHeavyPhysicalActivity ? 60 : 30;
+  const clamped = Math.max(5, Math.min(maxAllowed, Math.round(minutes)));
 
   let reason = isNpcCutscene ? 'Cắt cảnh NPC' : 'Diễn biến liên tục';
   if (activities.length > 0) {
@@ -1118,15 +1358,21 @@ export function advanceStoryClockFromTurn(
   reason: string;
 } {
   let baseClock = normalizeStoryClock(prevClockInput);
-  const cleanUser = stripThinkingForTimeScan(options.userText || '');
-  const cleanAi = stripThinkingForTimeScan(options.assistantText || '');
+  const rawUser = options.userText || '';
+  const rawAi = options.assistantText || '';
   const cleanWorld = (options.worldHint || '').trim();
+  const cleanUserAction = stripDialoguePlansAndFlashbacksForTimeScan(rawUser);
+  const cleanAiNarration = stripDialoguePlansAndFlashbacksForTimeScan(rawAi);
+  const userRequestedMultiDay = hasExplicitUserMultiDaySkipCommand(rawUser);
+  const userRequestedSkip = hasExplicitUserTimeSkipCommand(rawUser);
 
-  // 1. If clock has never been initialized yet, scan world setting + turn text for an explicit anchor date/time
+  // 1. If clock has never been initialized yet, scan factual narration (no dialogue/plans/flashbacks) + worldHint for anchor
   if (!baseClock.initialized) {
     const anchorFromTurn =
-      extractExplicitDateTimeFromText(`${cleanUser}\n${cleanAi}`, false) ||
-      extractExplicitDateTimeFromText(cleanWorld, false);
+      extractExplicitDateTimeFromText(
+        `${cleanUserAction}\n${cleanAiNarration}`,
+        false,
+      ) || extractExplicitDateTimeFromText(cleanWorld, false);
     if (anchorFromTurn) {
       baseClock = normalizeStoryClock({
         ...baseClock,
@@ -1145,107 +1391,150 @@ export function advanceStoryClockFromTurn(
     }
   }
 
-  // 2. Check explicit time skip ("2 tiếng sau", "sáng hôm sau", "3 ngày sau", etc.)
-  const explicitSkip = detectExplicitTimeSkip(baseClock, cleanUser, cleanAi);
-  if (explicitSkip) {
-    const nextClock: StoryClockState = {
-      ...explicitSkip.nextClock,
+  const applyTimeJumpGuard = (
+    candidateClock: StoryClockState,
+    deltaMinutes: number,
+    reason: string,
+    isOvernight = false,
+  ): { nextClock: StoryClockState; deltaMinutes: number; reason: string } => {
+    const safeCandidate = normalizeStoryClock(candidateClock);
+    const actualDelta =
+      clockToEpochMinutes(safeCandidate) - clockToEpochMinutes(baseClock);
+    const crossedDay =
+      safeCandidate.year !== baseClock.year ||
+      safeCandidate.month !== baseClock.month ||
+      safeCandidate.day !== baseClock.day;
+
+    // HARD TIME-JUMP GUARD:
+    // Without an explicit player multi-day time-skip command:
+    // 1) NEVER jump more than 1 day (> 1440 minutes).
+    // 2) NEVER change calendar day unless naturally rolling past 23:59 (baseClock.hour >= 22) or an explicit overnight sleep transition occurred.
+    const violatesMultiDayGuard =
+      !userRequestedMultiDay && actualDelta > 1440;
+    const violatesUnintendedDayJump =
+      !userRequestedMultiDay &&
+      crossedDay &&
+      !isOvernight &&
+      !(baseClock.hour >= 22 && actualDelta <= 180);
+
+    if (violatesMultiDayGuard || violatesUnintendedDayJump || actualDelta <= 0) {
+      const safeContinuous = estimateContinuousSceneMinutes(rawUser, rawAi);
+      const fallbackClock: StoryClockState = {
+        ...addMinutesToClock(baseClock, safeContinuous.minutes),
+        initialized: true,
+        lastDeltaMinutes: safeContinuous.minutes,
+        lastAdvanceReason: safeContinuous.reason,
+        lastTurnIndex: options.turnIndex,
+        updatedAt: Date.now(),
+      };
+      return {
+        nextClock: fallbackClock,
+        deltaMinutes: safeContinuous.minutes,
+        reason: safeContinuous.reason,
+      };
+    }
+
+    const finalClock: StoryClockState = {
+      ...safeCandidate,
       initialized: true,
-      lastDeltaMinutes: explicitSkip.deltaMinutes,
-      lastAdvanceReason: explicitSkip.reason,
+      lastDeltaMinutes: Math.max(1, Math.round(deltaMinutes || actualDelta)),
+      lastAdvanceReason: reason,
       lastTurnIndex: options.turnIndex,
       updatedAt: Date.now(),
     };
     return {
-      nextClock,
-      deltaMinutes: explicitSkip.deltaMinutes,
-      reason: explicitSkip.reason,
+      nextClock: finalClock,
+      deltaMinutes: finalClock.lastDeltaMinutes || actualDelta,
+      reason,
     };
+  };
+
+  // 2. Check explicit time skip (multi-day ONLY from player command; narration-only strictly bounded)
+  const explicitSkip = detectExplicitTimeSkip(baseClock, rawUser, rawAi);
+  if (explicitSkip) {
+    return applyTimeJumpGuard(
+      explicitSkip.nextClock,
+      explicitSkip.deltaMinutes,
+      explicitSkip.reason,
+      Boolean(explicitSkip.isOvernight),
+    );
   }
 
-  // 3. Check if the turn explicitly mentions a newer clock time near the end of the scene (e.g. "00:35", "1 giờ 15 sáng")
-  const explicitEnd = extractExplicitDateTimeFromText(
-    `${cleanUser}\n${cleanAi}`,
-    true,
-  );
-  if (explicitEnd && explicitEnd.hour !== undefined) {
-    const targetH = explicitEnd.hour;
-    const targetM = explicitEnd.minute ?? 0;
-
-    // If an explicit calendar date was also stated and is >= current date, move to it cleanly
-    if (explicitEnd.day !== undefined && explicitEnd.month !== undefined) {
+  // 3. Explicit date/time alignment:
+  // 3a. Calendar date jump is ONLY permitted when the PLAYER explicitly commands a skip to that date!
+  if (userRequestedMultiDay && cleanUserAction) {
+    const userExplicitDate = extractExplicitDateTimeFromText(cleanUserAction, true);
+    if (
+      userExplicitDate &&
+      userExplicitDate.day !== undefined &&
+      userExplicitDate.month !== undefined
+    ) {
+      const targetH = userExplicitDate.hour ?? baseClock.hour;
+      const targetM = userExplicitDate.minute ?? baseClock.minute;
       const candidate = normalizeStoryClock({
         ...baseClock,
         initialized: true,
-        year: explicitEnd.year ?? baseClock.year,
-        month: explicitEnd.month,
-        day: explicitEnd.day,
+        year: userExplicitDate.year ?? baseClock.year,
+        month: userExplicitDate.month,
+        day: userExplicitDate.day,
         hour: targetH,
         minute: targetM,
       });
       const diff =
         clockToEpochMinutes(candidate) - clockToEpochMinutes(baseClock);
       if (diff >= 1 && diff <= 60 * 24 * 365 * 5) {
-        const nextClock: StoryClockState = {
-          ...candidate,
-          lastDeltaMinutes: diff,
-          lastAdvanceReason: `Đồng bộ theo mốc trong truyện (${pad2(targetH)}:${pad2(targetM)})`,
-          lastTurnIndex: options.turnIndex,
-          updatedAt: Date.now(),
-        };
-        return {
-          nextClock,
-          deltaMinutes: diff,
-          reason: nextClock.lastAdvanceReason || 'Đồng bộ theo mốc truyện',
-        };
+        return applyTimeJumpGuard(
+          candidate,
+          diff,
+          `Lệnh tua đến ${pad2(candidate.day)}/${pad2(candidate.month)}/${candidate.year}`,
+          true,
+        );
       }
     }
+  }
 
-    // Compare time-of-day forward (supports natural midnight rollover like 23:40 -> 00:25 = +45p)
+  // 3b. Clock-only time alignment (HH:mm or X giờ Y) ONLY from stripped narration (NO dialogue/plans/flashbacks)
+  // AND strictly capped to small realistic forward alignment (<= 120 min on normal turns) so mentioning
+  // "9 giờ sáng" in an evening scene can NEVER jump +12h into the next day!
+  const explicitEnd = extractExplicitDateTimeFromText(
+    `${cleanUserAction}\n${cleanAiNarration}`,
+    true,
+  );
+  if (explicitEnd && explicitEnd.hour !== undefined) {
+    const targetH = explicitEnd.hour;
+    const targetM = explicitEnd.minute ?? 0;
     const curDayMins = baseClock.hour * 60 + baseClock.minute;
     const targetDayMins = targetH * 60 + targetM;
     let forwardDiff = targetDayMins - curDayMins;
     if (forwardDiff < 0) {
       forwardDiff += 1440;
     }
-    // Accept natural forward alignment up to 12 hours ahead
-    if (forwardDiff >= 1 && forwardDiff <= 12 * 60) {
-      const nextClock: StoryClockState = {
-        ...addMinutesToClock(baseClock, forwardDiff),
-        initialized: true,
-        lastDeltaMinutes: forwardDiff,
-        lastAdvanceReason: `Theo mốc giờ trong cảnh (${pad2(targetH)}:${pad2(targetM)})`,
-        lastTurnIndex: options.turnIndex,
-        updatedAt: Date.now(),
-      };
-      return {
-        nextClock,
-        deltaMinutes: forwardDiff,
-        reason: nextClock.lastAdvanceReason || 'Theo mốc giờ trong cảnh',
-      };
+    const maxForwardAlign = userRequestedSkip ? 12 * 60 : 120;
+    if (forwardDiff >= 1 && forwardDiff <= maxForwardAlign) {
+      const candidate = addMinutesToClock(baseClock, forwardDiff);
+      return applyTimeJumpGuard(
+        candidate,
+        forwardDiff,
+        `Theo mốc giờ trong cảnh (${pad2(targetH)}:${pad2(targetM)})`,
+        userRequestedSkip && forwardDiff >= 360,
+      );
     }
   }
 
-  // 4. Continuous scene / dialogue / action progression (never frozen, never absurd jump)
-  const continuous = estimateContinuousSceneMinutes(cleanUser, cleanAi);
-  const nextClock: StoryClockState = {
-    ...addMinutesToClock(baseClock, continuous.minutes),
-    initialized: true,
-    lastDeltaMinutes: continuous.minutes,
-    lastAdvanceReason: continuous.reason,
-    lastTurnIndex: options.turnIndex,
-    updatedAt: Date.now(),
-  };
-  return {
-    nextClock,
-    deltaMinutes: continuous.minutes,
-    reason: continuous.reason,
-  };
+  // 4. Continuous scene / dialogue / action progression (5–30m for chat/music/eating, never frozen, never absurd jump)
+  const continuous = estimateContinuousSceneMinutes(rawUser, rawAi);
+  return applyTimeJumpGuard(
+    addMinutesToClock(baseClock, continuous.minutes),
+    continuous.minutes,
+    continuous.reason,
+    false,
+  );
 }
 
 /**
  * Reconciles an optional AI-reported elapsed duration or explicit clock time against the pre-turn clock
- * so AI Memory/State Sync can refine timing without ever double-counting or moving backwards.
+ * so AI Memory/State Sync can refine timing without ever double-counting, moving backwards,
+ * or bypassing the Time-Jump Guard on normal turns.
  */
 export function reconcileAiClockUpdate(
   preTurnClock: StoryClockState,
@@ -1255,8 +1544,15 @@ export function reconcileAiClockUpdate(
     note?: string;
   },
   turnIndex: number,
+  context?: {
+    userText?: string;
+    assistantText?: string;
+  },
 ): StoryClockState | null {
   const base = normalizeStoryClock(preTurnClock);
+  const userText = context?.userText || '';
+  const allowMultiDay = hasExplicitUserMultiDaySkipCommand(userText);
+  const allowOvernight = hasExplicitUserTimeSkipCommand(userText);
 
   if (typeof aiUpdate.explicitTime === 'string' && aiUpdate.explicitTime.trim()) {
     const tm = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(aiUpdate.explicitTime.trim());
@@ -1267,16 +1563,24 @@ export function reconcileAiClockUpdate(
       const targetDayMins = h * 60 + m;
       let diff = targetDayMins - curDayMins;
       if (diff < 0) diff += 1440;
-      if (diff >= 1 && diff <= 14 * 60) {
-        return {
-          ...addMinutesToClock(base, diff),
-          initialized: true,
-          lastDeltaMinutes: diff,
-          lastAdvanceReason:
-            aiUpdate.note?.trim() || `AI xác nhận mốc ${pad2(h)}:${pad2(m)}`,
-          lastTurnIndex: turnIndex,
-          updatedAt: Date.now(),
-        };
+      const maxExplicitDiff = allowOvernight ? 12 * 60 : 90;
+      if (diff >= 1 && diff <= maxExplicitDiff) {
+        const nextCandidate = addMinutesToClock(base, diff);
+        const crossedDay =
+          nextCandidate.year !== base.year ||
+          nextCandidate.month !== base.month ||
+          nextCandidate.day !== base.day;
+        if (!crossedDay || allowOvernight || base.hour >= 22) {
+          return {
+            ...nextCandidate,
+            initialized: true,
+            lastDeltaMinutes: diff,
+            lastAdvanceReason:
+              aiUpdate.note?.trim() || `AI xác nhận mốc ${pad2(h)}:${pad2(m)}`,
+            lastTurnIndex: turnIndex,
+            updatedAt: Date.now(),
+          };
+        }
       }
     }
   }
@@ -1284,16 +1588,32 @@ export function reconcileAiClockUpdate(
   if (
     typeof aiUpdate.elapsedMinutes === 'number' &&
     Number.isFinite(aiUpdate.elapsedMinutes) &&
-    aiUpdate.elapsedMinutes >= 1 &&
-    aiUpdate.elapsedMinutes <= 60 * 24 * 365
+    aiUpdate.elapsedMinutes >= 1
   ) {
-    const mins = Math.round(aiUpdate.elapsedMinutes);
+    const rawMins = Math.round(aiUpdate.elapsedMinutes);
+    const maxAllowedElapsed = allowMultiDay
+      ? 60 * 24 * 365 * 5
+      : allowOvernight
+        ? 1440
+        : 60;
+    // Reject hallucinated multi-hour / multi-day AI estimates on normal turns so deterministic clock holds
+    if (rawMins > maxAllowedElapsed) {
+      return null;
+    }
+    const nextCandidate = addMinutesToClock(base, rawMins);
+    const crossedDay =
+      nextCandidate.year !== base.year ||
+      nextCandidate.month !== base.month ||
+      nextCandidate.day !== base.day;
+    if (crossedDay && !allowOvernight && !allowMultiDay && base.hour < 22) {
+      return null;
+    }
     return {
-      ...addMinutesToClock(base, mins),
+      ...nextCandidate,
       initialized: true,
-      lastDeltaMinutes: mins,
+      lastDeltaMinutes: rawMins,
       lastAdvanceReason:
-        aiUpdate.note?.trim() || `AI ước lượng trôi ${formatDeltaMinutesVi(mins)}`,
+        aiUpdate.note?.trim() || `AI ước lượng trôi ${formatDeltaMinutesVi(rawMins)}`,
       lastTurnIndex: turnIndex,
       updatedAt: Date.now(),
     };

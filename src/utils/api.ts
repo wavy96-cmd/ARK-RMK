@@ -1490,9 +1490,10 @@ export function buildMessagesPayload(
         : '',
       deltaNote,
       'Quy tắc thời gian bắt buộc:',
-      '- Tuyệt đối bám sát mốc ngày/tháng/năm/thứ/giờ/buổi trong truyện ở trên; KHÔNG BAO GIỜ tự ý lấy ngày giờ thực tế của máy tính hay hệ thống.',
-      '- Duy trì dòng thời gian trôi liên tục, hợp lý theo từng hành động, cuộc trò chuyện, cuộc gọi, di chuyển hoặc bước nhảy thời gian mà người chơi nêu ra; không để giờ đứng im vô lý qua nhiều lượt hội thoại dài, cũng không nhảy cóc bất hợp lý.',
-      '- Nếu cảnh kéo dài qua 23:59 sang rạng sáng/hôm sau, tự động sang ngày và thứ kế tiếp đúng lịch chuẩn.',
+      `- Tuyệt đối bám sát mốc ngày/tháng/năm/thứ/giờ/buổi hiện hành (${fmt.fullLabel}); KHÔNG BAO GIỜ tự ý lấy ngày giờ thực tế của máy tính hay hệ thống.`,
+      '- GIỮ NGUYÊN NGÀY/THÁNG/NĂM KHI SINH HOẠT TẠI CHỖ: Nếu lượt hiện tại chỉ là trò chuyện, nghe nhạc, ăn uống, nhắn tin hoặc hoạt động tại chỗ, BẮT BUỘC giữ nguyên đúng ngày/tháng/năm và khung giờ hiện tại, chỉ để thời gian trôi tự nhiên từ vài phút đến vài chục phút (5–30 phút) tương ứng với độ dài cuộc hội thoại/hành động.',
+      '- CẤM TUYỆT ĐỐI NHẢY CÓC / TUA NGÀY TỰ Ý: KHÔNG ĐƯỢC tự ý tua nhanh sang ngày hôm sau, tuần sau, cuối tháng hay cuối năm khi nhân vật chỉ đang bàn bạc kế hoạch, lịch trình tương lai, dự định (VD: "cuối năm nay", "tháng 12 tới", "cuối tháng 8", "tuần sau") hoặc hồi tưởng quá khứ.',
+      '- Chỉ được phép chuyển sang ngày hôm sau khi đồng hồ thực sự vượt quá 23:59 hoặc khi người chơi chủ động nhập lệnh tua thời gian / đi ngủ qua đêm.',
     ]
       .filter(Boolean)
       .join('\n');
@@ -4104,7 +4105,7 @@ export async function runAiMemorySync(options: {
         ? '- "states": CHỈ cập nhật trạng thái của Nhân vật chính (isMc: true) nếu thực sự có mặt và các NPC CON NGƯỜI thực sự có mặt VÀ có tương tác/vai trò cụ thể tại hiện trường (isMc: false). Cập nhật chính xác vị_trí_hiện_tại ("location") theo hành động thực tế; KHÔNG coi lời khoe khoang/nói dối trong thoại là thay đổi vị trí hay sở hữu vật phẩm. NGHIÊM CẤM đưa vào "states": cụm từ từ lời bài hát/lyric/rap/4-bar/beat/drop, tên ca khúc, câu chửi đùa/cảm thán/tiếng lóng ngắn rời rạc (VD: "Ngu Nè", "Trời Ơi"...), tên gọi trêu đùa/chế tên/biệt danh biến thể (VD: "Jacob Elordeep", "Lil Timmy", "Cench" — phải gom về tên nhân vật thật), nhân vật nền vô danh (phục vụ, bảo vệ, lễ tân, tài xế, người qua đường, quần chúng), người chỉ lướt qua không có đối thoại/tác động rõ ràng, công ty/tổ chức (SM, YG...), địa điểm (Quán cà phê...), màu sắc, "nhóm chat"/tin nhắn, hay người chỉ nhắn trong nhóm chat/được nhắc tên thoáng qua.'
         : '- "states": CHỈ cập nhật trạng thái các NPC CON NGƯỜI thực sự có mặt VÀ có tương tác/vai trò cụ thể tại hiện trường (isMc: false). KHÔNG đưa Nhân vật chính vào danh sách này. Cập nhật chính xác vị_trí_hiện_tại ("location") theo hành động thực tế; KHÔNG coi lời khoe khoang/nói dối trong thoại là sự thật. NGHIÊM CẤM đưa cụm từ từ lời bài hát/lyric/rap/4-bar/beat/drop, tên bài hát, câu chửi đùa/cảm thán/tiếng lóng ngắn (VD: "Ngu Nè"...), tên gọi trêu đùa/chế tên/biệt danh biến thể (phải gom về tên gốc), nhân vật nền vô danh (phục vụ, bảo vệ, lễ tân, tài xế, người qua đường), người chỉ lướt qua không có vai trò, công ty/tổ chức (SM, YG...), địa điểm (Quán cà phê...), màu sắc, "nhóm chat", hay người chỉ được nhắc qua nhóm chat/lời kể vào "states".'
       : '',
-    '- "clockUpdate": Ước lượng số phút thực tế đã trôi qua trong trang này ("elapsedMinutes": số nguyên >= 2 cho hội thoại/hành động liên tục, hoặc lớn hơn nếu có nhảy thời gian rõ ràng), điền "explicitTime" dạng "HH:mm" CHỈ KHI trong truyện nêu rõ giờ mới, và "note" ngắn gọn 3–6 từ.',
+    '- "clockUpdate": CHỈ ước lượng số phút thực tế trôi qua của hành động đang diễn ra trong trang này ("elapsedMinutes": 5–30 phút cho trò chuyện/nghe nhạc/ăn uống tại chỗ; không bao giờ > 60 phút nếu người chơi KHÔNG ra lệnh tua thời gian). TUYỆT ĐỐI KHÔNG lấy các mốc thời gian được nhắc trong lời thoại, kế hoạch tương lai (VD: "cuối năm nay", "tháng 12 tới", "tuần sau", "9 giờ sáng mai") hay hồi tưởng quá khứ để gán vào "elapsedMinutes" hoặc "explicitTime". Chỉ điền "explicitTime" dạng "HH:mm" khi chính văn xác nhận đồng hồ hiện tại thực sự vừa sang giờ đó, và "note" ngắn gọn 3–6 từ.',
     `Trả về đúng định dạng JSON:\n${schemaHint}`,
   ]
     .filter(Boolean)

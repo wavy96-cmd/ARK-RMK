@@ -75,6 +75,7 @@ import {
   type ShowbizContractItem,
   type ShowbizPhoneApiConfig,
   type ShowbizPhoneState,
+  type StoryClockState,
   type StoryImageConfig,
   type StoryImageGenerationProgress,
   type StoryImageItem,
@@ -122,10 +123,12 @@ import {
   revokeMediaKey,
 } from '../utils/mediaMemoryManager';
 import {
+  addDaysToClock,
   addMinutesToClock,
   addMonthsToClock,
   addYearsToClock,
   clockToEpochMinutes,
+  daysInMonth,
   formatDeltaMinutesVi,
   formatStoryClock,
   getStoryClockStamp,
@@ -2881,6 +2884,125 @@ export const ChatView = memo(function ChatView({
     [storyClockState],
   );
 
+  // Inline Quick Story Clock Editor on status bar ("Chỉnh giờ")
+  const [quickClockEditorOpen, setQuickClockEditorOpen] = useState(false);
+  const [quickClockDraft, setQuickClockDraft] = useState<StoryClockState>(() =>
+    normalizeStoryClock(memoryConfig.storyClock),
+  );
+
+  const openQuickClockEditor = useCallback(() => {
+    setQuickClockDraft(
+      normalizeStoryClock(
+        chatAppStateRef.current.memory?.storyClock || memoryConfig.storyClock,
+      ),
+    );
+    setQuickClockEditorOpen(true);
+  }, [memoryConfig.storyClock]);
+
+  const updateQuickClockDraftField = useCallback(
+    (field: 'day' | 'month' | 'year' | 'hour' | 'minute', rawVal: string) => {
+      const parsed = parseInt(rawVal, 10);
+      if (Number.isNaN(parsed)) return;
+      setQuickClockDraft((prev) => {
+        const next = { ...prev, [field]: parsed };
+        const safeYear = Math.min(9999, Math.max(1, next.year));
+        const safeMonth = Math.min(12, Math.max(1, next.month));
+        const maxD = daysInMonth(safeYear, safeMonth);
+        return {
+          ...next,
+          year: safeYear,
+          month: safeMonth,
+          day: Math.min(maxD, Math.max(1, next.day)),
+          hour: Math.min(23, Math.max(0, next.hour)),
+          minute: Math.min(59, Math.max(0, next.minute)),
+        };
+      });
+    },
+    [],
+  );
+
+  const shiftQuickClockDraft = useCallback(
+    (kind: 'minutes' | 'days', amount: number) => {
+      setQuickClockDraft((prev) =>
+        kind === 'days'
+          ? addDaysToClock(prev, amount)
+          : addMinutesToClock(prev, amount),
+      );
+    },
+    [],
+  );
+
+  const syncManualClockToPhoneAndTurn = useCallback(
+    (nextClock: StoryClockState) => {
+      const nextFmt = formatStoryClock(nextClock);
+      const nextStamp = getStoryClockStamp(nextClock);
+
+      chatAppStateRef.current = {
+        ...chatAppStateRef.current,
+        memory: {
+          ...chatAppStateRef.current.memory,
+          storyClock: nextClock,
+        },
+      };
+
+      if (turns.length > 0 && safePage >= 0 && safePage < turns.length) {
+        onUpdateTurn(safePage, {
+          storyClockSnapshot: nextFmt.compactLabel,
+        });
+      }
+
+      if (onUpdateShowbizPhone) {
+        onUpdateShowbizPhone((prevPhone) => ({
+          ...prevPhone,
+          lastSyncedStoryDayKey: nextStamp.dayKey,
+          lastSyncedStoryClockMinutes: nextStamp.clockMinutes,
+          phoneClockAccumulatedMinutes: 0,
+          phoneClockStartLabel: `${nextFmt.timeStr} · ${nextFmt.dateStr}`,
+          phoneClockLastActionSummary: 'Đồng bộ từ Chỉnh giờ truyện',
+          phoneClockLastTurnCount: turns.length,
+          phoneClockUpdatedAt: Date.now(),
+        }));
+      }
+    },
+    [onUpdateShowbizPhone, onUpdateTurn, safePage, turns.length],
+  );
+
+  const handleSaveQuickStoryClock = useCallback(() => {
+    const cleanClock = normalizeStoryClock({
+      ...quickClockDraft,
+      enabled: true,
+      initialized: true,
+      lastDeltaMinutes: 0,
+      lastAdvanceReason: 'Chỉnh tay',
+      lastTurnIndex: turns.length > 0 ? safePage : undefined,
+      updatedAt: Date.now(),
+    });
+    const nextFmt = formatStoryClock(cleanClock);
+
+    onUpdateMemory((prev) => ({
+      ...prev,
+      storyClock: cleanClock,
+    }));
+    syncManualClockToPhoneAndTurn(cleanClock);
+    setQuickClockEditorOpen(false);
+    onNotify?.(
+      `Đã cập nhật đồng hồ truyện & Điện thoại Showbiz: ${nextFmt.timeStr} · ${nextFmt.weekday}, ${nextFmt.dateStr}`,
+      'info',
+    );
+  }, [
+    onNotify,
+    onUpdateMemory,
+    quickClockDraft,
+    safePage,
+    syncManualClockToPhoneAndTurn,
+    turns.length,
+  ]);
+
+  const quickClockPreview = useMemo(
+    () => formatStoryClock(normalizeStoryClock(quickClockDraft)),
+    [quickClockDraft],
+  );
+
   const memorySummarySubtitle = useMemo(() => {
     const parts: string[] = [];
     if (storyClockState.enabled) {
@@ -3368,6 +3490,7 @@ export const ChatView = memo(function ChatView({
                 }
               }}
               onUpdateMemory={onUpdateMemory}
+              onAfterManualClockSave={syncManualClockToPhoneAndTurn}
               onExtractMemories={onExtractMemories}
               onExtractStates={onExtractStates}
               onRunRollingSummary={onRunRollingSummary}
@@ -5163,47 +5286,230 @@ export const ChatView = memo(function ChatView({
               </div>
             )}
 
-            {/* Clean single-line Story Clock strip (opens dedicated Memory/Clock page on tap) */}
+            {/* Clean single-line Story Clock strip + inline Quick Clock Editor ("Chỉnh giờ") */}
             {!zenMode && storyClockState.enabled && (
-              <div className="flex items-center justify-between gap-2 border-t border-white/[0.07] pt-2.5 text-[11px] text-slate-300">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMemoryInitialTab('states');
-                    openUtilityScreen('memory');
-                  }}
-                  className="flex min-w-0 items-center gap-1.5 truncate text-left transition-colors hover:text-amber-200"
-                >
-                  <Clock className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-                  <span className="font-semibold text-amber-200 tabular-nums shrink-0">
-                    {formattedStoryClock.timeStr}
-                  </span>
-                  <span className="text-slate-500" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="truncate tabular-nums text-slate-300">
-                    {formattedStoryClock.eraLabel
-                      ? `${formattedStoryClock.eraLabel} · ${formattedStoryClock.dateStr}`
-                      : `${formattedStoryClock.weekday}, ${formattedStoryClock.dateStr} · ${formattedStoryClock.period}`}
-                  </span>
-                  {storyClockState.lastDeltaMinutes &&
-                    storyClockState.lastDeltaMinutes > 0 && (
-                      <span className="hidden text-slate-400 tabular-nums sm:inline shrink-0">
-                        ({formatDeltaMinutesVi(storyClockState.lastDeltaMinutes)}
-                        )
+              <div className="border-t border-white/[0.07] pt-2.5 text-[11px] text-slate-300">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (quickClockEditorOpen) {
+                        setQuickClockEditorOpen(false);
+                      } else {
+                        openQuickClockEditor();
+                      }
+                    }}
+                    className="flex min-w-0 items-center gap-1.5 truncate text-left transition-colors hover:text-amber-200"
+                  >
+                    <Clock className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                    <span className="font-semibold text-amber-200 tabular-nums shrink-0">
+                      {formattedStoryClock.timeStr}
+                    </span>
+                    <span className="text-slate-500" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="truncate tabular-nums text-slate-300">
+                      {formattedStoryClock.eraLabel
+                        ? `${formattedStoryClock.eraLabel} · ${formattedStoryClock.dateStr}`
+                        : `${formattedStoryClock.weekday}, ${formattedStoryClock.dateStr} · ${formattedStoryClock.period}`}
+                    </span>
+                    {storyClockState.lastDeltaMinutes &&
+                      storyClockState.lastDeltaMinutes > 0 && (
+                        <span className="hidden text-slate-400 tabular-nums sm:inline shrink-0">
+                          ({formatDeltaMinutesVi(storyClockState.lastDeltaMinutes)}
+                          )
+                        </span>
+                      )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (quickClockEditorOpen) {
+                        setQuickClockEditorOpen(false);
+                      } else {
+                        openQuickClockEditor();
+                      }
+                    }}
+                    className={`shrink-0 font-semibold transition-colors whitespace-nowrap ${
+                      quickClockEditorOpen
+                        ? 'text-amber-200'
+                        : 'text-slate-400 hover:text-amber-200'
+                    }`}
+                  >
+                    {quickClockEditorOpen ? 'Đóng' : 'Chỉnh giờ'}
+                  </button>
+                </div>
+
+                {quickClockEditorOpen && (
+                  <div className="mt-2.5 space-y-2.5 rounded-xl bg-slate-950/75 p-3 ring-1 ring-inset ring-amber-400/25">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-200">
+                        <Clock className="h-3.5 w-3.5 text-amber-300" />
+                        <span>Chỉnh ngày & giờ truyện</span>
+                      </div>
+                      <span className="text-[10px] text-slate-400 tabular-nums">
+                        {quickClockPreview.weekday}, {quickClockPreview.dateStr} ·{' '}
+                        {quickClockPreview.timeStr} ({quickClockPreview.period})
                       </span>
-                    )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMemoryInitialTab('states');
-                    openUtilityScreen('memory');
-                  }}
-                  className="shrink-0 font-semibold text-slate-400 transition-colors hover:text-amber-200 whitespace-nowrap"
-                >
-                  Chỉnh giờ
-                </button>
+                    </div>
+
+                    <div className="grid grid-cols-5 gap-1.5">
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[10px] font-medium text-slate-400">
+                          Giờ
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={23}
+                          value={quickClockDraft.hour}
+                          onChange={(e) =>
+                            updateQuickClockDraftField('hour', e.target.value)
+                          }
+                          className="h-8 w-full rounded-lg bg-slate-900/90 px-2 text-center text-xs font-semibold text-amber-100 tabular-nums ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-amber-400/60"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[10px] font-medium text-slate-400">
+                          Phút
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={59}
+                          value={quickClockDraft.minute}
+                          onChange={(e) =>
+                            updateQuickClockDraftField('minute', e.target.value)
+                          }
+                          className="h-8 w-full rounded-lg bg-slate-900/90 px-2 text-center text-xs font-semibold text-amber-100 tabular-nums ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-amber-400/60"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[10px] font-medium text-slate-400">
+                          Ngày
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={daysInMonth(
+                            quickClockDraft.year,
+                            quickClockDraft.month,
+                          )}
+                          value={quickClockDraft.day}
+                          onChange={(e) =>
+                            updateQuickClockDraftField('day', e.target.value)
+                          }
+                          className="h-8 w-full rounded-lg bg-slate-900/90 px-2 text-center text-xs font-semibold text-slate-100 tabular-nums ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-amber-400/60"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[10px] font-medium text-slate-400">
+                          Tháng
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={12}
+                          value={quickClockDraft.month}
+                          onChange={(e) =>
+                            updateQuickClockDraftField('month', e.target.value)
+                          }
+                          className="h-8 w-full rounded-lg bg-slate-900/90 px-2 text-center text-xs font-semibold text-slate-100 tabular-nums ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-amber-400/60"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[10px] font-medium text-slate-400">
+                          Năm
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={9999}
+                          value={quickClockDraft.year}
+                          onChange={(e) =>
+                            updateQuickClockDraftField('year', e.target.value)
+                          }
+                          className="h-8 w-full rounded-lg bg-slate-900/90 px-1.5 text-center text-xs font-semibold text-slate-100 tabular-nums ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-amber-400/60"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => shiftQuickClockDraft('days', -1)}
+                        className="rounded-lg bg-white/[0.06] px-2 py-1 text-[10px] font-semibold text-slate-200 ring-1 ring-inset ring-white/10 transition-colors hover:bg-white/[0.12]"
+                      >
+                        -1 ngày
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => shiftQuickClockDraft('minutes', -60)}
+                        className="rounded-lg bg-white/[0.06] px-2 py-1 text-[10px] font-semibold text-slate-200 ring-1 ring-inset ring-white/10 transition-colors hover:bg-white/[0.12]"
+                      >
+                        -1 giờ
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => shiftQuickClockDraft('minutes', -15)}
+                        className="rounded-lg bg-white/[0.06] px-2 py-1 text-[10px] font-semibold text-slate-200 ring-1 ring-inset ring-white/10 transition-colors hover:bg-white/[0.12]"
+                      >
+                        -15p
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => shiftQuickClockDraft('minutes', 15)}
+                        className="rounded-lg bg-white/[0.06] px-2 py-1 text-[10px] font-semibold text-slate-200 ring-1 ring-inset ring-white/10 transition-colors hover:bg-white/[0.12]"
+                      >
+                        +15p
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => shiftQuickClockDraft('minutes', 60)}
+                        className="rounded-lg bg-white/[0.06] px-2 py-1 text-[10px] font-semibold text-slate-200 ring-1 ring-inset ring-white/10 transition-colors hover:bg-white/[0.12]"
+                      >
+                        +1 giờ
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => shiftQuickClockDraft('days', 1)}
+                        className="rounded-lg bg-white/[0.06] px-2 py-1 text-[10px] font-semibold text-slate-200 ring-1 ring-inset ring-white/10 transition-colors hover:bg-white/[0.12]"
+                      >
+                        +1 ngày
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuickClockEditorOpen(false);
+                          setMemoryInitialTab('states');
+                          openUtilityScreen('memory');
+                        }}
+                        className="text-[10px] font-medium text-slate-400 underline-offset-2 transition-colors hover:text-slate-200 hover:underline"
+                      >
+                        Mở Sổ tay & Niên đại
+                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setQuickClockEditorOpen(false)}
+                          className="rounded-lg bg-white/[0.06] px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 ring-1 ring-inset ring-white/10 transition-colors hover:bg-white/[0.12]"
+                        >
+                          Hủy
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleSaveQuickStoryClock}
+                          className="rounded-lg bg-amber-500/25 px-3 py-1.5 text-[11px] font-semibold text-amber-100 ring-1 ring-inset ring-amber-400/45 transition-colors hover:bg-amber-500/35"
+                        >
+                          Lưu & đồng bộ
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

@@ -1519,6 +1519,11 @@ export default function App() {
         let nextClock = prev.storyClock;
         let nextCultivation = prev.cultivation;
         const preClock = turnPreClockRef.current.get(turnIndex);
+        const targetTurnForClock = working.turns[turnIndex];
+        const clockGuardCtx = {
+          userText: targetTurnForClock?.user || '',
+          assistantText: targetTurnForClock?.assistant || '',
+        };
         if (
           res.clockUpdate &&
           preClock &&
@@ -1531,6 +1536,7 @@ export default function App() {
             preClock,
             res.clockUpdate,
             turnIndex,
+            clockGuardCtx,
           );
           if (
             reconciled &&
@@ -1566,6 +1572,7 @@ export default function App() {
       if (res.clockUpdate) {
         const preClock = turnPreClockRef.current.get(turnIndex);
         const curClock = stateRef.current.memory?.storyClock;
+        const targetTurnForSnap = working.turns[turnIndex];
         if (
           preClock &&
           curClock?.enabled &&
@@ -1577,6 +1584,10 @@ export default function App() {
             preClock,
             res.clockUpdate,
             turnIndex,
+            {
+              userText: targetTurnForSnap?.user || '',
+              assistantText: targetTurnForSnap?.assistant || '',
+            },
           );
           if (
             reconciled &&
