@@ -5099,7 +5099,13 @@ export function normalizeShowbizPhoneState(raw: unknown): ShowbizPhoneState {
     )) {
       if (!contactId.trim()) continue;
       if (contacts.length > 0 && !validContactIds.has(contactId)) continue;
-      dmThreads[contactId] = normalizeMessages(rawMsgs).slice(-120);
+      // Lọc bỏ sạch mọi tin nhắn DM tự động chèn từ văn bản truyện ở phiên bản cũ (`sb_msg_story_*`)
+      const cleanedMsgs = normalizeMessages(rawMsgs)
+        .filter((m) => !m.id.startsWith('sb_msg_story_'))
+        .slice(-120);
+      if (cleanedMsgs.length > 0) {
+        dmThreads[contactId] = cleanedMsgs;
+      }
     }
   }
 
@@ -6410,25 +6416,23 @@ export function normalizeShowbizPhoneState(raw: unknown): ShowbizPhoneState {
                   ? (c.partnerTier as ShowbizContractPartnerTier)
                   : 'mid_tier';
               const signedByUserFlag = c.signedByUser === true;
+              const outreachNoteRaw =
+                typeof c.partnerOutreachNote === 'string'
+                  ? c.partnerOutreachNote
+                  : '';
               const autoCapturedFlag =
                 c.autoCapturedFromStory === true ||
                 resolvedId.startsWith('sb_story_ft_') ||
-                (c.sourceOrigin === 'story' &&
-                  typeof c.partnerOutreachNote === 'string' &&
-                  c.partnerOutreachNote.includes('Phát hiện trực tiếp từ diễn biến cốt truyện'));
-              const rawHasDoneDeliverable =
-                Array.isArray(c.deliverables) &&
-                c.deliverables.some(
-                  (d) =>
-                    Boolean(d) &&
-                    typeof d === 'object' &&
-                    (d as Record<string, unknown>).done === true,
-                );
-              const isLegacyMistakenAutoSigned =
-                autoCapturedFlag && !signedByUserFlag && !rawHasDoneDeliverable;
+                c.sourceOrigin === 'story' ||
+                outreachNoteRaw.includes('Phát hiện trực tiếp từ diễn biến cốt truyện') ||
+                outreachNoteRaw.includes('Ghi nhận đề nghị hợp tác mới từ');
+              // Lọc bỏ sạch ngay khi tải dữ liệu mọi hợp đồng từng bị parser tự động bắt nhầm từ lịch sử truyện/save
+              if (autoCapturedFlag && !signedByUserFlag) {
+                return null;
+              }
               const rawStatusStr =
                 typeof c.status === 'string' ? c.status.trim().toLowerCase() : '';
-              const mappedStatus: ShowbizContractStatus =
+              const status: ShowbizContractStatus =
                 VALID_CONTRACT_STATUSES.has(rawStatusStr)
                   ? (rawStatusStr as ShowbizContractStatus)
                   : rawStatusStr === 'signed' ||
@@ -6438,10 +6442,6 @@ export function normalizeShowbizPhoneState(raw: unknown): ShowbizPhoneState {
                     : rawStatusStr === 'done' || rawStatusStr === 'finished'
                       ? 'completed'
                       : fallbackStatus || 'offer';
-              const status: ShowbizContractStatus =
-                isLegacyMistakenAutoSigned && mappedStatus === 'active'
-                  ? 'offer'
-                  : mappedStatus;
               const rawTotal =
                 typeof c.totalValueUsd === 'number' && Number.isFinite(c.totalValueUsd)
                   ? c.totalValueUsd
@@ -9839,6 +9839,9 @@ export function normalizeShowbizPhoneState(raw: unknown): ShowbizPhoneState {
             .map((item, idx): ShowbizPhoneNotificationItem | null => {
               if (!item || typeof item !== 'object') return null;
               const o = item as Record<string, unknown>;
+              if (typeof o.id === 'string' && o.id.trim().startsWith('notif_dm_')) {
+                return null;
+              }
               const preview =
                 typeof o.preview === 'string' ? o.preview.trim().slice(0, 200) : '';
               if (!preview) return null;

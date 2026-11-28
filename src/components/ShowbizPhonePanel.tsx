@@ -8600,7 +8600,7 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
                   <span>Hộp thư chủ động gửi tới {mcProfile.name}</span>
                 </div>
                 <p className="text-[11px] text-slate-400">
-                  Đã tắt tự động spam DM mỗi lượt — chỉ nhận khi NPC thực sự nhắn trong lượt truyện hiện tại hoặc khi bạn chủ động kích hoạt.
+                  Đã khóa cứng 100% việc tự động sinh DM từ truyện — tin nhắn NPC chỉ tạo khi bạn nhắn trước trong khung DM hoặc bấm nút &ldquo;+ Nhận tin nhắn NPC&rdquo;.
                 </p>
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-1.5">
@@ -8616,7 +8616,7 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
                   className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg bg-emerald-500/22 px-3 text-[11px] font-semibold text-emerald-100 ring-1 ring-inset ring-emerald-400/45 transition-colors hover:bg-emerald-500/32 whitespace-nowrap"
                 >
                   <Plus className="h-3.5 w-3.5 shrink-0" />
-                  <span>Nhận tin nhắn NPC</span>
+                  <span>+ Nhận tin nhắn NPC</span>
                 </button>
                 {unreadSummary.total > 0 && (
                   <button
@@ -8628,56 +8628,7 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
                     <span>Đọc hết</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => void handleCheckIncomingMessages()}
-                  disabled={incomingLoading}
-                  className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg bg-sky-500/24 px-3 text-[11px] font-semibold text-sky-100 ring-1 ring-inset ring-sky-400/45 transition-colors hover:bg-sky-500/34 disabled:opacity-50 whitespace-nowrap"
-                >
-                  {incomingLoading ? (
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                  ) : (
-                    <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                  )}
-                  <span>
-                    {incomingLoading ? 'Đang nhận tin...' : 'Nhận tin mới ngay'}
-                  </span>
-                </button>
               </div>
-            </div>
-
-            {/* Source focus chips */}
-            <div
-              {...incomingFocusTabsDrag}
-              className="mobile-h-tabs flex items-center gap-1.5 overflow-x-auto flex-nowrap whitespace-nowrap touch-pan-x scrollbar-none pb-0.5"
-            >
-              {(
-                [
-                  { id: 'all', label: 'Đa nguồn (Tất cả)' },
-                  { id: 'friend', label: 'Bạn rủ đi chơi' },
-                  { id: 'npc', label: 'NPC chủ động' },
-                  { id: 'groups', label: 'Nhóm bạn / Gia đình' },
-                  { id: 'fan_page', label: 'Fan / Người lạ / Page' },
-                ] as Array<{ id: ShowbizIncomingFocus; label: string }>
-              ).map((opt) => {
-                const active = incomingFocus === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    data-active={active ? 'true' : undefined}
-                    onClick={() => setIncomingFocus(opt.id)}
-                    aria-pressed={active}
-                    className={`inline-flex min-h-[30px] shrink-0 items-center rounded-lg px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                      active
-                        ? 'bg-sky-500/24 text-sky-100 ring-1 ring-inset ring-sky-400/45'
-                        : 'bg-white/[0.045] text-slate-300 ring-1 ring-inset ring-white/[0.08] hover:bg-white/[0.09] hover:text-white'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
             </div>
 
             {/* Unread Incoming Queue */}

@@ -64,7 +64,6 @@ import {
   computeActiveBeefFameMultiplier,
 } from './showbizBeefEngine';
 import { resolveMusicGenreProfile } from './showbizMusicGenres';
-import { detectAndIngestStoryNpcPhoneActivity } from './showbizPhoneNotifications';
 import { ensureAndRefreshYoutubeReactions } from './showbizReactionEngine';
 import { syncDailyMusicRevenueReport } from './showbizRevenueEngine';
 import {
@@ -2035,11 +2034,6 @@ export function syncShowbizPhoneWithStoryClockAndState(
     (state.turns || []).length > 0
       ? state.turns[state.turns.length - 1]
       : undefined;
-  const npcActivityPreview = detectAndIngestStoryNpcPhoneActivity(
-    state,
-    phone,
-    latestTurn,
-  );
 
   const latestTurnText = `${latestTurn?.assistant || ''}\n${latestTurn?.user || ''}`;
   const latestTurnMentionsSocialOrReact =
@@ -2054,7 +2048,7 @@ export function syncShowbizPhoneWithStoryClockAndState(
     phone.lastDailyRevenueDayKey !== curStamp.dayKey ||
     phone.lastThreadsScannedDayKey !== curStamp.dayKey;
 
-  // Nếu đồng hồ chưa tiến lên, chưa sang ngày mới, chưa có tin/comment NPC và không có thay đổi nào -> return sớm
+  // Nếu đồng hồ chưa tiến lên, chưa sang ngày mới và không có thay đổi nào -> return sớm
   if (
     !isFirstAnchor &&
     !clockProgressed &&
@@ -2065,7 +2059,6 @@ export function syncShowbizPhoneWithStoryClockAndState(
     !achievementsChanged &&
     !economyTouched &&
     !hasPendingThreadsOnClock &&
-    !npcActivityPreview.changed &&
     !latestTurnMentionsSocialOrReact &&
     !missingTodayDailyModules
   ) {
@@ -2326,19 +2319,8 @@ export function syncShowbizPhoneWithStoryClockAndState(
     }
   }
 
-  // Detect & ingest NPC DM messages or comments on Wavy's MXH posts from the latest turn / NPC cutscene
-  let newNotifications: ShowbizPhoneNotificationItem[] = [];
-  if (npcActivityPreview.changed) {
-    const ingested = detectAndIngestStoryNpcPhoneActivity(
-      state,
-      nextPhone,
-      latestTurn,
-    );
-    if (ingested.changed) {
-      nextPhone = ingested.nextPhone;
-      newNotifications = ingested.newNotifications;
-    }
-  }
+  // Khóa cứng 100%: TUYỆT ĐỐI không tự động chèn tin nhắn DM mới từ NPC trong văn bản truyện
+  const newNotifications: ShowbizPhoneNotificationItem[] = [];
 
   // Đồng bộ Threads thế giới, YouTube Streamer Reaction, Doanh thu hàng ngày, X & Reddit theo ngày & mạch truyện
   const threadsWorldSync = processPendingRapidLikesIntoThreads(

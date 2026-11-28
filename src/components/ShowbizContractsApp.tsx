@@ -60,7 +60,6 @@ import {
   declineShowbizEventInvitation,
   deleteShowbizContract,
   detectMainContractConflicts,
-  detectStoryFeaturingOffers,
   estimateDeliverableDurationMinutes,
   evaluateContractMarketLeverage,
   formatDurationMinutesVi,
@@ -920,37 +919,17 @@ export const ShowbizContractsApp: React.FC<ShowbizContractsAppProps> = React.mem
     const latestRef = useRef({ state, phone, economy, signAccount, mcName: mc.name });
     latestRef.current = { state, phone, economy, signAccount, mcName: mc.name };
 
-    // Auto-detect story-born Featuring (ft.) offers when turns advance
-    const lastFeatScanTurnCountRef = useRef<number>(-1);
-    useEffect(() => {
-      const turnCount = state.turns?.length || 0;
-      if (turnCount === 0 || lastFeatScanTurnCountRef.current === turnCount) return;
-      lastFeatScanTurnCountRef.current = turnCount;
-      const detected = detectStoryFeaturingOffers(state, phone, economy);
-      if (detected.addedCount > 0) {
-        onUpdateEconomy((prev) => ({
-          ...prev,
-          contracts: detected.contracts,
-        }));
-      }
-    }, [state, phone, economy, onUpdateEconomy]);
-
     const handleFetchLocalOffers = () => {
-      const storyFt = detectStoryFeaturingOffers(state, phone, economy);
-      const baseEco: ShowbizEconomyState =
-        storyFt.addedCount > 0
-          ? { ...economy, contracts: storyFt.contracts }
-          : economy;
-      const res = generateInboundContractOffers(state, phone, baseEco, {
+      const res = generateInboundContractOffers(state, phone, economy, {
         count: 2,
         focusType: partnerFilter,
       });
       onUpdateEconomy(() => res.nextEconomy);
       setSubTab('offers');
-      const totalAdded = res.added.length + storyFt.addedCount;
+      const totalAdded = res.added.length;
       onShowBanner?.(
         totalAdded > 0
-          ? `${res.manager.name} vừa cập nhật ${totalAdded} lời mời mới${storyFt.addedCount > 0 ? ` (gồm ${storyFt.addedCount} kèo ft. từ cốt truyện)` : ''}.`
+          ? `${res.manager.name} vừa cập nhật ${totalAdded} lời mời mới vào mục Đề nghị / Chờ duyệt.`
           : 'Các đối tác phù hợp hiện đã có trong hộp lời mời hoặc đang triển khai.',
         'info',
       );

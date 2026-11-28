@@ -300,211 +300,22 @@ function detectExplicitPostCommentInAssistantText(
 }
 
 /**
- * Quét DUY NHẤT lượt truyện hiện tại vừa hoàn thành (`latestTurn.assistant`) để đồng bộ
- * tin nhắn DM hoặc bình luận MXH CHỈ KHI chính nhân vật đó thực sự có hành động nhắn tin/bình luận
- * trực tiếp tới Main kèm nội dung thực tế trong lượt vừa diễn ra.
- * TUYỆT ĐỐI TẮT 100% cơ chế tự động spam DM từ NPC khi không có tương tác thực sự.
+ * ĐÃ KHÓA CỨNG 100%: Tuyệt đối KHÔNG tự động chèn tin nhắn DM hay liên hệ NPC từ văn bản truyện
+ * khi người chơi chuyển trang, tải lại trang, chat truyện chính hoặc bấm "Đồng bộ 1 lượt".
+ * Tin nhắn DM từ NPC chỉ được sinh ra khi:
+ *  (a) Người chơi mở khung DM và nhắn trước cho NPC, hoặc
+ *  (b) Người chơi bấm nút "[+ Nhận tin nhắn NPC]" trong tab Tin nhắn DM và xác nhận gửi.
  */
 export function detectAndIngestStoryNpcPhoneActivity(
-  state: ArkState,
+  _state: ArkState,
   phone: ShowbizPhoneState,
-  latestTurn: Turn | undefined,
+  _latestTurn: Turn | undefined,
 ): {
   nextPhone: ShowbizPhoneState;
   changed: boolean;
   newNotifications: ShowbizPhoneNotificationItem[];
 } {
-  if (!latestTurn || !latestTurn.id || !latestTurn.assistant) {
-    return { nextPhone: phone, changed: false, newNotifications: [] };
-  }
-
-  const processedIds = phone.processedPhoneActivityTurnIds || [];
-  if (processedIds.includes(latestTurn.id)) {
-    return { nextPhone: phone, changed: false, newNotifications: [] };
-  }
-
-  const assistantText = String(latestTurn.assistant || '').trim();
-  if (!assistantText) {
-    return { nextPhone: phone, changed: false, newNotifications: [] };
-  }
-
-  const mc = getShowbizMcProfile(state);
-  const mcName = mc.name || 'Wavy';
-  const mcNames = [mc.name, mc.realName, state.player?.name].filter(
-    (s): s is string => Boolean(s && s.trim().length >= 2),
-  );
-  const candidates = collectPersonalNpcCandidates(state, phone, mcName);
-  if (candidates.length === 0) {
-    return { nextPhone: phone, changed: false, newNotifications: [] };
-  }
-
-  const explicitDm = detectExplicitDirectDmInAssistantText(
-    assistantText,
-    candidates,
-    mcNames,
-  );
-  const explicitComment = detectExplicitPostCommentInAssistantText(
-    assistantText,
-    candidates,
-  );
-
-  if (!explicitDm && !explicitComment) {
-    return { nextPhone: phone, changed: false, newNotifications: [] };
-  }
-
-  const now = Date.now();
-  const stamp = getStoryClockStamp(state.memory?.storyClock);
-  const mcGender = resolveShowbizMcGender(state);
-  let nextContacts = [...(phone.contacts || [])];
-  let nextDmThreads = { ...(phone.dmThreads || {}) };
-  let nextPosts = [...(phone.posts || [])];
-  const newNotifications: ShowbizPhoneNotificationItem[] = [];
-
-  if (explicitDm) {
-    const { npc, messageText } = explicitDm;
-    const npcKey = normalizeCharacterKey(npc.name);
-    let contact: ShowbizPhoneContact | undefined = nextContacts.find(
-      (c) =>
-        (npc.contactId && c.id === npc.contactId) ||
-        normalizeCharacterKey(c.name) === npcKey,
-    );
-    if (!contact) {
-      contact = {
-        id: `sb_story_dm_${npcKey.replace(/\s+/g, '_')}_${now}`,
-        name: npc.name,
-        handle: npc.handle,
-        role: npc.role,
-        relation: 'Tương tác trong cốt truyện',
-        source: 'save_npc',
-        contactChannel: 'known',
-        verified: npc.verified ?? true,
-        ...(npc.followers ? { followers: npc.followers } : {}),
-        ...(npc.avatarData ? { avatarData: npc.avatarData } : {}),
-        unreadCount: 0,
-        addedAt: now,
-        lastActiveAt: now,
-      };
-      nextContacts = [contact, ...nextContacts];
-    }
-
-    const senderGender = resolveShowbizPersonGender(
-      contact.name,
-      state,
-      `${contact.role || ''} ${contact.bio || ''}`,
-    );
-    const cleanDmText = sanitizeDmTextForPersonGender(
-      messageText,
-      senderGender,
-      mcGender,
-    );
-
-    const newMsg: ShowbizPhoneMessage = {
-      id: `sb_msg_story_${latestTurn.id}_${now}`,
-      senderId: contact.id,
-      senderName: contact.name,
-      text: cleanDmText,
-      createdAt: now,
-      isMc: false,
-      incomingSource: 'npc',
-      storyClockMinutes: stamp.clockMinutes,
-      storyDateLabel: stamp.dateLabel,
-    };
-
-    const existingThread = nextDmThreads[contact.id] || [];
-    nextDmThreads = {
-      ...nextDmThreads,
-      [contact.id]: [...existingThread, newMsg].slice(-120),
-    };
-
-    nextContacts = nextContacts.map((c) =>
-      c.id === contact!.id
-        ? {
-            ...c,
-            unreadCount: Math.min(99, (c.unreadCount || 0) + 1),
-            lastActiveAt: now,
-          }
-        : c,
-    );
-
-    newNotifications.push({
-      id: `notif_dm_${latestTurn.id}_${now}`,
-      kind: 'dm',
-      senderName: contact.name,
-      senderHandle: contact.handle,
-      preview: cleanDmText.slice(0, 120),
-      targetId: contact.id,
-      targetTitle: contact.name,
-      read: false,
-      createdAt: now,
-      storyDateLabel: stamp.dateLabel,
-    });
-  }
-
-  if (explicitComment) {
-    const mcPostIdx = nextPosts.findIndex((p) => p.isMc);
-    if (mcPostIdx >= 0) {
-      const targetPost = nextPosts[mcPostIdx];
-      const { npc, commentText } = explicitComment;
-      const newComment: ShowbizPhoneComment = {
-        id: `sb_cm_story_${latestTurn.id}_${now}`,
-        authorId: npc.contactId || `npc_${normalizeCharacterKey(npc.name)}`,
-        authorName: npc.name,
-        authorHandle: npc.handle,
-        authorGroup: 'npc',
-        authorBadge: npc.role.slice(0, 24),
-        likes: 120 + (now % 240),
-        text: commentText,
-        createdAt: now,
-      };
-      nextPosts = nextPosts.map((p, idx) =>
-        idx === mcPostIdx
-          ? {
-              ...p,
-              comments: [newComment, ...(p.comments || [])].slice(0, 50),
-              unreadCommentCount: Math.min(99, (p.unreadCommentCount || 0) + 1),
-              lastRefreshedAt: now,
-            }
-          : p,
-      );
-
-      newNotifications.push({
-        id: `notif_cm_${latestTurn.id}_${now}`,
-        kind: 'post_comment',
-        senderName: npc.name,
-        senderHandle: npc.handle,
-        preview: commentText.slice(0, 120),
-        targetId: targetPost.id,
-        targetTitle: targetPost.content.slice(0, 48),
-        read: false,
-        createdAt: now,
-        storyDateLabel: stamp.dateLabel,
-      });
-    }
-  }
-
-  if (newNotifications.length === 0) {
-    return { nextPhone: phone, changed: false, newNotifications: [] };
-  }
-
-  return {
-    nextPhone: {
-      ...phone,
-      contacts: nextContacts,
-      dmThreads: nextDmThreads,
-      posts: nextPosts,
-      phoneNotifications: [
-        ...newNotifications,
-        ...(phone.phoneNotifications || []),
-      ].slice(0, 40),
-      processedPhoneActivityTurnIds: [
-        ...processedIds,
-        latestTurn.id,
-      ].slice(-60),
-      stateRevision: (phone.stateRevision || 0) + 1,
-    },
-    changed: true,
-    newNotifications,
-  };
+  return { nextPhone: phone, changed: false, newNotifications: [] };
 }
 
 export function markPostCommentsAsRead(
