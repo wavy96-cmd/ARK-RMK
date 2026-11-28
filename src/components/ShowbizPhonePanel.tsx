@@ -174,12 +174,14 @@ import {
   formatShowbizPostForStoryBridge,
   generateShowbizIncomingMessagesWithAi,
   generateShowbizNpcPostsWithAi,
+  generateTargetedNpcIncomingDmWithAi,
   getShowbizAccountTypeLabel,
   getShowbizCommentGroupLabel,
   getShowbizContactChannelLabel,
   getShowbizIncomingSourceLabel,
   getShowbizMcProfile,
   isJunkShowbizContactName,
+  isOrganizationOrCompanyName,
   isShowbizDramaPost,
   lookupRealWorldCelebrityFollowers,
   makeShowbizHandle,
@@ -189,6 +191,7 @@ import {
   resolveBaselineFollowersForContact,
   resolveShowbizBluecheck,
   resolveShowbizContactOnlineStatus,
+  resolveShowbizPersonGender,
   resolveShowbizPhoneRuntimeSummary,
   sanitizeShowbizCustomHandle,
   sanitizeShowbizDisplayName,
@@ -4136,6 +4139,70 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
   const [newContactRole, setNewContactRole] = useState('');
   const [newContactRelation, setNewContactRelation] = useState('');
 
+  // Controlled [+ Nhận tin nhắn NPC] drawer state (replaces automatic per-turn NPC DM spam)
+  const [targetedNpcDmOpen, setTargetedNpcDmOpen] = useState(false);
+  const [targetedNpcSearch, setTargetedNpcSearch] = useState('');
+  const [targetedNpcSelectedKey, setTargetedNpcSelectedKey] = useState('');
+  const [targetedNpcCustomName, setTargetedNpcCustomName] = useState('');
+  const [targetedNpcPrompt, setTargetedNpcPrompt] = useState('');
+  const [targetedNpcLoading, setTargetedNpcLoading] = useState(false);
+
+  const targetedNpcOptions = useMemo(() => {
+    const out: Array<{
+      key: string;
+      contactId?: string;
+      name: string;
+      handle: string;
+      role: string;
+      relation: string;
+      fromSave: boolean;
+    }> = [];
+    const seen = new Set<string>();
+
+    for (const c of cleanContacts) {
+      if (c.contactChannel === 'page') continue;
+      if (isOrganizationOrCompanyName(c.name, c.role)) continue;
+      const key = normalizeCharacterKey(c.name);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        key: `contact:${c.id}`,
+        contactId: c.id,
+        name: c.name,
+        handle: c.handle,
+        role: c.role || 'Nghệ sĩ / Showbiz',
+        relation: c.relation || '',
+        fromSave: true,
+      });
+    }
+
+    for (const npc of SHOWBIZ_NPC_DIRECTORY) {
+      if (isOrganizationOrCompanyName(npc.name, npc.role)) continue;
+      const key = normalizeCharacterKey(npc.name);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        key: `dir:${npc.id}`,
+        name: npc.name,
+        handle: npc.handle,
+        role: npc.role || 'Nghệ sĩ / Showbiz',
+        relation: '',
+        fromSave: false,
+      });
+    }
+
+    const q = targetedNpcSearch.trim().toLowerCase();
+    if (!q) return out.slice(0, 32);
+    return out
+      .filter(
+        (item) =>
+          item.name.toLowerCase().includes(q) ||
+          item.handle.toLowerCase().includes(q) ||
+          item.role.toLowerCase().includes(q),
+      )
+      .slice(0, 32);
+  }, [cleanContacts, targetedNpcSearch]);
+
   // Group state
   const [selectedGroupId, setSelectedGroupId] = useState<string>(
     phone.groups[0]?.id || '',
@@ -5617,6 +5684,193 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
     setNewContactRelation('');
     setAddContactOpen(false);
     notify(`Đã thêm "${name}" vào danh bạ save hiện tại.`, 'info');
+  };
+
+  const handleTriggerTargetedNpcDm = async () => {
+    if (targetedNpcLoading) return;
+    if (!runtime.isReady) {
+      notify(
+        'Chưa có Proxy Endpoint để tạo tin nhắn NPC. Mở "Cài đặt AI" ở trên hoặc tab Cấu hình để nhập.',
+        'err',
+      );
+      return;
+    }
+
+    const pickedOption = targetedNpcOptions.find(
+      (opt) => opt.key === targetedNpcSelectedKey,
+    );
+    const customName = targetedNpcCustomName.trim();
+    const targetName = customName || pickedOption?.name || '';
+    const targetRole = customName
+      ? 'Nghệ sĩ / Showbiz'
+      : pickedOption?.role || 'Nghệ sĩ / Showbiz';
+    const targetHandle = customName
+      ? makeShowbizHandle(customName, cleanContacts.length + 1)
+      : pickedOption?.handle || makeShowbizHandle(targetName || 'npc');
+    const targetRelation = customName ? '' : pickedOption?.relation || '';
+    const userPrompt = targetedNpcPrompt.trim();
+
+    if (!targetName || targetName.length < 2) {
+      notify('Hãy chọn một NPC cá nhân trong danh sách hoặc nhập tên nhân vật.', 'err');
+      return;
+    }
+    if (isOrganizationOrCompanyName(targetName, targetRole)) {
+      notify(
+        `"${targetName}" là tên tổ chức/công ty — chỉ nhân vật cá nhân mới có thể gửi DM riêng.`,
+        'err',
+      );
+      return;
+    }
+    if (!userPrompt) {
+      notify(
+        'Hãy nhập bối cảnh, ý chính hoặc câu thoại từ ngoài truyện để NPC nhắn đúng ý bạn.',
+        'err',
+      );
+      return;
+    }
+
+    setTargetedNpcLoading(true);
+    try {
+      const res = await generateTargetedNpcIncomingDmWithAi(state, phone, {
+        contactId: customName ? undefined : pickedOption?.contactId,
+        npcName: targetName,
+        npcHandle: targetHandle,
+        npcRole: targetRole,
+        npcRelation: targetRelation,
+        userContextPrompt: userPrompt,
+      });
+
+      if (!res.ok || res.messages.length === 0) {
+        notify(
+          res.error || 'Chưa tạo được tin nhắn từ NPC. Hãy thử lại hoặc kiểm tra Model Điện thoại.',
+          'err',
+        );
+        return;
+      }
+
+      const now = Date.now();
+      const clockRes = advancePhoneClock(
+        2,
+        `${res.resolvedName} chủ động nhắn tin DM`,
+      );
+      const liveStamp = clockRes
+        ? getStoryClockStamp(
+            addMinutesToClock(normalizeStoryClock(state.memory?.storyClock), 2),
+          )
+        : getStoryClockStamp(state.memory?.storyClock);
+
+      let finalContactId = '';
+      onUpdatePhone((prev) => {
+        const existingContact = (prev.contacts || []).find(
+          (c) =>
+            (pickedOption?.contactId && !customName && c.id === pickedOption.contactId) ||
+            normalizeCharacterKey(c.name) === normalizeCharacterKey(res.resolvedName),
+        );
+
+        let nextContacts = prev.contacts || [];
+        let contactId = existingContact?.id || '';
+
+        if (!existingContact) {
+          const matchedDir = SHOWBIZ_NPC_DIRECTORY.find(
+            (n) => normalizeCharacterKey(n.name) === normalizeCharacterKey(res.resolvedName),
+          );
+          const matchedPortrait = (state.portraitBank?.portraits || []).find(
+            (p) => normalizeCharacterKey(p.name) === normalizeCharacterKey(res.resolvedName),
+          );
+          const verified =
+            matchedDir?.verified ??
+            resolveShowbizBluecheck({
+              name: res.resolvedName,
+              role: res.resolvedRole,
+              inPortraitBank: Boolean(matchedPortrait),
+              portrait: matchedPortrait,
+            });
+          const followers =
+            matchedDir?.followers ??
+            resolveBaselineFollowersForContact({
+              name: res.resolvedName,
+              role: res.resolvedRole,
+              verified,
+              inPortraitBank: Boolean(matchedPortrait),
+            });
+          const createdContact: ShowbizPhoneContact = {
+            id: `sb_npc_dm_${now}_${Math.random().toString(36).slice(2, 6)}`,
+            name: res.resolvedName,
+            handle: matchedDir?.handle || res.resolvedHandle,
+            role: matchedDir?.role || res.resolvedRole,
+            relation: targetRelation,
+            source: 'manual',
+            verified,
+            ...(typeof followers === 'number' ? { followers } : {}),
+            ...(matchedPortrait?.referenceImageData
+              ? { avatarData: matchedPortrait.referenceImageData }
+              : {}),
+            addedAt: now,
+            lastActiveAt: now,
+          };
+          contactId = createdContact.id;
+          nextContacts = [createdContact, ...nextContacts];
+        } else {
+          nextContacts = nextContacts.map((c) =>
+            c.id === existingContact.id
+              ? { ...c, lastActiveAt: now }
+              : c,
+          );
+        }
+
+        finalContactId = contactId;
+        const prevThread = prev.dmThreads?.[contactId] || [];
+        const newMsgs: ShowbizPhoneMessage[] = res.messages.map((msgText, idx) => ({
+          id: `dm_targeted_${now}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+          senderId: contactId,
+          senderName: res.resolvedName,
+          isMc: false,
+          text: msgText,
+          createdAt: now + idx * 1000,
+          storyClockMinutes: liveStamp.clockMinutes + idx,
+          storyDateLabel: liveStamp.dateLabel,
+          incomingSource: 'npc',
+        }));
+
+        const summaryPreview = res.messages.join(' / ').slice(0, 220);
+        return {
+          ...prev,
+          contacts: nextContacts,
+          blockedShowbizNames: removeEntriesFromBlockedShowbizNames(
+            prev.blockedShowbizNames,
+            [res.resolvedName, res.resolvedHandle],
+          ),
+          dmThreads: {
+            ...prev.dmThreads,
+            [contactId]: [...prevThread, ...newMsgs],
+          },
+          recentPhoneToStoryEvents: [
+            {
+              id: `evt_targeted_dm_${now}`,
+              kind: 'dm' as const,
+              summary: `${res.resolvedName} vừa chủ động nhắn DM cho ${mcProfile.name}: "${summaryPreview}"`,
+              createdAt: now,
+              storyDateLabel: liveStamp.dateLabel,
+            },
+            ...(prev.recentPhoneToStoryEvents || []),
+          ].slice(0, 24),
+        };
+      });
+
+      if (finalContactId) {
+        setSelectedContactId(finalContactId);
+        setMobileDmThreadOpen(true);
+      }
+      setTargetedNpcPrompt('');
+      setTargetedNpcCustomName('');
+      setTargetedNpcDmOpen(false);
+      notify(
+        `${res.resolvedName} vừa gửi ${res.messages.length} tin nhắn DM mới cho ${mcProfile.name}.`,
+        'info',
+      );
+    } finally {
+      setTargetedNpcLoading(false);
+    }
   };
 
   const handleDeleteContact = (contact: ShowbizPhoneContact) => {
@@ -8346,10 +8600,24 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
                   <span>Hộp thư chủ động gửi tới {mcProfile.name}</span>
                 </div>
                 <p className="text-[11px] text-slate-400">
-                  Chỉ gọi AI khi bấm kiểm tra — tự khớp giờ trong truyện &amp; ngữ cảnh đời thường / showbiz hiện đại.
+                  Đã tắt tự động spam DM mỗi lượt — chỉ nhận khi NPC thực sự nhắn trong lượt truyện hiện tại hoặc khi bạn chủ động kích hoạt.
                 </p>
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIncomingPanelOpen(false);
+                    setActiveTab('dm');
+                    setMobileDmThreadOpen(false);
+                    setAddContactOpen(false);
+                    setTargetedNpcDmOpen(true);
+                  }}
+                  className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg bg-emerald-500/22 px-3 text-[11px] font-semibold text-emerald-100 ring-1 ring-inset ring-emerald-400/45 transition-colors hover:bg-emerald-500/32 whitespace-nowrap"
+                >
+                  <Plus className="h-3.5 w-3.5 shrink-0" />
+                  <span>Nhận tin nhắn NPC</span>
+                </button>
                 {unreadSummary.total > 0 && (
                   <button
                     type="button"
@@ -9224,7 +9492,22 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
               <span className="min-w-0 truncate text-xs font-bold text-slate-200 tabular-nums">
                 Danh bạ trong save ({cleanContacts.length})
               </span>
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddContactOpen(false);
+                    setTargetedNpcDmOpen((v) => !v);
+                  }}
+                  className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl px-2.5 text-[11px] font-bold ring-1 ring-inset transition-colors whitespace-nowrap ${
+                    targetedNpcDmOpen
+                      ? 'bg-emerald-500/30 text-emerald-50 ring-emerald-400/55'
+                      : 'bg-emerald-500/20 text-emerald-100 ring-emerald-400/40 hover:bg-emerald-500/30'
+                  }`}
+                >
+                  <Plus className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                  <span>Nhận tin nhắn NPC</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setActiveTab('npc_finder')}
@@ -9235,7 +9518,10 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAddContactOpen((v) => !v)}
+                  onClick={() => {
+                    setTargetedNpcDmOpen(false);
+                    setAddContactOpen((v) => !v);
+                  }}
                   className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl bg-white/[0.06] px-2.5 text-[11px] font-semibold text-slate-200 ring-1 ring-inset ring-white/[0.09] hover:bg-white/[0.11] whitespace-nowrap"
                 >
                   <UserPlus className="h-3.5 w-3.5 shrink-0 text-sky-300" />
@@ -9243,6 +9529,129 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
                 </button>
               </div>
             </div>
+
+            {targetedNpcDmOpen && (
+              <div className="space-y-2.5 rounded-xl border border-emerald-400/30 bg-[#0b1525] p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-100">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                      <span>Nhận tin nhắn chủ động từ NPC</span>
+                    </div>
+                    <p className="mt-0.5 text-[10.5px] text-slate-400">
+                      Chọn nhân vật cá nhân &amp; dán bối cảnh/ý chính từ ngoài truyện — AI Điện thoại sẽ viết tin nhắn mở đầu gửi tới {mcProfile.name}.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTargetedNpcDmOpen(false)}
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-white/[0.06] hover:text-slate-100"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {/* Search + personal NPC quick picker */}
+                <div className="space-y-1.5">
+                  <input
+                    type="text"
+                    value={targetedNpcSearch}
+                    onChange={(e) => setTargetedNpcSearch(e.target.value)}
+                    placeholder="Lọc nhanh tên nghệ sĩ / NPC cá nhân..."
+                    className="min-h-[34px] w-full rounded-lg bg-[#121e31] px-2.5 text-xs text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none focus:ring-emerald-400/50"
+                  />
+                  <div className="max-h-28 overflow-y-auto rounded-lg bg-[#09111e] p-1.5 ring-1 ring-inset ring-white/[0.06]">
+                    <div className="flex flex-wrap gap-1">
+                      {targetedNpcOptions.map((opt) => {
+                        const selected =
+                          !targetedNpcCustomName.trim() &&
+                          targetedNpcSelectedKey === opt.key;
+                        const gender = resolveShowbizPersonGender(
+                          opt.name,
+                          state,
+                          opt.role,
+                        );
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() => {
+                              setTargetedNpcSelectedKey(opt.key);
+                              setTargetedNpcCustomName('');
+                            }}
+                            className={`inline-flex min-h-[28px] items-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition-colors ${
+                              selected
+                                ? 'bg-emerald-500/28 text-emerald-50 ring-1 ring-inset ring-emerald-400/55'
+                                : 'bg-white/[0.05] text-slate-200 ring-1 ring-inset ring-white/[0.08] hover:bg-white/[0.1]'
+                            }`}
+                          >
+                            <span>{opt.name}</span>
+                            {opt.fromSave && (
+                              <span className="text-[9.5px] text-emerald-300/90">• Save</span>
+                            )}
+                            {gender !== 'unknown' && (
+                              <span className="text-[9.5px] text-slate-400">
+                                ({gender === 'male' ? 'Nam' : 'Nữ'})
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                      {targetedNpcOptions.length === 0 && (
+                        <span className="px-1.5 py-1 text-[11px] text-slate-400">
+                          Không tìm thấy trong danh sách — hãy nhập tên nhân vật bên dưới.
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    value={targetedNpcCustomName}
+                    onChange={(e) => {
+                      setTargetedNpcCustomName(e.target.value);
+                      if (e.target.value.trim()) setTargetedNpcSelectedKey('');
+                    }}
+                    placeholder="Hoặc nhập tên nhân vật cá nhân khác (VD: Zack Bia, Jennie, SZA...)"
+                    className="min-h-[34px] w-full rounded-lg bg-[#121e31] px-2.5 text-xs text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none focus:ring-emerald-400/50"
+                  />
+                </div>
+
+                {/* Context / main idea textarea */}
+                <textarea
+                  rows={3}
+                  value={targetedNpcPrompt}
+                  onChange={(e) => setTargetedNpcPrompt(e.target.value)}
+                  placeholder={`Dán bối cảnh, câu thoại hoặc ý chính muốn NPC nhắn cho ${mcProfile.name} (VD: vừa nghe bản demo mới nên nhắn rủ tối nay qua studio bàn chuyện collab)...`}
+                  className="w-full resize-none rounded-lg bg-[#121e31] p-2.5 text-xs leading-relaxed text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none focus:ring-emerald-400/50"
+                />
+
+                <div className="flex items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    disabled={targetedNpcLoading}
+                    onClick={() => setTargetedNpcDmOpen(false)}
+                    className="min-h-[34px] rounded-lg px-2.5 text-xs text-slate-400 hover:text-slate-200 disabled:opacity-50"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    disabled={targetedNpcLoading}
+                    onClick={() => void handleTriggerTargetedNpcDm()}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-emerald-500/26 px-3 text-xs font-bold text-emerald-50 ring-1 ring-inset ring-emerald-400/50 hover:bg-emerald-500/35 disabled:opacity-50"
+                  >
+                    {targetedNpcLoading ? (
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span>
+                      {targetedNpcLoading ? 'Đang gọi AI...' : 'Tạo tin nhắn từ NPC'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             {addContactOpen && (
               <div className="space-y-2 rounded-xl bg-[#0d1524] p-2.5 ring-1 ring-white/[0.08]">

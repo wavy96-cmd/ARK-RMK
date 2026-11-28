@@ -935,6 +935,10 @@ export interface ShowbizContractItem {
   linkedWavId?: string;
   linkedReleaseId?: string;
   sourceOrigin?: 'phone' | 'story' | 'manual';
+  /** Đánh dấu hợp đồng được người chơi chủ động bấm ký hoặc xác nhận ký rõ ràng trong lượt hiện tại */
+  signedByUser?: boolean;
+  /** Đánh dấu hợp đồng được bộ quét tự động bắt từ cốt truyện (luôn nằm ở Chờ duyệt, cho phép dọn nhanh) */
+  autoCapturedFromStory?: boolean;
 }
 
 export interface ShowbizEconomyState {

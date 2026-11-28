@@ -7254,6 +7254,205 @@ export function applyShowbizIncomingBatchToPhone(
   };
 }
 
+export interface TargetedNpcIncomingDmResult {
+  ok: boolean;
+  messages: string[];
+  resolvedName: string;
+  resolvedHandle: string;
+  resolvedRole: string;
+  error?: string;
+}
+
+/**
+ * Gọi ĐÚNG 1 request AI tới Slot Model Điện thoại (tự fallback Model chính nếu slot lỗi)
+ * để tạo tin nhắn mở đầu chủ động từ một NPC cá nhân cụ thể theo bối cảnh/ý chính người chơi nhập tay.
+ */
+export async function generateTargetedNpcIncomingDmWithAi(
+  state: ArkState,
+  phone: ShowbizPhoneState,
+  input: {
+    contactId?: string;
+    npcName: string;
+    npcHandle?: string;
+    npcRole?: string;
+    npcRelation?: string;
+    userContextPrompt: string;
+  },
+): Promise<TargetedNpcIncomingDmResult> {
+  const cleanName = sanitizeShowbizDisplayName(input.npcName || '').slice(0, 64);
+  const cleanRole = (input.npcRole || 'Nghệ sĩ / Showbiz').trim().slice(0, 80);
+  const cleanHandle = (input.npcHandle || makeShowbizHandle(cleanName || 'npc')).trim();
+  const userIdea = (input.userContextPrompt || '').trim();
+
+  if (!cleanName || cleanName.length < 2) {
+    return {
+      ok: false,
+      messages: [],
+      resolvedName: cleanName,
+      resolvedHandle: cleanHandle,
+      resolvedRole: cleanRole,
+      error: 'Hãy chọn hoặc nhập tên nhân vật cá nhân sẽ chủ động nhắn cho Main.',
+    };
+  }
+  if (
+    isOrganizationOrCompanyName(cleanName, cleanRole) ||
+    isGenericProseFragmentJunkName(cleanName)
+  ) {
+    return {
+      ok: false,
+      messages: [],
+      resolvedName: cleanName,
+      resolvedHandle: cleanHandle,
+      resolvedRole: cleanRole,
+      error: `"${cleanName}" là tên tổ chức/công ty hoặc không hợp lệ — chỉ nhân vật/nghệ sĩ cá nhân mới có thể nhắn DM riêng.`,
+    };
+  }
+  if (!userIdea) {
+    return {
+      ok: false,
+      messages: [],
+      resolvedName: cleanName,
+      resolvedHandle: cleanHandle,
+      resolvedRole: cleanRole,
+      error: 'Hãy nhập nội dung, ý chính hoặc bối cảnh để NPC nhắn tin đúng ý bạn.',
+    };
+  }
+
+  const mc = getShowbizMcProfile(state);
+  const mcGender = resolveShowbizMcGender(state);
+  const npcGender = resolveShowbizPersonGender(cleanName, state, cleanRole);
+  const matchedContact = input.contactId
+    ? (phone.contacts || []).find((c) => c.id === input.contactId)
+    : (phone.contacts || []).find(
+        (c) => normalizeCharacterKey(c.name) === normalizeCharacterKey(cleanName),
+      );
+  const recentThread = matchedContact
+    ? (phone.dmThreads?.[matchedContact.id] || [])
+        .filter((m) => !m.isSystemNotice)
+        .slice(-8)
+    : [];
+  const threadPreview = recentThread.length
+    ? recentThread
+        .map((m) => `- ${m.isMc ? mc.name : cleanName}: ${m.text}`)
+        .join('\n')
+    : '(Chưa có lịch sử nhắn tin DM trước đó)';
+
+  const storyContext = buildCompactStoryContextForPhone(state, {
+    focusContacts: matchedContact ? [matchedContact] : [],
+    mode: 'dm',
+  });
+  const clockStamp = getStoryClockStamp(state.memory?.storyClock);
+
+  const genderRule =
+    npcGender === 'male'
+      ? `- GIỚI TÍNH BẮT BUỘC: ${cleanName} là NAM. Xưng "anh", "tôi", "mình", "tớ" hoặc "bro" — TUYỆT ĐỐI CẤM tự xưng "Chị" hay dùng đại từ nữ giới!`
+      : npcGender === 'female'
+        ? `- GIỚI TÍNH BẮT BUỘC: ${cleanName} là NỮ. Dùng xưng hô tự nhiên đúng giới tính nữ với ${mc.name}.`
+        : `- Xưng hô tự nhiên, phù hợp đúng danh tính & quan hệ giữa ${cleanName} và ${mc.name}.`;
+
+  const systemPrompt = [
+    `Bạn nhập vai nhân vật cá nhân "${cleanName}" (${cleanHandle}${cleanRole ? ` · ${cleanRole}` : ''}) đang chủ động mở điện thoại nhắn tin DM trực tiếp cho "${mc.name}" (${mc.handle}).`,
+    `QUY TẮC BẮT BUỘC:`,
+    `- Thời điểm hiện tại trong truyện: ${clockStamp.dateLabel}.`,
+    `- Bám sát 100% bối cảnh/ý chính do người chơi cung cấp bên dưới. Không lạc đề, không tự bịa kịch bản khác, không dùng văn mẫu cứng.`,
+    genderRule,
+    `- Chỉ viết đúng nội dung tin nhắn điện thoại (1–2 bong bóng tin nhắn ngắn gọn, tự nhiên như người thật nhắn DM bằng tiếng Việt, có thể chêm từ tiếng Anh tự nhiên nếu hợp phong cách nhân vật).`,
+    `- TUYỆT ĐỐI KHÔNG viết lời dẫn ngôi thứ ba, KHÔNG mô tả hành động trong dấu ngoặc/sao (*...*), KHÔNG lồng yếu tố tu tiên/kiếm hiệp.`,
+    `- Trả về DUY NHẤT JSON hợp lệ: {"messages":["Tin nhắn 1...","Tin nhắn 2 (tùy chọn)..."]}`,
+  ].join('\n');
+
+  const promptText = [
+    storyContext,
+    `\nThông tin nhân vật nhắn tin:`,
+    `- Tên: ${cleanName} (${cleanHandle})`,
+    `- Vai trò: ${cleanRole}`,
+    input.npcRelation || matchedContact?.relation
+      ? `- Quan hệ với ${mc.name}: ${input.npcRelation || matchedContact?.relation}`
+      : '',
+    `\nLịch sử DM gần nhất giữa ${cleanName} và ${mc.name}:\n${threadPreview}`,
+    `\nBỐI CẢNH / Ý CHÍNH / CÂU THOẠI TỪ NGƯỜI CHƠI (BẮT BUỘC BÁM SÁT ĐỂ ${cleanName} NHẮN MỞ ĐẦU CHO ${mc.name}):`,
+    `"""\n${userIdea.slice(0, 1800)}\n"""`,
+    `\nHãy tạo 1–2 tin nhắn DM mở đầu tự nhiên từ ${cleanName} gửi tới ${mc.name}.`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const res = await callShowbizPhoneSlotWithMainFallback(state, promptText, {
+    systemPrompt,
+    timeoutMs: 48000,
+    maxTokens: 2800,
+    logPrefix: `[ShowbizPhone:TargetedNpcDm:${cleanName}]`,
+  });
+
+  if (!res.ok || !res.text) {
+    return {
+      ok: false,
+      messages: [],
+      resolvedName: cleanName,
+      resolvedHandle: cleanHandle,
+      resolvedRole: cleanRole,
+      error: res.errorMessage || 'Chưa nhận được phản hồi từ Model Điện thoại.',
+    };
+  }
+
+  let parsedMessages: string[] = [];
+  const rawText = String(res.text || '').trim();
+  const fenced = rawText.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : rawText;
+  const start = candidate.indexOf('{');
+  const end = candidate.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    try {
+      const obj = JSON.parse(candidate.slice(start, end + 1)) as Record<string, unknown>;
+      if (Array.isArray(obj.messages)) {
+        parsedMessages = obj.messages
+          .map((m) => String(m || '').trim())
+          .filter((m) => m.length >= 2)
+          .slice(0, 3);
+      } else if (typeof obj.text === 'string' && obj.text.trim()) {
+        parsedMessages = [obj.text.trim()];
+      } else if (typeof obj.message === 'string' && obj.message.trim()) {
+        parsedMessages = [obj.message.trim()];
+      }
+    } catch {
+      // Fallback to raw text extraction below
+    }
+  }
+
+  if (parsedMessages.length === 0) {
+    const cleanedFallback = rawText
+      .replace(/^```[\s\S]*?\n|```$/g, '')
+      .replace(/^\s*["“]|["”]\s*$/g, '')
+      .trim();
+    if (cleanedFallback.length >= 2 && !cleanedFallback.startsWith('{')) {
+      parsedMessages = [cleanedFallback.slice(0, 480)];
+    }
+  }
+
+  const sanitizedMessages = parsedMessages
+    .map((m) => sanitizeDmTextForPersonGender(m, npcGender, mcGender).trim())
+    .filter((m) => m.length >= 2);
+
+  if (sanitizedMessages.length === 0) {
+    return {
+      ok: false,
+      messages: [],
+      resolvedName: cleanName,
+      resolvedHandle: cleanHandle,
+      resolvedRole: cleanRole,
+      error: 'AI trả về tin nhắn rỗng — vui lòng thử lại.',
+    };
+  }
+
+  return {
+    ok: true,
+    messages: sanitizedMessages,
+    resolvedName: cleanName,
+    resolvedHandle: cleanHandle,
+    resolvedRole: cleanRole,
+  };
+}
+
 function stableSuperstarHash(input: string): number {
   let h = 2166136261;
   for (let i = 0; i < input.length; i += 1) {

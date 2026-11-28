@@ -19,6 +19,10 @@ import type {
   ShowbizRegionId,
 } from '../types/ark';
 import { callAiJsonOrTextDetailed, stripStoryPlanningAndMeta } from './api';
+import {
+  isGenericProseFragmentJunkName,
+  isHardBlacklistedJunkCharacterName,
+} from './characterUtils';
 import { formatCompactCountDot } from './currencyFormat';
 import {
   clockToEpochMinutes,
@@ -37,6 +41,7 @@ import {
 import {
   buildShowbizPhoneEffectiveState,
   getShowbizMcProfile,
+  isOrganizationOrCompanyName,
   resolveShowbizPhoneRuntimeSummary,
   sanitizeModernShowbizContextText,
 } from './showbizPhone';
@@ -2011,6 +2016,7 @@ export function signShowbizContract(
       : {}),
     paidUsd: upfront,
     signedAt: now,
+    signedByUser: true,
     updatedAt: now,
     progressPct: Math.max(10, target.progressPct),
     lastProgressNote: `Đã ký hợp đồng qua ${target.managerName} · Nhận cọc ${formatUsd(upfront)}`,
@@ -2100,6 +2106,75 @@ export function declineShowbizContract(
       ...economy,
       contracts: nextContracts,
     },
+  };
+}
+
+export function deleteShowbizContract(
+  economy: ShowbizEconomyState,
+  contractId: string,
+): { ok: true; nextEconomy: ShowbizEconomyState; removed: ShowbizContractItem } | { ok: false; error: string } {
+  const list = economy.contracts || [];
+  const target = list.find((c) => c.id === contractId);
+  if (!target) return { ok: false, error: 'Không tìm thấy hợp đồng cần xóa.' };
+  return {
+    ok: true,
+    removed: target,
+    nextEconomy: {
+      ...economy,
+      contracts: list.filter((c) => c.id !== contractId),
+    },
+  };
+}
+
+export function isAutoCapturedMistakenContract(c: ShowbizContractItem): boolean {
+  const hasCompletedDeliverable = Array.isArray(c.deliverables) && c.deliverables.some((d) => d.done);
+  if (c.signedByUser && hasCompletedDeliverable) return false;
+  if (
+    isHardBlacklistedJunkCharacterName(c.partnerName) ||
+    isGenericProseFragmentJunkName(c.partnerName)
+  ) {
+    return true;
+  }
+  if (c.id.startsWith('sb_story_ft_') && !c.signedByUser) return true;
+  if (c.autoCapturedFromStory && !c.signedByUser) return true;
+  if (
+    c.sourceOrigin === 'story' &&
+    !c.signedByUser &&
+    !hasCompletedDeliverable &&
+    (c.partnerOutreachNote || '').includes('Phát hiện trực tiếp từ diễn biến cốt truyện')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function purgeMistakenAutoContracts(
+  economy: ShowbizEconomyState,
+): {
+  nextEconomy: ShowbizEconomyState;
+  removedCount: number;
+  removedNames: string[];
+} {
+  const list = economy.contracts || [];
+  const removedNames: string[] = [];
+  const kept: ShowbizContractItem[] = [];
+  for (const c of list) {
+    if (isAutoCapturedMistakenContract(c)) {
+      removedNames.push(c.partnerName);
+    } else {
+      kept.push(c);
+    }
+  }
+  if (removedNames.length === 0) {
+    return { nextEconomy: economy, removedCount: 0, removedNames: [] };
+  }
+  return {
+    nextEconomy: {
+      ...economy,
+      contracts: kept,
+    },
+    removedCount: removedNames.length,
+    removedNames,
   };
 }
 
@@ -2506,18 +2581,55 @@ export function syncContractsAndBrandStockWithStory(
     changed = true;
   }
 
-  // 2. First-time initialization of Contracts inbox (2 realistic offers relayed via manager)
+  // 2. Khởi tạo mảng hợp đồng rỗng nếu save chưa có — TUYỆT ĐỐI KHÔNG tự bơm hợp đồng ảo hoặc tự ký từ mảnh rời rạc
   const hadContractsArray = Array.isArray(workingEco.contracts);
   if (!hadContractsArray) {
-    const seeded = generateInboundContractOffers(state, phone, workingEco, {
-      count: 2,
-      salt: `init_${state.player?.name || 'main'}`,
-    });
-    workingEco = seeded.nextEconomy;
+    workingEco = {
+      ...workingEco,
+      contracts: [],
+    };
     changed = true;
   }
 
-  // 3. Turn-by-turn real-time market sync (KHÔNG tự động hoàn tất ngầm đầu việc hợp đồng — để người chơi tự bấm [Hoàn thành] đẩy ra chính văn!)
+  // 2B. Tự động hạ cấp các hợp đồng `sb_story_ft_*` bắt nhầm từ phiên bản cũ chưa được người chơi ký thực sự về trạng thái Chờ duyệt
+  if (Array.isArray(workingEco.contracts) && workingEco.contracts.length > 0) {
+    let demotedCount = 0;
+    const sanitizedContracts = workingEco.contracts.map((c) => {
+      const hasDone = Array.isArray(c.deliverables) && c.deliverables.some((d) => d.done);
+      if (
+        c.status === 'active' &&
+        !c.signedByUser &&
+        !hasDone &&
+        (c.id.startsWith('sb_story_ft_') ||
+          c.autoCapturedFromStory ||
+          (c.sourceOrigin === 'story' &&
+            (c.partnerOutreachNote || '').includes('Phát hiện trực tiếp từ diễn biến cốt truyện')))
+      ) {
+        demotedCount += 1;
+        return {
+          ...c,
+          status: 'offer' as const,
+          paidUsd: 0,
+          progressPct: 0,
+          negotiationStatus: 'idle' as const,
+          signedAt: undefined,
+          autoCapturedFromStory: true,
+          lastProgressNote:
+            'Đã đưa về mục Đề nghị / Chờ duyệt — cần bạn chủ động bấm [Ký hợp đồng] hoặc [Từ chối / Xóa].',
+        };
+      }
+      return c;
+    });
+    if (demotedCount > 0) {
+      workingEco = {
+        ...workingEco,
+        contracts: sanitizedContracts,
+      };
+      changed = true;
+    }
+  }
+
+  // 3. Turn-by-turn real-time market sync (KHÔNG tự động hoàn tất ngầm đầu việc hợp đồng, KHÔNG tự bơm/tự ký hợp đồng ảo)
   const prevSyncedTurns =
     typeof workingEco.lastContractsSyncTurnCount === 'number'
       ? workingEco.lastContractsSyncTurnCount
@@ -2561,8 +2673,52 @@ export function syncContractsAndBrandStockWithStory(
     }
   }
 
-  // 4. Giãn nhịp lời mời hợp đồng & nghệ sĩ lớn theo đồng hồ trong game (storyClock) + độ nổi tiếng thực tế
-  // Chừa khoảng nghỉ cho Main sinh hoạt đời thường, thu âm Studio & đi cốt truyện thay vì spam liên tục mỗi lượt/mỗi ngày.
+  // 4. Kiểm tra ĐIỀU KIỆN KÉP chặt chẽ cho việc ký hợp đồng trong chính lượt truyện HIỆN TẠI:
+  // Chỉ chuyển một hợp đồng ĐÃ CÓ SẴN đề nghị rõ ràng (status = 'offer' | 'negotiating') sang 'active'
+  // khi chính lượt truyện hiện tại vừa mô tả rõ hành động Main đặt bút ký / chốt ký hợp đồng cùng đúng đối tác đó.
+  const latestTurn = (state.turns || []).length > 0 ? state.turns[state.turns.length - 1] : undefined;
+  const latestTurnText = `${latestTurn?.user || ''}\n${latestTurn?.assistant || ''}`.trim();
+  if (turnDelta > 0 && latestTurnText && Array.isArray(workingEco.contracts)) {
+    const EXPLICIT_SIGNING_RE =
+      /(?:đặt\s*bút\s*ký|chính\s*thức\s*ký\s*(?:kết|hợp\s*đồng)|ký\s*tên\s*(?:vào|lên)\s*(?:bản\s*)?hợp\s*đồng|hoàn\s*tất\s*ký\s*kết\s*hợp\s*đồng|chốt\s*ký\s*hợp\s*đồng|signed\s+the\s+contract)/i;
+    const NEGATED_SIGN_RE =
+      /(?:chưa\s*ký|không\s*ký|từ\s*chối\s*ký|chờ\s*ký|cân\s*nhắc\s*ký|định\s*ký|sẽ\s*ký|muốn\s*ký)/i;
+    const sentences = latestTurnText
+      .split(/(?<=[.!?\n])\s+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 12);
+
+    for (const candidate of workingEco.contracts) {
+      if (candidate.status !== 'offer' && candidate.status !== 'negotiating') continue;
+      const partnerLower = candidate.partnerName.trim().toLowerCase();
+      if (partnerLower.length < 2) continue;
+      const matchedSigningSentence = sentences.find(
+        (sent) =>
+          sent.toLowerCase().includes(partnerLower) &&
+          EXPLICIT_SIGNING_RE.test(sent) &&
+          !NEGATED_SIGN_RE.test(sent),
+      );
+      if (matchedSigningSentence) {
+        const signedRes = signShowbizContract(
+          state,
+          { ...phone, economy: workingEco, ...(workingStats ? { creatorStats: workingStats } : {}) },
+          workingEco,
+          candidate.id,
+          candidate.account,
+        );
+        if (signedRes.ok) {
+          workingEco = signedRes.nextEconomy;
+          if (signedRes.nextCreatorStats) workingStats = signedRes.nextCreatorStats;
+          changed = true;
+          events.push(
+            `Xác nhận Main đã đặt bút ký hợp đồng "${candidate.roleTitle}" với ${candidate.partnerName} trong lượt truyện hiện tại.`,
+          );
+        }
+      }
+    }
+  }
+
+  // Cập nhật baseline độ phủ sóng mà KHÔNG tự bơm lời mời rác
   const phoneForLeverage: ShowbizPhoneState = {
     ...phone,
     economy: workingEco,
@@ -2573,159 +2729,9 @@ export function syncContractsAndBrandStockWithStory(
     phoneForLeverage,
     workingEco,
   );
-  const nowClockMinutes = clockToEpochMinutes(
-    normalizeStoryClock(state.memory?.storyClock),
-  );
-  const prevReach = workingEco.lastContractTriggerReach;
-  const prevBestRank = workingEco.lastContractTriggerBestRank;
-  const openOffersCount = (workingEco.contracts || []).filter(
-    (c) => c.status === 'offer' || c.status === 'negotiating',
-  ).length;
-  const activeContractsCount = (workingEco.contracts || []).filter(
-    (c) => c.status === 'active',
-  ).length;
-
-  const lastOfferClockMin = workingEco.lastAutoOfferClockMinutes;
-  const lastOfferTurn = workingEco.lastAutoOfferTurnCount ?? 0;
-  const turnsSinceLastOffer = Math.max(0, currentTurns - lastOfferTurn);
-  const inGameHoursSinceLastOffer =
-    typeof lastOfferClockMin === 'number' && Number.isFinite(lastOfferClockMin)
-      ? Math.max(0, (nowClockMinutes - lastOfferClockMin) / 60)
-      : 999;
-
-  // Cooldown tăng dần theo độ nổi tiếng (nghệ sĩ mới càng thưa hơn, sao lớn vẫn giãn tối thiểu 30–36h in-game)
-  const minNormalCooldownHours =
-    leverage.tier === 'global_icon'
-      ? 30
-      : leverage.tier === 'star'
-        ? 36
-        : leverage.tier === 'breakout'
-          ? 42
-          : 54;
-  const minNormalCooldownTurns =
-    leverage.tier === 'global_icon' || leverage.tier === 'star' ? 4 : 5;
-  const maxAutoOpenOffers = leverage.tier === 'global_icon' ? 3 : 2;
-
-  const isRestingWindow =
-    typeof workingEco.restModeUntilClockMinutes === 'number' &&
-    nowClockMinutes < workingEco.restModeUntilClockMinutes;
-  const isBusyWithActiveContracts =
-    activeContractsCount >= 2 && openOffersCount >= 1;
-
-  const hasBaseline = typeof prevReach === 'number';
-  const reachSpiked =
-    hasBaseline &&
-    leverage.effectiveReach >= Math.round((prevReach || 0) * 1.45 + 12_000);
-  const rankEnteredOrClimbed =
-    hasBaseline &&
-    leverage.bestChartRank !== null &&
-    (prevBestRank === undefined ||
-      prevBestRank === null ||
-      leverage.bestChartRank <= prevBestRank - 12 ||
-      (leverage.bestChartRank <= 10 && (prevBestRank || 999) > 10) ||
-      (leverage.bestChartRank <= 25 && (prevBestRank || 999) > 25));
-
-  const majorMilestoneReady =
-    (reachSpiked || rankEnteredOrClimbed) &&
-    inGameHoursSinceLastOffer >= 24 &&
-    turnsSinceLastOffer >= 2;
-  const periodicPacedOffer =
-    turnDelta > 0 &&
-    openOffersCount === 0 &&
-    activeContractsCount < 2 &&
-    inGameHoursSinceLastOffer >= minNormalCooldownHours &&
-    turnsSinceLastOffer >= minNormalCooldownTurns;
-
-  // Giới hạn nhịp lời mời hợp tác với nghệ sĩ lớn (artist_collab / luxury_global): tối thiểu 96h (4 ngày in-game)
-  const lastBigArtistClockMin = workingEco.lastBigArtistOfferClockMinutes;
-  const hoursSinceBigArtist =
-    typeof lastBigArtistClockMin === 'number' && Number.isFinite(lastBigArtistClockMin)
-      ? Math.max(0, (nowClockMinutes - lastBigArtistClockMin) / 60)
-      : 999;
-  const recentBigWindow = (workingEco.bigArtistOffersWindowClockMinutes || []).filter(
-    (ts) => nowClockMinutes - ts <= 7 * 24 * 60 && nowClockMinutes >= ts,
-  );
-  const maxBigArtistsPerWeek = leverage.tier === 'global_icon' ? 2 : 1;
-  const canOfferBigArtistCollab =
-    hoursSinceBigArtist >= 96 &&
-    recentBigWindow.length < maxBigArtistsPerWeek &&
-    (leverage.tier !== 'rookie' ||
-      (leverage.bestChartRank !== null && leverage.bestChartRank <= 50));
-
   if (
-    hadContractsArray &&
-    !isRestingWindow &&
-    !isBusyWithActiveContracts &&
-    openOffersCount < maxAutoOpenOffers &&
-    (majorMilestoneReady || periodicPacedOffer)
-  ) {
-    let focusType: ShowbizContractPartnerType | 'all' = 'brand';
-    if (rankEnteredOrClimbed) {
-      if (canOfferBigArtistCollab && (leverage.bestChartRank || 99) <= 25) {
-        focusType = 'artist_collab';
-      } else {
-        focusType =
-          (leverage.bestChartRank || 99) <= 20 ? 'fashion_house' : 'brand';
-      }
-      triggerReason = `BXH bứt phá #${leverage.bestChartRank}`;
-    } else if (reachSpiked) {
-      focusType =
-        leverage.tier === 'star' || leverage.tier === 'global_icon'
-          ? 'fashion_house'
-          : 'brand';
-      triggerReason = `Độ phủ sóng tăng mạnh (${leverage.tierLabel})`;
-    } else {
-      focusType =
-        canOfferBigArtistCollab && currentTurns % 3 === 0
-          ? 'artist_collab'
-          : currentTurns % 2 === 0
-            ? 'brand'
-            : 'fashion_house';
-      triggerReason = 'Lời mời định kỳ theo nhịp hoạt động';
-    }
-
-    const inbound = generateInboundContractOffers(
-      state,
-      phoneForLeverage,
-      workingEco,
-      {
-        count: 1,
-        focusType,
-        salt: `auto_${currentTurns}_${leverage.bestChartRank || 0}_${Math.round(leverage.effectiveReach / 1000)}`,
-      },
-    );
-    const addedItem = inbound.added[0];
-    const isBigArtistOffer = Boolean(
-      addedItem &&
-        (addedItem.partnerType === 'artist_collab' ||
-          addedItem.partnerTier === 'luxury_global'),
-    );
-    workingEco = {
-      ...inbound.nextEconomy,
-      lastContractTriggerReach: leverage.effectiveReach,
-      ...(leverage.bestChartRank !== null
-        ? { lastContractTriggerBestRank: leverage.bestChartRank }
-        : {}),
-      lastAutoOfferTurnCount: currentTurns,
-      lastAutoOfferClockMinutes: nowClockMinutes,
-      ...(isBigArtistOffer
-        ? {
-            lastBigArtistOfferClockMinutes: nowClockMinutes,
-            bigArtistOffersWindowClockMinutes: [...recentBigWindow, nowClockMinutes].slice(-8),
-          }
-        : {}),
-    };
-    changed = true;
-    if (addedItem) {
-      newlyAddedOffers.push(...inbound.added);
-      events.push(
-        `${inbound.manager.name} báo lời mời mới từ ${addedItem.partnerName}${triggerReason ? ` (${triggerReason})` : ''}.`,
-      );
-    }
-  } else if (
-    !hasBaseline ||
-    (leverage.bestChartRank !== null &&
-      prevBestRank === undefined)
+    typeof workingEco.lastContractTriggerReach !== 'number' ||
+    (leverage.bestChartRank !== null && workingEco.lastContractTriggerBestRank === undefined)
   ) {
     workingEco = {
       ...workingEco,
@@ -3863,10 +3869,15 @@ export function createOrAttachFeaturingCollab(
     5,
     Math.min(50, Math.round(input.royaltyPct ?? existingContract?.royaltyPct ?? 25)),
   );
-  const nextStatus: ShowbizContractItem['status'] =
-    input.activateImmediately === false
-      ? existingContract?.status || 'offer'
-      : 'active';
+  // Khóa chặt hợp đồng: nguồn từ truyện ('story') tuyệt đối KHÔNG được tự nhảy sang 'active'
+  // Chỉ chuyển 'active' khi người chơi chủ động tích chọn kích hoạt/ký thủ công trên giao diện Điện thoại.
+  const canActivate =
+    input.sourceOrigin !== 'story' && input.activateImmediately !== false;
+  const nextStatus: ShowbizContractItem['status'] = canActivate
+    ? 'active'
+    : existingContract?.status === 'active' && existingContract.signedByUser
+      ? 'active'
+      : 'offer';
 
   const contract: ShowbizContractItem = existingContract
     ? {
@@ -3879,10 +3890,17 @@ export function createOrAttachFeaturingCollab(
         ...(matchedWav?.id ? { linkedWavId: matchedWav.id } : {}),
         ...(matchedRelease?.id ? { linkedReleaseId: matchedRelease.id } : {}),
         status: nextStatus,
-        signedAt: existingContract.signedAt || (nextStatus === 'active' ? now : undefined),
+        ...(canActivate ? { signedByUser: true } : {}),
+        signedAt:
+          nextStatus === 'active'
+            ? existingContract.signedAt || now
+            : undefined,
         updatedAt: now,
         termsSummary: `Hợp tác âm nhạc "${cleanTrack}" ft. ${cleanArtist} · Vai trò: ${cleanRole} · Chia sẻ bản quyền ${royaltyPct}%.`,
-        lastProgressNote: `Đã chốt hợp tác ft. ${cleanArtist} cho ca khúc "${cleanTrack}" (${cleanRole}).`,
+        lastProgressNote:
+          nextStatus === 'active'
+            ? `Đã chốt hợp tác ft. ${cleanArtist} cho ca khúc "${cleanTrack}" (${cleanRole}).`
+            : `Đề nghị hợp tác ft. ${cleanArtist} cho ca khúc "${cleanTrack}" đang chờ ${mcName} xác nhận ký.`,
       }
     : {
         id: contractId,
@@ -3898,7 +3916,7 @@ export function createOrAttachFeaturingCollab(
           input.sourceOrigin === 'story'
             ? `${cleanArtist} và ${mcName} đã trao đổi trực tiếp trong mạch truyện chính về kèo hợp tác âm nhạc "${cleanTrack}".`
             : `${mcName} chủ động khởi tạo kèo hợp tác âm nhạc "${cleanTrack}" (ft. ${cleanArtist}) và chuyển quản lý ${manager.name} xác nhận.`,
-        managerBrief: `Kèo Featuring "${cleanTrack}" cùng ${cleanArtist} (${cleanRole}). Đã đồng bộ sang Phòng thu Studio & Lịch trình.`,
+        managerBrief: `Kèo Featuring "${cleanTrack}" cùng ${cleanArtist} (${cleanRole}). ${nextStatus === 'active' ? 'Đã đồng bộ sang Phòng thu Studio & Lịch trình.' : 'Đang nằm ở Đề nghị / Chờ duyệt để bạn quyết định ký hoặc xóa.'}`,
         termsSummary: `Hợp tác thu âm, mix/master và phát hành "${cleanTrack}" (ft. ${cleanArtist}) · Vai trò: ${cleanRole} · Royalty ${royaltyPct}%.`,
         totalValueUsd: baseValue,
         initialOfferUsd: baseValue,
@@ -3907,35 +3925,46 @@ export function createOrAttachFeaturingCollab(
         royaltyPct,
         account: 'personal',
         status: nextStatus,
-        progressPct: matchedRelease ? 100 : matchedWav ? 45 : 20,
+        progressPct:
+          nextStatus === 'active'
+            ? matchedRelease
+              ? 100
+              : matchedWav
+                ? 45
+                : 20
+            : 0,
         durationTurns: 4,
         turnsElapsed: 0,
-        negotiationRounds: 1,
-        currentRound: 1,
+        negotiationRounds: nextStatus === 'active' ? 1 : 0,
+        currentRound: nextStatus === 'active' ? 1 : 0,
         negotiationStatus: nextStatus === 'active' ? 'agreed' : 'idle',
         deliverables: [
           {
             id: `ft_del_1_${now}`,
             label: `Gửi beat / bản nháp "${cleanTrack}" & chốt phần ${cleanRole} cùng ${cleanArtist}`,
-            done: Boolean(matchedWav || matchedRelease),
+            done: nextStatus === 'active' && Boolean(matchedWav || matchedRelease),
             durationMinutes: 120,
-            ...(matchedWav || matchedRelease ? { completedAt: now } : {}),
+            ...(nextStatus === 'active' && (matchedWav || matchedRelease)
+              ? { completedAt: now }
+              : {}),
           },
           {
             id: `ft_del_2_${now}`,
             label: `Thu âm vocal ft. ${cleanArtist}, Mix & Master hoàn chỉnh file .wav`,
-            done: Boolean(
-              matchedRelease ||
-                (matchedWav &&
-                  matchedWav.mixStatus === 'mixed' &&
-                  matchedWav.masterStatus === 'mastered'),
-            ),
+            done:
+              nextStatus === 'active' &&
+              Boolean(
+                matchedRelease ||
+                  (matchedWav &&
+                    matchedWav.mixStatus === 'mixed' &&
+                    matchedWav.masterStatus === 'mastered'),
+              ),
             durationMinutes: 180,
           },
           {
             id: `ft_del_3_${now}`,
             label: `Phát hành đa nền tảng Distro & quảng bá "${cleanTrack} (ft. ${cleanArtist})"`,
-            done: Boolean(matchedRelease),
+            done: nextStatus === 'active' && Boolean(matchedRelease),
             durationMinutes: 90,
           },
         ],
@@ -3945,7 +3974,8 @@ export function createOrAttachFeaturingCollab(
         region,
         createdAt: now,
         updatedAt: now,
-        ...(nextStatus === 'active' ? { signedAt: now } : {}),
+        ...(nextStatus === 'active' ? { signedAt: now, signedByUser: true } : {}),
+        ...(input.sourceOrigin === 'story' ? { autoCapturedFromStory: true } : {}),
         featuringArtist: cleanArtist,
         featuringRole: cleanRole,
         linkedTrackTitle: cleanTrack,
@@ -4072,8 +4102,10 @@ export function createOrAttachFeaturingCollab(
 }
 
 /**
- * Quét các lượt truyện gần nhất để tự động phát hiện lời mời / thỏa thuận Featuring (ft.)
- * phát sinh trong cốt truyện chính và đồng bộ về mục Hợp đồng Showbiz Phone.
+ * Chỉ quét ĐÚNG lượt truyện hiện tại (và tin nhắn DM mới nhất nếu có lời mời rõ ràng)
+ * để phát hiện lời đề nghị Featuring / hợp tác rõ ràng — TUYỆT ĐỐI KHÔNG quét mảnh rời rạc
+ * từ lịch sử save cũ và TUYỆT ĐỐI KHÔNG tự động chuyển sang trạng thái "Đã ký / active".
+ * Mọi đề nghị mới phát hiện chỉ được đặt vào mục "Đề nghị / Chờ duyệt" (`status: 'offer'`).
  */
 export function detectStoryFeaturingOffers(
   state: ArkState,
@@ -4081,23 +4113,46 @@ export function detectStoryFeaturingOffers(
   economy: ShowbizEconomyState,
 ): { contracts: ShowbizContractItem[]; addedCount: number } {
   const existing = economy.contracts || [];
-  const turns = (state.turns || []).slice(-6);
-  if (turns.length === 0) return { contracts: existing, addedCount: 0 };
+  const latestTurn = (state.turns || []).length > 0 ? state.turns[state.turns.length - 1] : undefined;
+  const dmSnippets: string[] = [];
+  for (const c of phone.contacts || []) {
+    const msgs = phone.dmThreads?.[c.id] || [];
+    const lastTwo = msgs.slice(-2);
+    for (const m of lastTwo) {
+      if (!m.isSystemNotice && m.text) {
+        dmSnippets.push(`${c.name}: ${m.text}`);
+      }
+    }
+  }
 
-  const recentText = turns
-    .map((t) => `${t.user || ''}\n${t.assistant || ''}`)
+  const currentSourceText = [
+    latestTurn?.assistant || '',
+    ...dmSnippets.slice(-6),
+  ]
+    .filter(Boolean)
     .join('\n');
-  if (!/(feat\.?|ft\.|hợp tác âm nhạc|collab nhạc|góp giọng|làm nhạc chung|kết hợp ca khúc)/i.test(recentText)) {
+
+  if (!currentSourceText) return { contracts: existing, addedCount: 0 };
+
+  // Bắt buộc phải có đề nghị/lời mời hợp tác rõ ràng (không bắt từ đơn rời rạc như "ft." hay "collab" nói thoáng qua)
+  const EXPLICIT_OFFER_CUE_RE =
+    /(?:đề\s*nghị\s*(?:hợp\s*tác|collab|feat|góp\s*giọng|ký\s*hợp\s*đồng)|gửi\s*(?:lời\s*mời|đề\s*nghị|hợp\s*đồng)\s*(?:hợp\s*tác|feat|collab|góp\s*giọng)|mời\s*(?:góp\s*giọng|hợp\s*tác\s*âm\s*nhạc|thu\s*âm\s*chung|feat\s*cùng|làm\s*nhạc\s*chung)|muốn\s*(?:mời|rủ)\s*[^.\n]{0,35}(?:feat|collab|góp\s*giọng|hợp\s*tác\s*âm\s*nhạc)|offer(?:ed|s)?\s+(?:a\s+)?(?:collab|feature|contract))/i;
+  if (!EXPLICIT_OFFER_CUE_RE.test(currentSourceText)) {
     return { contracts: existing, addedCount: 0 };
   }
 
-  // Tìm tên NPC / nghệ sĩ xuất hiện cạnh từ khóa ft. / collab
+  // Chỉ lấy nghệ sĩ cá nhân hợp lệ (không lấy từ rác hay tên tổ chức/công ty)
   const candidateNames = new Set<string>();
   for (const c of phone.contacts || []) {
-    if (c.name && c.name.trim().length >= 2) candidateNames.add(c.name.trim());
-  }
-  for (const cs of state.memory?.characterStates || []) {
-    if (cs.name && cs.name.trim().length >= 2) candidateNames.add(cs.name.trim());
+    const n = (c.name || '').trim();
+    if (
+      n.length >= 2 &&
+      !isHardBlacklistedJunkCharacterName(n) &&
+      !isGenericProseFragmentJunkName(n) &&
+      !isOrganizationOrCompanyName(n, c.role)
+    ) {
+      candidateNames.add(n);
+    }
   }
 
   const mc = getShowbizMcProfile(state);
@@ -4113,8 +4168,12 @@ export function detectStoryFeaturingOffers(
   const nextList = [...existing];
   let addedCount = 0;
 
-  // Trích tên bài hát nếu có trong ngoặc kép gần từ khóa ft.
-  const quotedTitleMatch = recentText.match(
+  const sentences = currentSourceText
+    .split(/(?<=[.!?\n])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 12);
+
+  const quotedTitleMatch = currentSourceText.match(
     /(?:bài|ca khúc|track|single|hit|demo)[^"\n]{0,24}["“]([^"”\n]{2,56})["”]/i,
   );
   const detectedTrackTitle = quotedTitleMatch?.[1]?.trim() || '';
@@ -4122,12 +4181,12 @@ export function detectStoryFeaturingOffers(
   for (const rawName of candidateNames) {
     const lower = rawName.toLowerCase();
     if (mcLowerSet.has(lower)) continue;
-    const escaped = rawName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const nearFeatRegex = new RegExp(
-      `(?:${escaped}[^.\\n]{0,70}(?:feat\\.?|ft\\.|collab|góp giọng|hợp tác âm nhạc|làm nhạc chung)|(?:feat\\.?|ft\\.|collab|góp giọng|hợp tác âm nhạc|làm nhạc chung)[^.\\n]{0,70}${escaped})`,
-      'i',
+
+    // Bắt buộc tên nghệ sĩ VÀ cụm lời mời hợp tác rõ ràng phải nằm trong CÙNG 1 câu
+    const matchedSentence = sentences.find(
+      (sent) => sent.toLowerCase().includes(lower) && EXPLICIT_OFFER_CUE_RE.test(sent),
     );
-    if (!nearFeatRegex.test(recentText)) continue;
+    if (!matchedSentence) continue;
 
     const alreadyExists = nextList.some(
       (c) =>
@@ -4139,36 +4198,34 @@ export function detectStoryFeaturingOffers(
     );
     if (alreadyExists) continue;
 
-    const isAgreed = /(?:đồng ý|chốt kèo|xác nhận|bắt tay|thu âm chung|đã nhận lời)/i.test(
-      recentText,
-    );
-    const trackLabel = detectedTrackTitle || `Dự án Ft. cùng ${rawName}`;
+    const trackLabel = detectedTrackTitle || `Đề nghị hợp tác cùng ${rawName}`;
+    // LUÔN đặt ở trạng thái 'offer' (Đề nghị / Chờ duyệt), TUYỆT ĐỐI KHÔNG tự ký 'active'
     const newOffer: ShowbizContractItem = {
       id: `sb_story_ft_${now}_${addedCount}`,
       partnerType: 'artist_collab',
       partnerName: rawName,
       partnerTier: 'major',
       partnerRegion: region,
-      categoryLabel: 'Featuring / Collab từ Cốt truyện (ft.)',
-      roleTitle: `Lời mời Featuring "${trackLabel}" (ft. ${rawName})`,
+      categoryLabel: 'Đề nghị hợp tác âm nhạc (Chờ duyệt)',
+      roleTitle: `Đề nghị Featuring "${trackLabel}" (ft. ${rawName})`,
       managerName: manager.name,
       managerRole: manager.roleTitle,
-      partnerOutreachNote: `Phát hiện trực tiếp từ diễn biến cốt truyện gần nhất: đề xuất hợp tác âm nhạc (ft.) cùng ${rawName}.`,
-      managerBrief: `Quản lý ${manager.name} đã ghi nhận kèo ft. cùng ${rawName} từ cốt truyện để bạn chọn bài, nhập vai trò ft. và xác nhận ngay trên Phone.`,
-      termsSummary: `Hợp tác thu âm & phát hành ca khúc "${trackLabel}" (ft. ${rawName}). Chia sẻ bản quyền 25%.`,
+      partnerOutreachNote: `Ghi nhận đề nghị hợp tác mới từ ${rawName} (chờ bạn xác nhận ký hoặc từ chối).`,
+      managerBrief: `Quản lý ${manager.name} chuyển lời đề nghị hợp tác từ ${rawName} vào mục Chờ duyệt. Hãy tự quyết định bấm [Ký hợp đồng] hoặc [Từ chối / Xóa].`,
+      termsSummary: `Đề xuất hợp tác thu âm & phát hành "${trackLabel}" (ft. ${rawName}). Chia sẻ bản quyền 25%.`,
       totalValueUsd: 55_000,
       initialOfferUsd: 55_000,
       upfrontUsd: 18_000,
-      paidUsd: isAgreed ? 18_000 : 0,
+      paidUsd: 0,
       royaltyPct: 25,
       account: 'personal',
-      status: isAgreed ? 'active' : 'offer',
-      progressPct: isAgreed ? 20 : 0,
+      status: 'offer',
+      progressPct: 0,
       durationTurns: 4,
       turnsElapsed: 0,
       negotiationRounds: 0,
       currentRound: 0,
-      negotiationStatus: isAgreed ? 'agreed' : 'idle',
+      negotiationStatus: 'idle',
       deliverables: [
         {
           id: `sft_d1_${now}_${addedCount}`,
@@ -4195,15 +4252,15 @@ export function detectStoryFeaturingOffers(
       region,
       createdAt: now,
       updatedAt: now,
-      ...(isAgreed ? { signedAt: now } : {}),
       featuringArtist: rawName,
       featuringRole: 'Góp giọng Verse & Hook (ft.)',
       linkedTrackTitle: trackLabel,
       sourceOrigin: 'story',
+      autoCapturedFromStory: true,
     };
     nextList.unshift(newOffer);
     addedCount += 1;
-    if (addedCount >= 2) break;
+    if (addedCount >= 1) break;
   }
 
   return { contracts: nextList.slice(0, 80), addedCount };

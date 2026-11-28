@@ -24,6 +24,7 @@ import {
   Sparkles,
   Store,
   Ticket,
+  Trash2,
   TrendingUp,
   UserCheck,
   Users,
@@ -57,6 +58,7 @@ import {
   createOrAttachFeaturingCollab,
   declineShowbizContract,
   declineShowbizEventInvitation,
+  deleteShowbizContract,
   detectMainContractConflicts,
   detectStoryFeaturingOffers,
   estimateDeliverableDurationMinutes,
@@ -68,9 +70,11 @@ import {
   getContractPartnerTypeLabel,
   getContractStatusLabel,
   getShowbizEventCategoryLabel,
+  isAutoCapturedMistakenContract,
   markContractOffersViewed,
   markEventInvitationsViewed,
   negotiateShowbizContract,
+  purgeMistakenAutoContracts,
   resolveShowbizManagerProfile,
   signShowbizContract,
   syncShowbizEventInvitationsWithClock,
@@ -149,6 +153,7 @@ interface ContractCardItemProps {
   onSign: (contract: ShowbizContractItem) => void;
   onNegotiate: (contract: ShowbizContractItem, customNote?: string) => void;
   onDecline: (contract: ShowbizContractItem) => void;
+  onDelete: (contract: ShowbizContractItem) => void;
   onCompleteDeliverable: (
     contract: ShowbizContractItem,
     deliverableId: string,
@@ -169,6 +174,7 @@ const ContractCardItem: React.FC<ContractCardItemProps> = React.memo(
     onSign,
     onNegotiate,
     onDecline,
+    onDelete,
     onCompleteDeliverable,
     onCancel,
     onConfigureFeaturing,
@@ -528,22 +534,46 @@ const ContractCardItem: React.FC<ContractCardItemProps> = React.memo(
               </button>
               <button
                 type="button"
-                onClick={() => onDecline(item)}
+                onClick={() => onDelete(item)}
+                title="Từ chối và xóa hẳn lời mời này khỏi danh sách"
                 className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-xl bg-white/[0.04] px-2.5 text-[11px] font-medium text-slate-300 ring-1 ring-inset ring-white/[0.08] hover:bg-rose-500/18 hover:text-rose-200 whitespace-nowrap"
               >
-                <X className="h-3.5 w-3.5 shrink-0" />
-                <span>Từ chối</span>
+                <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                <span>Từ chối / Xóa</span>
               </button>
             </>
           )}
 
           {isActive && (
+            <>
+              <button
+                type="button"
+                onClick={() => onCancel(item)}
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-white/[0.04] px-2.5 text-[11px] font-medium text-slate-400 ring-1 ring-inset ring-white/[0.08] hover:bg-rose-500/18 hover:text-rose-200 whitespace-nowrap"
+              >
+                <span>Hủy hợp đồng</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onDelete(item)}
+                title="Xóa hợp đồng này khỏi danh sách"
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-rose-500/10 px-2.5 text-[11px] font-medium text-rose-200/90 ring-1 ring-inset ring-rose-400/25 hover:bg-rose-500/20 whitespace-nowrap"
+              >
+                <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                <span>Xóa</span>
+              </button>
+            </>
+          )}
+
+          {!isOffer && !isActive && (
             <button
               type="button"
-              onClick={() => onCancel(item)}
+              onClick={() => onDelete(item)}
+              title="Xóa bản ghi hợp đồng khỏi lịch sử"
               className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-white/[0.04] px-2.5 text-[11px] font-medium text-slate-400 ring-1 ring-inset ring-white/[0.08] hover:bg-rose-500/18 hover:text-rose-200 whitespace-nowrap"
             >
-              <span>Hủy hợp đồng</span>
+              <Trash2 className="h-3.5 w-3.5 shrink-0" />
+              <span>Xóa</span>
             </button>
           )}
 
@@ -723,7 +753,7 @@ export const ShowbizContractsApp: React.FC<ShowbizContractsAppProps> = React.mem
     const [customRole, setCustomRole] = useState('');
     const [customValue, setCustomValue] = useState<number>(25000);
     const [customTerms, setCustomTerms] = useState('');
-    const [customSignNow, setCustomSignNow] = useState(true);
+    const [customSignNow, setCustomSignNow] = useState(false);
 
     // 2-Way Featuring (ft.) Music Collab Drawer
     const [featOpen, setFeatOpen] = useState(false);
@@ -735,7 +765,7 @@ export const ShowbizContractsApp: React.FC<ShowbizContractsAppProps> = React.mem
     const [featSelectedReleaseId, setFeatSelectedReleaseId] = useState('');
     const [featValueUsd, setFeatValueUsd] = useState<number>(45000);
     const [featRoyaltyPct, setFeatRoyaltyPct] = useState<number>(25);
-    const [featActivateNow, setFeatActivateNow] = useState(true);
+    const [featActivateNow, setFeatActivateNow] = useState(false);
 
     const studioWavFiles = economy.studioWavFiles || [];
     const musicReleases = phone.musicReleases || [];
@@ -753,6 +783,10 @@ export const ShowbizContractsApp: React.FC<ShowbizContractsAppProps> = React.mem
     );
 
     const contracts = economy.contracts || [];
+    const mistakenAutoCount = useMemo(
+      () => contracts.filter(isAutoCapturedMistakenContract).length,
+      [contracts],
+    );
     const offersList = useMemo(
       () =>
         contracts.filter(
@@ -1103,6 +1137,38 @@ export const ShowbizContractsApp: React.FC<ShowbizContractsAppProps> = React.mem
       [onUpdateEconomy, onShowBanner],
     );
 
+    const handleDeleteContract = useCallback(
+      (contract: ShowbizContractItem) => {
+        const res = deleteShowbizContract(latestRef.current.economy, contract.id);
+        if (!res.ok) {
+          onShowBanner?.(res.error, 'err');
+          return;
+        }
+        onUpdateEconomy(() => res.nextEconomy);
+        onShowBanner?.(
+          `Đã xóa hợp đồng "${contract.partnerName}" khỏi danh sách.`,
+          'info',
+        );
+      },
+      [onUpdateEconomy, onShowBanner],
+    );
+
+    const handlePurgeMistakenContracts = useCallback(() => {
+      const res = purgeMistakenAutoContracts(latestRef.current.economy);
+      if (res.removedCount <= 0) {
+        onShowBanner?.(
+          'Không phát hiện hợp đồng rác/tự bắt nhầm nào cần dọn sạch.',
+          'info',
+        );
+        return;
+      }
+      onUpdateEconomy(() => res.nextEconomy);
+      onShowBanner?.(
+        `Đã dọn sạch ${res.removedCount} hợp đồng tự bắt nhầm trước đó.`,
+        'info',
+      );
+    }, [onUpdateEconomy, onShowBanner]);
+
     const handleCompleteDeliverable = useCallback(
       (contract: ShowbizContractItem, deliverableId: string) => {
         const cur = latestRef.current;
@@ -1441,6 +1507,22 @@ export const ShowbizContractsApp: React.FC<ShowbizContractsAppProps> = React.mem
                   </button>
                   <button
                     type="button"
+                    onClick={handlePurgeMistakenContracts}
+                    title="Dọn sạch các hợp đồng tự động bắt nhầm từ lịch sử save trước đó"
+                    className={`inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-xl px-2.5 text-[11px] font-semibold ring-1 ring-inset transition-transform duration-75 active:scale-95 whitespace-nowrap ${
+                      mistakenAutoCount > 0
+                        ? 'bg-rose-500/20 text-rose-100 ring-rose-400/45 hover:bg-rose-500/30'
+                        : 'bg-white/[0.05] text-slate-300 ring-white/[0.1] hover:bg-rose-500/15 hover:text-rose-100'
+                    }`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      Dọn HĐ bắt nhầm
+                      {mistakenAutoCount > 0 ? ` (${mistakenAutoCount})` : ''}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setCustomOpen((v) => !v)}
                     title="Ghi nhận hợp đồng đã thỏa thuận trong truyện"
                     className="inline-flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-slate-200 ring-1 ring-inset ring-white/[0.1] transition-transform duration-75 hover:bg-white/[0.12] active:scale-95"
@@ -1676,13 +1758,13 @@ export const ShowbizContractsApp: React.FC<ShowbizContractsAppProps> = React.mem
                   [
                     {
                       id: 'offers',
-                      label: `Lời mời (${offersList.length})`,
+                      label: `Đề nghị / Chờ duyệt (${offersList.length})`,
                       icon: Handshake,
                       badge: subTab !== 'offers' ? unreadOffersCount : 0,
                     },
                     {
                       id: 'active',
-                      label: `Hiệu lực (${activeList.length})`,
+                      label: `Đã ký / Đang chạy (${activeList.length})`,
                       icon: Briefcase,
                       badge: 0,
                     },
@@ -2091,6 +2173,7 @@ export const ShowbizContractsApp: React.FC<ShowbizContractsAppProps> = React.mem
                     onSign={handleSign}
                     onNegotiate={handleNegotiate}
                     onDecline={handleDecline}
+                    onDelete={handleDeleteContract}
                     onCompleteDeliverable={handleCompleteDeliverable}
                     onCancel={handleCancelContract}
                     onConfigureFeaturing={handleOpenFeaturingForContract}

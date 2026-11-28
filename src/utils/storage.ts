@@ -6409,6 +6409,23 @@ export function normalizeShowbizPhoneState(raw: unknown): ShowbizPhoneState {
                 VALID_CONTRACT_TIERS.has(c.partnerTier)
                   ? (c.partnerTier as ShowbizContractPartnerTier)
                   : 'mid_tier';
+              const signedByUserFlag = c.signedByUser === true;
+              const autoCapturedFlag =
+                c.autoCapturedFromStory === true ||
+                resolvedId.startsWith('sb_story_ft_') ||
+                (c.sourceOrigin === 'story' &&
+                  typeof c.partnerOutreachNote === 'string' &&
+                  c.partnerOutreachNote.includes('Phát hiện trực tiếp từ diễn biến cốt truyện'));
+              const rawHasDoneDeliverable =
+                Array.isArray(c.deliverables) &&
+                c.deliverables.some(
+                  (d) =>
+                    Boolean(d) &&
+                    typeof d === 'object' &&
+                    (d as Record<string, unknown>).done === true,
+                );
+              const isLegacyMistakenAutoSigned =
+                autoCapturedFlag && !signedByUserFlag && !rawHasDoneDeliverable;
               const rawStatusStr =
                 typeof c.status === 'string' ? c.status.trim().toLowerCase() : '';
               const mappedStatus: ShowbizContractStatus =
@@ -6420,8 +6437,11 @@ export function normalizeShowbizPhoneState(raw: unknown): ShowbizPhoneState {
                     ? 'active'
                     : rawStatusStr === 'done' || rawStatusStr === 'finished'
                       ? 'completed'
-                      : fallbackStatus || (c.signedAt ? 'active' : 'offer');
-              const status: ShowbizContractStatus = mappedStatus;
+                      : fallbackStatus || 'offer';
+              const status: ShowbizContractStatus =
+                isLegacyMistakenAutoSigned && mappedStatus === 'active'
+                  ? 'offer'
+                  : mappedStatus;
               const rawTotal =
                 typeof c.totalValueUsd === 'number' && Number.isFinite(c.totalValueUsd)
                   ? c.totalValueUsd
@@ -6439,17 +6459,19 @@ export function normalizeShowbizPhoneState(raw: unknown): ShowbizPhoneState {
                   ? Math.max(0, Math.min(totalValueUsd, Number(c.upfrontUsd.toFixed(2))))
                   : Math.round(totalValueUsd * 0.35);
               const rawPaid =
-                typeof c.paidUsd === 'number' && Number.isFinite(c.paidUsd)
-                  ? c.paidUsd
-                  : typeof c.disbursedUsd === 'number' && Number.isFinite(c.disbursedUsd)
-                    ? c.disbursedUsd
-                    : typeof c.amountPaidUsd === 'number' && Number.isFinite(c.amountPaidUsd)
-                      ? c.amountPaidUsd
-                      : status === 'completed'
-                        ? totalValueUsd
-                        : status === 'active'
-                          ? upfrontUsd
-                          : 0;
+                status === 'offer'
+                  ? 0
+                  : typeof c.paidUsd === 'number' && Number.isFinite(c.paidUsd)
+                    ? c.paidUsd
+                    : typeof c.disbursedUsd === 'number' && Number.isFinite(c.disbursedUsd)
+                      ? c.disbursedUsd
+                      : typeof c.amountPaidUsd === 'number' && Number.isFinite(c.amountPaidUsd)
+                        ? c.amountPaidUsd
+                        : status === 'completed'
+                          ? totalValueUsd
+                          : status === 'active'
+                            ? upfrontUsd
+                            : 0;
               const paidUsd = Math.max(0, Math.min(totalValueUsd, Number(rawPaid.toFixed(2))));
               const deliverables: ShowbizContractDeliverable[] = Array.isArray(
                 c.deliverables,
@@ -6748,7 +6770,9 @@ export function normalizeShowbizPhoneState(raw: unknown): ShowbizPhoneState {
                   typeof c.updatedAt === 'number' && Number.isFinite(c.updatedAt)
                     ? c.updatedAt
                     : now,
-                ...(typeof c.signedAt === 'number' && Number.isFinite(c.signedAt)
+                ...(status !== 'offer' &&
+                typeof c.signedAt === 'number' &&
+                Number.isFinite(c.signedAt)
                   ? { signedAt: c.signedAt }
                   : {}),
                 ...(typeof c.completedAt === 'number' &&
@@ -6783,6 +6807,8 @@ export function normalizeShowbizPhoneState(raw: unknown): ShowbizPhoneState {
                 c.sourceOrigin === 'manual'
                   ? { sourceOrigin: c.sourceOrigin }
                   : {}),
+                ...(signedByUserFlag ? { signedByUser: true } : {}),
+                ...(autoCapturedFlag ? { autoCapturedFromStory: true } : {}),
               };
             })
             .filter((x): x is ShowbizContractItem => Boolean(x))
