@@ -2138,6 +2138,8 @@ export interface LyricTrackQuoteSummary {
   title: string;
   presetLabel: string;
   quote: string;
+  /** Cụm nguyên văn 2–4 câu (tương đương 4 bar) trích riêng từ chính track này */
+  passage?: string;
   concept?: string;
 }
 
@@ -2146,6 +2148,8 @@ export interface LyricAnalysisSummary {
   focusPresetLabel: string;
   focusLines: string[];
   highlightedQuotes: string[];
+  /** Các cụm nguyên văn 2–4 câu (4 bar) rải đều trong Full Lyrics */
+  highlightedPassages: string[];
   trackQuotes: LyricTrackQuoteSummary[];
   moodTags: string[];
   detectedLanguage: 'en' | 'vi' | 'mixed';
@@ -2155,7 +2159,63 @@ function extractCleanLyricLines(raw?: string): string[] {
   return String(raw || '')
     .split(/\r?\n/)
     .map((l) => l.trim().replace(/^["'“”]+|["'“”]+$/g, '').trim())
-    .filter((l) => l.length >= 6 && !/^\[.*\]$/.test(l));
+    .filter((l) => l.length >= 4 && !/^\[.*\]$/.test(l));
+}
+
+/**
+ * Trích xuất các cụm nguyên văn 2–4 câu (tương đương 4 bar) liền mạch từ Full Lyrics
+ * mà không sửa chữ hay trộn lời giữa các đoạn.
+ */
+export function extractVerbatimLyricPassages(
+  rawLyrics?: string,
+  maxPassages = 3,
+  linesPerPassage = 4,
+): string[] {
+  const lines = extractCleanLyricLines(rawLyrics);
+  if (lines.length === 0) return [];
+  if (lines.length <= linesPerPassage) {
+    return [lines.join(' / ')];
+  }
+  const chunkSize = Math.max(2, Math.min(4, linesPerPassage));
+  const maxStart = Math.max(0, lines.length - chunkSize);
+  const passages: string[] = [];
+  const seen = new Set<string>();
+  const ratios =
+    maxPassages <= 1
+      ? [0.25]
+      : maxPassages === 2
+        ? [0.1, 0.65]
+        : [0.05, 0.45, 0.85];
+
+  for (let i = 0; i < Math.min(maxPassages, ratios.length); i += 1) {
+    const startIdx = Math.min(maxStart, Math.round(maxStart * ratios[i]));
+    const chunk = lines.slice(startIdx, startIdx + chunkSize);
+    if (chunk.length === 0) continue;
+    const joined = chunk.join(' / ');
+    const key = joined.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    passages.push(joined);
+  }
+  return passages;
+}
+
+/**
+ * Trích 1 cụm nguyên văn 2–4 câu từ Full Lyrics để nhúng trực tiếp vào bình luận / bài báo / MXH.
+ */
+export function extractVerbatimLyricSnippet(
+  rawLyrics?: string,
+  preferredRatio = 0.25,
+  lineCount = 3,
+  joiner = ' / ',
+): string {
+  const lines = extractCleanLyricLines(rawLyrics);
+  if (lines.length === 0) return '';
+  const size = Math.max(2, Math.min(4, lineCount));
+  if (lines.length <= size) return lines.join(joiner);
+  const maxStart = Math.max(0, lines.length - size);
+  const startIdx = Math.min(maxStart, Math.max(0, Math.round(maxStart * preferredRatio)));
+  return lines.slice(startIdx, startIdx + size).join(joiner);
 }
 
 function pickDistributedLyricHighlights(lines: string[], maxCount = 6): string[] {
@@ -2175,8 +2235,7 @@ function pickDistributedLyricHighlights(lines: string[], maxCount = 6): string[]
 
 /**
  * Phân tích thực tế toàn bộ Full Lyrics (hỗ trợ cả Single lẫn EP/Album đa track)
- * để bình luận cộng đồng / NPC trích dẫn tự nhiên bất kỳ câu hát/câu rap nào gây ấn tượng nhất,
- * không phụ thuộc hay ép buộc theo khung 4 bar.
+ * để bình luận cộng đồng / NPC trích dẫn nguyên văn từng cụm 2–4 câu (4 bar) chuẩn xác theo từng bài.
  */
 export function analyzeReleaseLyrics(
   release: Pick<
@@ -2201,19 +2260,23 @@ export function analyzeReleaseLyrics(
       SHOWBIZ_LYRIC_BAR_PRESETS.find((p) => p.id === tr.lyricBarPresetId) ||
       SHOWBIZ_LYRIC_BAR_PRESETS[3];
     const trAllLines = extractCleanLyricLines(tr.lyrics);
-    // Chọn câu hát giàu hình ảnh (ưu tiên câu có độ dài vừa vặn ở phần giữa/đắt giá thay vì ép 4 bar)
-    const midIdx = trAllLines.length >= 3 ? Math.floor(trAllLines.length * 0.4) : 0;
+    const midIdx = trAllLines.length >= 3 ? Math.floor(trAllLines.length * 0.35) : 0;
     const bestQuote =
       trAllLines[midIdx] ||
       trAllLines[0] ||
       extractCleanLyricLines(tr.lyricBarFocusText)[0] ||
       '';
+    const bestPassage =
+      extractVerbatimLyricSnippet(tr.lyrics, 0.3, Math.min(4, Math.max(2, trAllLines.length))) ||
+      extractVerbatimLyricSnippet(tr.lyricBarFocusText, 0, 3) ||
+      bestQuote;
     if (bestQuote || (tr.title || '').trim()) {
       trackQuotes.push({
         trackNumber: tr.trackNumber,
         title: (tr.title || `Track ${tr.trackNumber}`).trim(),
         presetLabel: trPreset.shortLabel,
         quote: bestQuote,
+        passage: bestPassage || undefined,
         concept: (tr.description || '').trim() || undefined,
       });
     }
@@ -2249,6 +2312,18 @@ export function analyzeReleaseLyrics(
     if (highlightedQuotes.length >= 6) break;
   }
 
+  const highlightedPassages =
+    tracks.length > 0
+      ? trackQuotes
+          .map((t) => t.passage || t.quote)
+          .filter((p): p is string => Boolean(p && p.length >= 4))
+          .slice(0, 6)
+      : extractVerbatimLyricPassages(
+          release.lyrics || release.lyricBarFocusText,
+          3,
+          3,
+        );
+
   const fullText = [
     release.lyrics || '',
     release.description || '',
@@ -2281,10 +2356,11 @@ export function analyzeReleaseLyrics(
   }
 
   return {
-    hasLyrics: highlightedQuotes.length > 0,
+    hasLyrics: highlightedQuotes.length > 0 || highlightedPassages.length > 0,
     focusPresetLabel: presetMeta.label,
     focusLines: highlightedQuotes.slice(0, 4),
     highlightedQuotes,
+    highlightedPassages,
     trackQuotes,
     moodTags,
     detectedLanguage,

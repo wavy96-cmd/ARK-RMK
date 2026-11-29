@@ -3,29 +3,47 @@ import type {
   ShowbizCelebrityFollower,
   ShowbizCelebrityFollowerCategory,
   ShowbizCelebrityFollowerPlatform,
+  ShowbizPhoneContact,
   ShowbizPhonePost,
   ShowbizPhoneState,
 } from '../types/ark';
+import {
+  formatCanonicalArtistDisplayName,
+  isShowbizStrictNonRealPersonName,
+  normalizeCelebrityEntityKey,
+  normalizeCharacterKey,
+} from './characterUtils';
 import { getStoryClockStamp } from './storyClock';
 import { getShowbizMcProfile } from './showbizPhone';
+import { FASHION_WEEK_SHOWS } from './showbizFashionWeek';
+
+/**
+ * Quy luật Follow theo đúng thực tế giới giải trí:
+ * - 'kpop_zero_following': Idol K-Pop (BLACKPINK, BTS, IVE, aespa, NewJeans, G-Dragon, IU...) giữ nguyên tắc
+ *   "0 Following" ngoài đời — TUYỆT ĐỐI KHÔNG tự follow vì BXH, nhạc mới hay đi ngang lễ trao giải.
+ *   Chỉ follow khi có collab phát hành chung, bấm follow trực tiếp trong truyện, hoặc quan hệ bạn thân / hẹn hò bí mật thật trong chính văn.
+ * - 'us_uk_a_list': Sao hạng A US-UK / Quốc tế / V-Pop top đầu (Travis Scott, Kendrick Lamar, Drake, Ariana Grande, The Weeknd...) —
+ *   KHÔNG follow ngẫu nhiên; chỉ follow khi đã từng làm việc/thu âm/ngồi Front Row/tương tác trực tiếp hoặc collab với Main trong truyện.
+ * - 'scene_peer_producer': Producer, DJ, nghệ sĩ underground / cùng scene / cùng hãng đĩa (Zack Bia, Bnyx, Kenny Beats, Metro Boomin, TEDDY...) —
+ *   chỉ follow khi có kết nối phòng thu, hợp tác, tiệc/club, DM hoặc tương tác thật trong chính văn.
+ */
+export type CelebrityFollowPolicy =
+  | 'kpop_zero_following'
+  | 'us_uk_a_list'
+  | 'scene_peer_producer';
 
 interface CelebrityFollowerSeed {
   id: string;
   name: string;
   handle: string;
   category: ShowbizCelebrityFollowerCategory;
+  followPolicy: CelebrityFollowPolicy;
   groupOrLabel?: string;
   regionTag: string;
-  minFameTier: 1 | 2 | 3 | 4; // 1 = indie/emerging, 2 = rising hit, 3 = chart star, 4 = global icon
   platforms: ShowbizCelebrityFollowerPlatform[];
   avatarSeedColor: string;
-  keywords: string[];
-  reasonTemplates: {
-    story: string;
-    chart: string;
-    release: string;
-    fame: string;
-  };
+  /** CHỈ chứa tên nghệ danh / tên thật / handle chính xác — TUYỆT ĐỐI KHÔNG chứa từ chung như 'chanel', 'rap', 'studio' */
+  nameAliases: string[];
 }
 
 export const CELEBRITY_FOLLOWER_CATEGORY_LABELS: Record<
@@ -36,7 +54,7 @@ export const CELEBRITY_FOLLOWER_CATEGORY_LABELS: Record<
   us_uk: 'Nghệ sĩ US-UK',
   vpop: 'Sao V-Pop',
   actor_model: 'Diễn viên & Siêu mẫu',
-  producer_mogul: 'Producer & Ông trùm',
+  producer_mogul: 'Producer & DJ',
 };
 
 export const CELEBRITY_FOLLOWER_PLATFORM_LABELS: Record<
@@ -49,296 +67,334 @@ export const CELEBRITY_FOLLOWER_PLATFORM_LABELS: Record<
 };
 
 const CELEBRITY_FOLLOWER_SEEDS: ReadonlyArray<CelebrityFollowerSeed> = [
-  // ==================== IDOL K-POP ====================
+  // ==================== IDOL K-POP (STRICT ZERO-FOLLOWING POLICY) ====================
   {
     id: 'celeb_kpop_jennie',
-    name: 'JENNIE',
+    name: 'Jennie',
     handle: '@jennierubyjane',
     category: 'kpop',
+    followPolicy: 'kpop_zero_following',
     groupOrLabel: 'BLACKPINK / ODD ATELIER',
     regionTag: 'Hàn Quốc',
-    minFameTier: 4,
     platforms: ['social', 'spotify'],
     avatarSeedColor: '#e11d48',
-    keywords: ['jennie', 'blackpink', 'odd atelier', 'chanel'],
-    reasonTemplates: {
-      story: 'Ấn tượng sau tương tác gần đây trong mạch truyện & phong cách nghệ thuật riêng',
-      chart: 'Chú ý tới bản hit vừa lọt bảng xếp hạng quốc tế của bạn',
-      release: 'Vừa nghe bản phát hành mới và bấm theo dõi ngay trên tài khoản chính',
-      fame: 'Theo dõi sau khi tên tuổi bạn phủ sóng giới thời trang & âm nhạc toàn cầu',
-    },
-  },
-  {
-    id: 'celeb_kpop_lisa',
-    name: 'LISA',
-    handle: '@lalalalisa_m',
-    category: 'kpop',
-    groupOrLabel: 'BLACKPINK / LLOUD',
-    regionTag: 'Hàn Quốc / Thái Lan',
-    minFameTier: 4,
-    platforms: ['social', 'youtube'],
-    avatarSeedColor: '#f59e0b',
-    keywords: ['lisa', 'blackpink', 'lloud', 'celine', 'louis vuitton'],
-    reasonTemplates: {
-      story: 'Nhấn theo dõi sau màn gặp gỡ/nhắc tên bùng nổ trong sự kiện gần nhất',
-      chart: 'Chú ý khi ca khúc của bạn leo top nhanh trên bảng xếp hạng toàn cầu',
-      release: 'Bấm theo dõi kênh sau khi xem MV / sân khấu vừa ra mắt',
-      fame: 'Quan tâm phong cách biểu diễn & sức ảnh hưởng toàn cầu của bạn',
-    },
+    nameAliases: ['jennie', 'jennie kim', 'jennierubyjane'],
   },
   {
     id: 'celeb_kpop_rose',
-    name: 'ROSÉ',
+    name: 'Rosé',
     handle: '@roses_are_rosie',
     category: 'kpop',
+    followPolicy: 'kpop_zero_following',
     groupOrLabel: 'BLACKPINK / THEBLACKLABEL',
     regionTag: 'Hàn Quốc / Úc',
-    minFameTier: 3,
     platforms: ['social', 'spotify', 'youtube'],
     avatarSeedColor: '#fb7185',
-    keywords: ['rose', 'rosé', 'blackpink', 'theblacklabel', 'ysl'],
-    reasonTemplates: {
-      story: 'Theo dõi sau cuộc trò chuyện đồng điệu về âm nhạc trong truyện',
-      chart: 'Ấn tượng với thứ hạng streaming ấn tượng của bạn tuần này',
-      release: 'Cực thích màu sắc giai điệu trong sản phẩm mới phát hành',
-      fame: 'Bấm theo dõi sau khi nghe nhiều nghệ sĩ nhắc tới gu âm nhạc của bạn',
-    },
+    nameAliases: ['rosé', 'rose blackpink', 'rose (blackpink)', 'roseanne park', 'park chaeyoung', 'chaeyoung', 'roses_are_rosie'],
+  },
+  {
+    id: 'celeb_kpop_lisa',
+    name: 'Lisa',
+    handle: '@lalalalisa_m',
+    category: 'kpop',
+    followPolicy: 'kpop_zero_following',
+    groupOrLabel: 'BLACKPINK / LLOUD',
+    regionTag: 'Hàn Quốc / Thái Lan',
+    platforms: ['social', 'youtube'],
+    avatarSeedColor: '#f59e0b',
+    nameAliases: ['lisa', 'lalisa', 'lalisa manobal', 'lalalalisa_m'],
+  },
+  {
+    id: 'celeb_kpop_jisoo',
+    name: 'Jisoo',
+    handle: '@sooyaaa__',
+    category: 'kpop',
+    followPolicy: 'kpop_zero_following',
+    groupOrLabel: 'BLACKPINK / BLISSOO',
+    regionTag: 'Hàn Quốc',
+    platforms: ['social'],
+    avatarSeedColor: '#be123c',
+    nameAliases: ['jisoo', 'kim jisoo', 'sooyaaa__'],
   },
   {
     id: 'celeb_kpop_jungkook',
-    name: 'JUNGKOOK',
+    name: 'Jungkook',
     handle: '@jungkook.97',
     category: 'kpop',
+    followPolicy: 'kpop_zero_following',
     groupOrLabel: 'BTS / BIGHIT MUSIC',
     regionTag: 'Hàn Quốc',
-    minFameTier: 4,
     platforms: ['spotify', 'youtube', 'social'],
     avatarSeedColor: '#7c3aed',
-    keywords: ['jungkook', 'bts', 'bighit', 'hybe'],
-    reasonTemplates: {
-      story: 'Theo dõi ngay sau khi tương tác trong lịch trình showbiz gần đây',
-      chart: 'Chú ý khi track của bạn cạnh tranh sát nút trên Billboard & Spotify Global',
-      release: 'Lưu bài hát mới của bạn vào playlist cá nhân và bấm theo dõi',
-      fame: 'Dành sự tôn trọng cho sức bật streaming quốc tế của bạn',
-    },
+    nameAliases: ['jungkook', 'jeon jungkook', 'jungkook.97'],
   },
   {
     id: 'celeb_kpop_gdragon',
-    name: 'G-DRAGON',
+    name: 'G-Dragon',
     handle: '@xxxibgdrgn',
     category: 'kpop',
+    followPolicy: 'kpop_zero_following',
     groupOrLabel: 'BIGBANG / PEACEMINUSONE',
     regionTag: 'Hàn Quốc',
-    minFameTier: 3,
     platforms: ['social', 'spotify'],
     avatarSeedColor: '#ef4444',
-    keywords: ['g-dragon', 'gdragon', 'bigbang', 'peaceminusone', 'streetwear'],
-    reasonTemplates: {
-      story: 'Đánh giá cao tư duy sáng tạo & bản sắc cá nhân sau khi tiếp xúc',
-      chart: 'Chú ý tới bản hit đang khuấy đảo làng nhạc châu Á & quốc tế',
-      release: 'Ấn tượng với cách sản xuất âm nhạc và thẩm mỹ thời trang của bạn',
-      fame: 'Theo dõi ngầm sau khi BST thời trang & âm nhạc của bạn gây sốt',
-    },
+    nameAliases: ['g-dragon', 'gdragon', 'kwon jiyong', 'xxxibgdrgn'],
   },
   {
     id: 'celeb_kpop_karina',
-    name: 'KARINA',
+    name: 'Karina',
     handle: '@katarinabluu',
     category: 'kpop',
+    followPolicy: 'kpop_zero_following',
     groupOrLabel: 'aespa / SM Entertainment',
     regionTag: 'Hàn Quốc',
-    minFameTier: 2,
     platforms: ['social', 'spotify'],
     avatarSeedColor: '#3b82f6',
-    keywords: ['karina', 'aespa', 'sm'],
-    reasonTemplates: {
-      story: 'Nhấn theo dõi sau tương tác thú vị được fan bàn tán rầm rộ',
-      chart: 'Bất ngờ trước màn leo hạng cực gắt của bạn trên BXH',
-      release: 'Nghe thử sản phẩm mới ra mắt và lập tức bấm theo dõi',
-      fame: 'Chú ý khi loạt bài đăng & nhạc của bạn phủ sóng bảng tin K-Pop',
-    },
+    nameAliases: ['karina', 'yu jimin', 'katarinabluu'],
   },
   {
     id: 'celeb_kpop_hanni',
-    name: 'HANNI',
+    name: 'Hanni',
     handle: '@newjeans_official',
     category: 'kpop',
+    followPolicy: 'kpop_zero_following',
     groupOrLabel: 'NewJeans / ADOR',
     regionTag: 'Hàn Quốc / Úc',
-    minFameTier: 2,
     platforms: ['social', 'spotify', 'youtube'],
     avatarSeedColor: '#06b6d4',
-    keywords: ['hanni', 'newjeans', 'ador', 'minji', 'haerin'],
-    reasonTemplates: {
-      story: 'Theo dõi sau khi có dịp giao lưu tự nhiên trong sự kiện gần đây',
-      chart: 'Thích mê giai điệu lọt top thịnh hành tuần này của bạn',
-      release: 'Nghe lặp đi lặp lại track mới phát hành trên Spotify',
-      fame: 'Theo dõi vì đồng điệu vibe âm nhạc trẻ trung, giàu năng lượng',
-    },
+    nameAliases: ['hanni', 'hanni pham', 'pham ngoc han'],
   },
   {
     id: 'celeb_kpop_wonyoung',
-    name: 'JANG WONYOUNG',
+    name: 'Jang Wonyoung',
     handle: '@for_everyoung10',
     category: 'kpop',
+    followPolicy: 'kpop_zero_following',
     groupOrLabel: 'IVE / Starship',
     regionTag: 'Hàn Quốc',
-    minFameTier: 2,
     platforms: ['social', 'youtube'],
     avatarSeedColor: '#ec4899',
-    keywords: ['wonyoung', 'ive', 'miu miu'],
-    reasonTemplates: {
-      story: 'Theo dõi sau màn xuất hiện chung gây bão mạng xã hội',
-      chart: 'Chú ý tới bản hit viral mạnh trên các nền tảng video ngắn',
-      release: 'Thích phong cách hình ảnh chỉn chu trong dự án vừa tung ra',
-      fame: 'Bấm theo dõi sau khi bạn trở thành tâm điểm giới trẻ & thời trang',
-    },
+    nameAliases: ['wonyoung', 'jang wonyoung', 'for_everyoung10'],
   },
   {
     id: 'celeb_kpop_bangchan',
-    name: 'BANG CHAN',
+    name: 'Bang Chan',
     handle: '@gnabnahc',
     category: 'kpop',
+    followPolicy: 'kpop_zero_following',
     groupOrLabel: 'Stray Kids / 3RACHA',
     regionTag: 'Hàn Quốc / Úc',
-    minFameTier: 2,
     platforms: ['spotify', 'youtube', 'social'],
     avatarSeedColor: '#6366f1',
-    keywords: ['bang chan', 'stray kids', '3racha', 'jyp'],
-    reasonTemplates: {
-      story: 'Nhấn theo dõi sau màn trao đổi tâm đắc về sản xuất beat & mixing',
-      chart: 'Khen ngợi trên livestream khi thấy bài của bạn lọt top BXH',
-      release: 'Ấn tượng mạnh với cấu trúc beat & năng lượng bản phát hành mới',
-      fame: 'Theo dõi để cập nhật các dự án tự sáng tác tiếp theo của bạn',
-    },
+    nameAliases: ['bang chan', 'bangchan', 'gnabnahc'],
   },
   {
     id: 'celeb_kpop_iu',
     name: 'IU',
     handle: '@dlwlrma',
     category: 'kpop',
+    followPolicy: 'kpop_zero_following',
     groupOrLabel: 'EDAM Entertainment',
     regionTag: 'Hàn Quốc',
-    minFameTier: 3,
     platforms: ['social', 'youtube', 'spotify'],
     avatarSeedColor: '#a855f7',
-    keywords: ['iu', 'dlwlrma', 'edam'],
-    reasonTemplates: {
-      story: 'Theo dõi sau khi ấn tượng với câu chuyện nghệ sĩ của bạn',
-      chart: 'Chú ý tới ca khúc đạt vị trí cao trên BXH khu vực & Melon',
-      release: 'Dành lời khen cho phần viết lời giàu cảm xúc trong sản phẩm mới',
-      fame: 'Theo dõi âm thầm để đón chờ màn hợp tác tiềm năng trong tương lai',
-    },
+    nameAliases: ['dlwlrma', 'lee jieun', 'ca sĩ iu', 'idol iu'],
   },
 
-  // ==================== NGHỆ SĨ US-UK ====================
+  // ==================== NGHỆ SĨ US-UK HẠNG A (DIRECT WORK / INTERACTION ONLY) ====================
+  {
+    id: 'celeb_us_travis',
+    name: 'Travis Scott',
+    handle: '@travisscott',
+    category: 'us_uk',
+    followPolicy: 'us_uk_a_list',
+    groupOrLabel: 'Cactus Jack',
+    regionTag: 'Mỹ',
+    platforms: ['social', 'spotify', 'youtube'],
+    avatarSeedColor: '#b45309',
+    nameAliases: ['travis scott', 'travisscott', 'la flame'],
+  },
+  {
+    id: 'celeb_us_kendrick',
+    name: 'Kendrick Lamar',
+    handle: '@kendricklamar',
+    category: 'us_uk',
+    followPolicy: 'us_uk_a_list',
+    groupOrLabel: 'pgLang',
+    regionTag: 'Mỹ',
+    platforms: ['social', 'spotify'],
+    avatarSeedColor: '#475569',
+    nameAliases: ['kendrick lamar', 'kendrick', 'kendricklamar', 'k-dot'],
+  },
+  {
+    id: 'celeb_us_drake',
+    name: 'Drake',
+    handle: '@champagnepapi',
+    category: 'us_uk',
+    followPolicy: 'us_uk_a_list',
+    groupOrLabel: 'OVO Sound',
+    regionTag: 'Canada / Mỹ',
+    platforms: ['social', 'spotify'],
+    avatarSeedColor: '#ca8a04',
+    nameAliases: ['drake', 'aubrey graham', 'champagnepapi'],
+  },
+  {
+    id: 'celeb_us_ariana',
+    name: 'Ariana Grande',
+    handle: '@arianagrande',
+    category: 'us_uk',
+    followPolicy: 'us_uk_a_list',
+    groupOrLabel: 'Republic Records',
+    regionTag: 'Mỹ',
+    platforms: ['social', 'spotify'],
+    avatarSeedColor: '#f472b6',
+    nameAliases: ['ariana grande', 'arianagrande'],
+  },
   {
     id: 'celeb_us_weeknd',
     name: 'The Weeknd',
     handle: '@theweeknd',
     category: 'us_uk',
+    followPolicy: 'us_uk_a_list',
     groupOrLabel: 'XO / Republic Records',
     regionTag: 'Canada / Mỹ',
-    minFameTier: 4,
     platforms: ['social', 'spotify'],
     avatarSeedColor: '#dc2626',
-    keywords: ['weeknd', 'abel', 'xo', 'republic'],
-    reasonTemplates: {
-      story: 'Bấm theo dõi sau cuộc chạm mặt & trao đổi về âm thanh đêm tối trong truyện',
-      chart: 'Chú ý khi track của bạn bám đuổi sát nút trên Billboard Hot 100',
-      release: 'Đánh giá cao không gian synth & không khí điện ảnh trong bản thu mới',
-      fame: 'Theo dõi khi bạn vươn tầm ngôi sao streaming hạng A toàn cầu',
-    },
+    nameAliases: ['the weeknd', 'theweeknd', 'abel tesfaye'],
   },
   {
     id: 'celeb_us_billie',
     name: 'Billie Eilish',
     handle: '@billieeilish',
     category: 'us_uk',
+    followPolicy: 'us_uk_a_list',
     groupOrLabel: 'Darkroom / Interscope',
     regionTag: 'Mỹ',
-    minFameTier: 4,
     platforms: ['social', 'spotify', 'youtube'],
     avatarSeedColor: '#10b981',
-    keywords: ['billie', 'eilish', 'finneas', 'interscope'],
-    reasonTemplates: {
-      story: 'Theo dõi ngay sau khi kết nối cùng tần số sáng tạo',
-      chart: 'Để ý tới ca khúc bứt phá mạnh trên bảng xếp hạng Mỹ & toàn cầu',
-      release: 'Bị cuốn hút bởi cách xử lý vocal & không gian tối giản trong bài mới',
-      fame: 'Thích cá tính nghệ thuật không rập khuôn của bạn',
-    },
-  },
-  {
-    id: 'celeb_us_travis',
-    name: 'Travis Scott',
-    handle: '@travisscott',
-    category: 'us_uk',
-    groupOrLabel: 'Cactus Jack',
-    regionTag: 'Mỹ',
-    minFameTier: 3,
-    platforms: ['social', 'spotify', 'youtube'],
-    avatarSeedColor: '#b45309',
-    keywords: ['travis', 'scott', 'cactus jack', 'nike', 'jordan', 'sneaker'],
-    reasonTemplates: {
-      story: 'Theo dõi sau khi ấn tượng với năng lượng sân khấu & thời trang của bạn',
-      chart: 'Chú ý tới bản hit khuấy đảo bảng xếp hạng Hip-Hop / Global',
-      release: 'Nghe phần drop & bass nặng đô của bạn và bấm theo dõi liền tay',
-      fame: 'Quan tâm các đợt drop thời trang & dự án âm nhạc bùng nổ của bạn',
-    },
+    nameAliases: ['billie eilish', 'billieeilish'],
   },
   {
     id: 'celeb_us_sza',
     name: 'SZA',
     handle: '@sza',
     category: 'us_uk',
+    followPolicy: 'us_uk_a_list',
     groupOrLabel: 'TDE / RCA Records',
     regionTag: 'Mỹ',
-    minFameTier: 3,
     platforms: ['social', 'spotify'],
     avatarSeedColor: '#0ea5e9',
-    keywords: ['sza', 'tde', 'rnb', 'r&b'],
-    reasonTemplates: {
-      story: 'Theo dõi sau khi khen ngợi gu âm nhạc của bạn trong hậu trường',
-      chart: 'Chú ý tới bản hit có sức sống bền bỉ trên bảng xếp hạng streaming',
-      release: 'Cực mê cảm xúc chân thật trong sản phẩm âm nhạc mới nhất',
-      fame: 'Theo dõi vì thích chất nhạc độc bản đang lan tỏa mạnh',
-    },
+    nameAliases: ['sza', 'solana rowe'],
   },
   {
     id: 'celeb_us_sabrina',
     name: 'Sabrina Carpenter',
     handle: '@sabrinacarpenter',
     category: 'us_uk',
+    followPolicy: 'us_uk_a_list',
     groupOrLabel: 'Island Records',
     regionTag: 'Mỹ',
-    minFameTier: 2,
     platforms: ['social', 'youtube', 'spotify'],
     avatarSeedColor: '#f43f5e',
-    keywords: ['sabrina', 'carpenter', 'pop'],
-    reasonTemplates: {
-      story: 'Theo dõi sau màn tương tác duyên dáng được truyền thông nhắc tới',
-      chart: 'Chúc mừng thầm bằng nút follow khi bài bạn leo hạng ấn tượng',
-      release: 'Thích đoạn điệp khúc bắt tai trong sản phẩm mới ra mắt',
-      fame: 'Chú ý khi bạn liên tục xuất hiện trên tab Thịnh hành toàn cầu',
-    },
+    nameAliases: ['sabrina carpenter', 'sabrinacarpenter'],
   },
   {
     id: 'celeb_us_charli',
     name: 'Charli xcx',
     handle: '@charli_xcx',
     category: 'us_uk',
+    followPolicy: 'us_uk_a_list',
     groupOrLabel: 'Atlantic Records',
     regionTag: 'Anh',
-    minFameTier: 2,
     platforms: ['social', 'spotify'],
     avatarSeedColor: '#84cc16',
-    keywords: ['charli', 'xcx', 'club', 'electronic', 'hyperpop'],
-    reasonTemplates: {
-      story: 'Bấm theo dõi sau khi bàn chuyện remix & thẩm mỹ club culture',
-      chart: 'Chú ý khi bản nhạc của bạn càn quét cộng đồng âm nhạc quốc tế',
-      release: 'Đánh giá cao độ táo bạo trong bản phối mới tung ra',
-      fame: 'Theo dõi để săn ý tưởng hợp tác remix bất ngờ',
-    },
+    nameAliases: ['charli xcx', 'charli_xcx'],
+  },
+
+  // ==================== PRODUCER, DJ & CÙNG SCENE / UNDERGROUND ====================
+  {
+    id: 'celeb_prod_zackbia',
+    name: 'Zack Bia',
+    handle: '@zackbia',
+    category: 'producer_mogul',
+    followPolicy: 'scene_peer_producer',
+    groupOrLabel: 'Field Trip Recordings · DJ / A&R',
+    regionTag: 'Mỹ (LA)',
+    platforms: ['social', 'spotify'],
+    avatarSeedColor: '#0f766e',
+    nameAliases: ['zack bia', 'zackbia'],
+  },
+  {
+    id: 'celeb_prod_bnyx',
+    name: 'BNYX',
+    handle: '@bnyx',
+    category: 'producer_mogul',
+    followPolicy: 'scene_peer_producer',
+    groupOrLabel: 'Working on Dying · Producer',
+    regionTag: 'Mỹ',
+    platforms: ['social', 'spotify', 'youtube'],
+    avatarSeedColor: '#7c2d12',
+    nameAliases: ['bnyx'],
+  },
+  {
+    id: 'celeb_prod_kennybeats',
+    name: 'Kenny Beats',
+    handle: '@kennybeats',
+    category: 'producer_mogul',
+    followPolicy: 'scene_peer_producer',
+    groupOrLabel: 'The Cave · Producer',
+    regionTag: 'Mỹ (LA)',
+    platforms: ['social', 'youtube', 'spotify'],
+    avatarSeedColor: '#1d4ed8',
+    nameAliases: ['kenny beats', 'kennybeats'],
+  },
+  {
+    id: 'celeb_prod_kaytranada',
+    name: 'Kaytranada',
+    handle: '@kaytranada',
+    category: 'producer_mogul',
+    followPolicy: 'scene_peer_producer',
+    groupOrLabel: 'Producer / DJ',
+    regionTag: 'Canada / Mỹ',
+    platforms: ['social', 'spotify'],
+    avatarSeedColor: '#059669',
+    nameAliases: ['kaytranada'],
+  },
+  {
+    id: 'celeb_prod_metro',
+    name: 'Metro Boomin',
+    handle: '@metroboomin',
+    category: 'producer_mogul',
+    followPolicy: 'scene_peer_producer',
+    groupOrLabel: 'Boominati Worldwide',
+    regionTag: 'Mỹ',
+    platforms: ['social', 'spotify', 'youtube'],
+    avatarSeedColor: '#4f46e5',
+    nameAliases: ['metro boomin', 'metroboomin'],
+  },
+  {
+    id: 'celeb_prod_pharrell',
+    name: 'Pharrell Williams',
+    handle: '@pharrell',
+    category: 'producer_mogul',
+    followPolicy: 'us_uk_a_list',
+    groupOrLabel: 'Louis Vuitton Men / Neptunes',
+    regionTag: 'Mỹ / Pháp',
+    platforms: ['social', 'spotify'],
+    avatarSeedColor: '#d97706',
+    nameAliases: ['pharrell', 'pharrell williams'],
+  },
+  {
+    id: 'celeb_prod_teddy',
+    name: 'TEDDY',
+    handle: '@theblacklabel',
+    category: 'producer_mogul',
+    followPolicy: 'scene_peer_producer',
+    groupOrLabel: 'THEBLACKLABEL · Producer',
+    regionTag: 'Hàn Quốc',
+    platforms: ['social', 'spotify'],
+    avatarSeedColor: '#334155',
+    nameAliases: ['teddy park', 'producer teddy'],
   },
 
   // ==================== SAO V-POP ====================
@@ -347,295 +403,787 @@ const CELEBRITY_FOLLOWER_SEEDS: ReadonlyArray<CelebrityFollowerSeed> = [
     name: 'Sơn Tùng M-TP',
     handle: '@sontungmtp',
     category: 'vpop',
+    followPolicy: 'us_uk_a_list',
     groupOrLabel: 'M-TP Entertainment',
     regionTag: 'Việt Nam',
-    minFameTier: 3,
     platforms: ['social', 'youtube', 'spotify'],
     avatarSeedColor: '#2563eb',
-    keywords: ['sơn tùng', 'son tung', 'mtp', 'm-tp'],
-    reasonTemplates: {
-      story: 'Nhấn theo dõi sau khi đánh giá cao tham vọng vươn tầm quốc tế của bạn',
-      chart: 'Chú ý tới cú bứt tốc thứ hạng ấn tượng trên BXH tuần này',
-      release: 'Theo dõi kênh sau khi xem sản phẩm âm nhạc chỉn chu vừa lên sóng',
-      fame: 'Dành sự quan tâm cho một nhân tố nổi bật mới của làng giải trí',
-    },
+    nameAliases: ['sơn tùng', 'son tung', 'sơn tùng m-tp', 'sontungmtp'],
   },
   {
     id: 'celeb_vn_hieuthuhai',
     name: 'HIEUTHUHAI',
     handle: '@hieuthuhai',
     category: 'vpop',
+    followPolicy: 'scene_peer_producer',
     groupOrLabel: 'GERDNANG',
     regionTag: 'Việt Nam',
-    minFameTier: 1,
     platforms: ['social', 'youtube', 'spotify'],
     avatarSeedColor: '#0ea5e9',
-    keywords: ['hieuthuhai', 'gerdnang', 'rap'],
-    reasonTemplates: {
-      story: 'Theo dõi ngay sau màn giao lưu thoải mái trong hậu trường',
-      chart: 'Ủng hộ khi thấy sản phẩm của bạn leo top nhanh chóng',
-      release: 'Nghe thử track mới phát hành và bấm theo dõi liền tay',
-      fame: 'Ấn tượng với độ phủ sóng nhanh chóng của bạn trên MXH',
-    },
+    nameAliases: ['hieuthuhai', 'hiếu thứ hai'],
   },
   {
     id: 'celeb_vn_wrenevans',
     name: 'Wren Evans',
     handle: '@wrenevans__',
     category: 'vpop',
+    followPolicy: 'scene_peer_producer',
     groupOrLabel: 'monoX',
     regionTag: 'Việt Nam',
-    minFameTier: 1,
     platforms: ['social', 'spotify'],
     avatarSeedColor: '#f97316',
-    keywords: ['wren evans', 'wren', 'indie', 'r&b'],
-    reasonTemplates: {
-      story: 'Bấm theo dõi sau khi trò chuyện ăn ý về sản xuất nhạc & phối khí',
-      chart: 'Chú ý tới bản nhạc có màu sắc riêng biệt trên bảng xếp hạng',
-      release: 'Cực thích cách xử lý âm thanh tươi mới trong bản thu gần nhất',
-      fame: 'Theo dõi vì cùng gu thẩm mỹ âm nhạc và thời trang trẻ',
-    },
+    nameAliases: ['wren evans', 'wrenevans'],
   },
   {
     id: 'celeb_vn_tlinh',
     name: 'tlinh',
     handle: '@lf.tlinh',
     category: 'vpop',
+    followPolicy: 'scene_peer_producer',
     groupOrLabel: 'Independent',
     regionTag: 'Việt Nam',
-    minFameTier: 1,
     platforms: ['social', 'spotify', 'youtube'],
     avatarSeedColor: '#d946ef',
-    keywords: ['tlinh', 'hiphop', 'rap', 'r&b'],
-    reasonTemplates: {
-      story: 'Theo dõi sau lần tương tác giàu năng lượng trong làng nhạc',
-      chart: 'Thả tim và bấm theo dõi khi track của bạn lọt top nghe nhiều',
-      release: 'Thích vibe tự do, phóng khoáng trong sản phẩm bạn mới tung',
-      fame: 'Quan tâm hành trình tự chủ sáng tác đang lên mạnh của bạn',
-    },
+    nameAliases: ['tlinh', 'lf.tlinh'],
   },
   {
     id: 'celeb_vn_soobin',
     name: 'SOOBIN',
     handle: '@soobin.hoangson',
     category: 'vpop',
+    followPolicy: 'scene_peer_producer',
     groupOrLabel: 'SpaceSpeakers Label',
     regionTag: 'Việt Nam',
-    minFameTier: 2,
     platforms: ['social', 'youtube', 'spotify'],
     avatarSeedColor: '#14b8a6',
-    keywords: ['soobin', 'spacespeakers', 'touliver'],
-    reasonTemplates: {
-      story: 'Nhấn theo dõi sau khi ấn tượng với phong thái trình diễn của bạn',
-      chart: 'Chú ý khi sản phẩm của bạn giữ phong độ cao trên BXH',
-      release: 'Đánh giá cao phần xử lý thanh nhạc & bản phối mới phát hành',
-      fame: 'Theo dõi để mở cơ hội kết nối sản xuất trong tương lai',
-    },
+    nameAliases: ['soobin', 'soobin hoàng sơn'],
   },
 
-  // ==================== DIỄN VIÊN & SIÊU MẪU ====================
+  // ==================== DIỄN VIÊN & SIÊU MẪU (DIRECT INTERACTION ONLY) ====================
   {
     id: 'celeb_act_zendaya',
     name: 'Zendaya',
     handle: '@zendaya',
     category: 'actor_model',
+    followPolicy: 'us_uk_a_list',
     groupOrLabel: 'Hollywood / Louis Vuitton',
     regionTag: 'Mỹ',
-    minFameTier: 4,
     platforms: ['social'],
     avatarSeedColor: '#eab308',
-    keywords: ['zendaya', 'hollywood', 'louis vuitton', 'met gala', 'thảm đỏ'],
-    reasonTemplates: {
-      story: 'Bấm theo dõi sau khi chạm mặt tại sự kiện thời trang & thảm đỏ',
-      chart: 'Thích bản nhạc của bạn đang dẫn đầu danh sách phát tuần này',
-      release: 'Ấn tượng với phong cách hình ảnh đậm chất điện ảnh của bạn',
-      fame: 'Theo dõi khi bạn trở thành biểu tượng thời trang & âm nhạc mới',
-    },
+    nameAliases: ['zendaya'],
   },
   {
     id: 'celeb_act_bellahadid',
     name: 'Bella Hadid',
     handle: '@bellahadid',
     category: 'actor_model',
+    followPolicy: 'us_uk_a_list',
     groupOrLabel: 'Supermodel / Haute Couture',
     regionTag: 'Mỹ',
-    minFameTier: 3,
     platforms: ['social'],
     avatarSeedColor: '#f43f5e',
-    keywords: ['bella hadid', 'hadid', 'paris fashion week', 'runway', 'bst'],
-    reasonTemplates: {
-      story: 'Theo dõi ngay sau khi chú ý tới gu ăn mặc của bạn tại sự kiện',
-      chart: 'Dùng nhạc của bạn làm nền story và bấm theo dõi chính thức',
-      release: 'Cực thích thẩm mỹ lookbook & BST thời trang vừa trình làng',
-      fame: 'Quan tâm thương hiệu thời trang riêng đang gây sốt của bạn',
-    },
+    nameAliases: ['bella hadid', 'bellahadid'],
   },
   {
     id: 'celeb_act_songhyekyo',
     name: 'Song Hye-kyo',
     handle: '@kyo1122',
     category: 'actor_model',
+    followPolicy: 'us_uk_a_list',
     groupOrLabel: 'UAA / Fendi Ambassador',
     regionTag: 'Hàn Quốc',
-    minFameTier: 3,
     platforms: ['social'],
     avatarSeedColor: '#64748b',
-    keywords: ['song hye kyo', 'fendi', 'chaumet', 'seoul'],
-    reasonTemplates: {
-      story: 'Nhấn theo dõi sau màn gặp gỡ lịch thiệp tại sự kiện thương hiệu',
-      chart: 'Dành sự quan tâm khi tên tuổi bạn phủ sóng truyền thông châu Á',
-      release: 'Ấn tượng với nét tinh tế trong dự án nghệ thuật mới nhất',
-      fame: 'Theo dõi khi sức ảnh hưởng xa xỉ của bạn ngày càng lan rộng',
-    },
-  },
-
-  // ==================== PRODUCER & ÔNG TRÙM ====================
-  {
-    id: 'celeb_prod_metro',
-    name: 'Metro Boomin',
-    handle: '@metroboomin',
-    category: 'producer_mogul',
-    groupOrLabel: 'Boominati Worldwide',
-    regionTag: 'Mỹ',
-    minFameTier: 3,
-    platforms: ['social', 'spotify', 'youtube'],
-    avatarSeedColor: '#4f46e5',
-    keywords: ['metro boomin', 'producer', 'beat', 'studio', 'trap', 'hiphop'],
-    reasonTemplates: {
-      story: 'Theo dõi sau khi nghe thử demo & đánh giá cao tư duy làm nhạc của bạn',
-      chart: 'Chú ý tới track đang tăng tốc cực mạnh trên các bảng xếp hạng',
-      release: 'Gật gù với phần drum & mix-master cực sắc trong bản phát hành mới',
-      fame: 'Theo dõi để săn kèo làm beat / hợp tác dự án lớn',
-    },
-  },
-  {
-    id: 'celeb_prod_pharrell',
-    name: 'Pharrell Williams',
-    handle: '@pharrell',
-    category: 'producer_mogul',
-    groupOrLabel: 'Louis Vuitton Men / Neptunes',
-    regionTag: 'Mỹ / Pháp',
-    minFameTier: 4,
-    platforms: ['social', 'spotify'],
-    avatarSeedColor: '#d97706',
-    keywords: ['pharrell', 'louis vuitton', 'streetwear', 'bst', 'fashion'],
-    reasonTemplates: {
-      story: 'Theo dõi sau khi ấn tượng với giao điểm giữa âm nhạc và thời trang của bạn',
-      chart: 'Chú ý khi sản phẩm của bạn tạo hiệu ứng mạnh trên toàn cầu',
-      release: 'Đánh giá cao tầm nhìn sáng tạo trong BST & bản thu mới ra mắt',
-      fame: 'Bấm theo dõi vì nhìn thấy tiềm năng biểu tượng văn hóa toàn cầu',
-    },
-  },
-  {
-    id: 'celeb_prod_teddy',
-    name: 'TEDDY',
-    handle: '@theblacklabel',
-    category: 'producer_mogul',
-    groupOrLabel: 'THEBLACKLABEL',
-    regionTag: 'Hàn Quốc',
-    minFameTier: 2,
-    platforms: ['social', 'spotify'],
-    avatarSeedColor: '#334155',
-    keywords: ['teddy', 'theblacklabel', 'yg', 'seoul', 'kpop'],
-    reasonTemplates: {
-      story: 'Theo dõi sau khi nghe nhắc tới khả năng tạo hit của bạn',
-      chart: 'Chú ý tới phong độ leo hạng ổn định trên BXH châu Á & quốc tế',
-      release: 'Đánh giá cao độ bắt tai & cấu trúc hiện đại của ca khúc mới',
-      fame: 'Theo dõi tiến trình phát triển sự nghiệp đang tăng tốc của bạn',
-    },
+    nameAliases: ['song hye-kyo', 'song hye kyo', 'kyo1122'],
   },
 ];
 
-function computeMcFameSignals(state: ArkState, phone: ShowbizPhoneState) {
-  const insta = Number(phone.creatorStats?.instaFollowers || 0);
-  const yt = Number(phone.creatorStats?.youtubeSubscribers || 0);
-  const spotify = Number(phone.creatorStats?.spotifyMonthlyListeners || 0);
-  const releases = phone.musicReleases || [];
-  const viralReleaseCount = releases.filter(
-    (r) =>
-      (r.spotifyStreams || 0) >= 350_000 ||
-      (r.viewsCount || 0) >= 350_000 ||
-      (r.likesCount || 0) >= 25_000,
-  ).length;
-  const topChartEntries = [
-    ...(phone.economy?.billboard || []),
-    ...(phone.economy?.billboardDaily || []),
-    ...(phone.economy?.melon || []),
-    ...(phone.economy?.albums || []),
-  ].filter((e) => e.isStoryArtist && e.rank <= 60);
-  const bestChartRank = topChartEntries.reduce((b, e) => Math.min(b, e.rank), 999);
-  const fashionVenturesCount = (phone.economy?.ventures || []).filter(
-    (v) => v.category === 'fashion_brand' && v.status === 'active',
-  ).length;
+// Phát hiện toàn bộ các lý do sáo rỗng / tự sinh kiểu cũ để dọn sạch khỏi dữ liệu save
+const CLICHE_FOLLOW_REASON_PATTERNS: ReadonlyArray<RegExp> = [
+  /gặp ở lễ trao giải/i,
+  /ấn tượng vì lọt top/i,
+  /nghe nhạc qua đề xuất/i,
+  /chú ý tới bản hit/i,
+  /chú ý khi (?:ca khúc|track|bản nhạc|sản phẩm) của bạn/i,
+  /vừa nghe bản phát hành mới và bấm theo dõi/i,
+  /theo dõi sau khi tên tuổi bạn phủ sóng/i,
+  /bấm theo dõi sau khi nghe nhiều nghệ sĩ nhắc/i,
+  /bấm theo dõi sau khi ấn tượng với hoạt động nghệ thuật/i,
+  /dành sự tôn trọng cho sức bật streaming/i,
+  /lưu bài hát mới của bạn vào playlist/i,
+  /theo dõi (?:ngầm|âm thầm)/i,
+  /nghe thử sản phẩm mới ra mắt và lập tức bấm theo dõi/i,
+  /thích mê giai điệu lọt top/i,
+  /chúc mừng thầm bằng nút follow/i,
+  /thả tim và bấm theo dõi khi track/i,
+  /ủng hộ khi thấy sản phẩm của bạn leo top/i,
+  /bấm theo dõi sau khi bạn trở thành tâm điểm/i,
+  /quan tâm phong cách biểu diễn & sức ảnh hưởng/i,
+  /ấn tượng với thứ hạng streaming/i,
+  /cực thích màu sắc giai điệu trong sản phẩm mới/i,
+  /nhấn theo dõi sau màn gặp gỡ\/nhắc tên/i,
+  /ấn tượng sau tương tác gần đây trong mạch truyện & phong cách nghệ thuật riêng/i,
+  /theo dõi sau cuộc trò chuyện đồng điệu về âm nhạc trong truyện/i,
+  /theo dõi ngay sau khi tương tác trong lịch trình showbiz gần đây/i,
+  /đánh giá cao tư duy sáng tạo & bản sắc cá nhân sau khi tiếp xúc/i,
+  /nhấn theo dõi sau tương tác thú vị được fan bàn tán/i,
+  /theo dõi sau khi có dịp giao lưu tự nhiên trong sự kiện gần đây/i,
+  /theo dõi sau màn xuất hiện chung gây bão mạng xã hội/i,
+  /nhấn theo dõi sau màn trao đổi tâm đắc về sản xuất beat/i,
+  /theo dõi sau khi ấn tượng với câu chuyện nghệ sĩ của bạn/i,
+  /bấm theo dõi sau cuộc chạm mặt & trao đổi về âm thanh đêm tối/i,
+  /theo dõi ngay sau khi kết nối cùng tần số sáng tạo/i,
+  /theo dõi sau khi ấn tượng với năng lượng sân khấu/i,
+  /theo dõi sau khi khen ngợi gu âm nhạc của bạn trong hậu trường/i,
+  /theo dõi sau màn tương tác duyên dáng được truyền thông/i,
+  /bấm theo dõi sau khi bàn chuyện remix & thẩm mỹ club/i,
+  /bấm theo dõi sau khi chạm mặt tại sự kiện thời trang & thảm đỏ/i,
+  /theo dõi ngay sau khi chú ý tới gu ăn mặc của bạn tại sự kiện/i,
+  /nhấn theo dõi sau màn gặp gỡ lịch thiệp tại sự kiện thương hiệu/i,
+  /theo dõi sau khi nghe thử demo & đánh giá cao tư duy làm nhạc/i,
+  /theo dõi sau khi ấn tượng với giao điểm giữa âm nhạc và thời trang/i,
+  /theo dõi sau khi nghe nhắc tới khả năng tạo hit/i,
+  /theo dõi để săn kèo làm beat/i,
+  /theo dõi để mở cơ hội kết nối sản xuất/i,
+  /theo dõi để cập nhật các dự án tự sáng tác/i,
+  /theo dõi tiến trình phát triển sự nghiệp/i,
+  /dành sự quan tâm cho một nhân tố nổi bật/i,
+  /bấm theo dõi vì nhìn thấy tiềm năng biểu tượng/i,
+  /thích cá tính nghệ thuật không rập khuôn/i,
+  /quan tâm các đợt drop thời trang & dự án âm nhạc/i,
+  /chú ý khi bạn liên tục xuất hiện trên tab thịnh hành/i,
+  /thích đoạn điệp khúc bắt tai trong sản phẩm mới/i,
+  /nghe phần drop & bass nặng đô của bạn/i,
+  /gật gù với phần drum & mix-master/i,
+  /đánh giá cao không gian synth/i,
+  /bị cuốn hút bởi cách xử lý vocal/i,
+  /khen ngợi trên livestream khi thấy bài của bạn/i,
+  /cực mê cảm xúc chân thật trong sản phẩm/i,
+  /đánh giá cao độ bắt tai & cấu trúc hiện đại/i,
+  /theo dõi vì thích chất nhạc độc bản/i,
+  /theo dõi vì cùng gu thẩm mỹ/i,
+  /theo dõi vì đồng điệu vibe/i,
+  /dùng nhạc của bạn làm nền story/i,
+  /cực thích thẩm mỹ lookbook/i,
+  /quan tâm thương hiệu thời trang riêng/i,
+  /ấn tượng với phong cách hình ảnh đậm chất điện ảnh/i,
+  /bất ngờ trước màn leo hạng cực gắt/i,
+  /chú ý tới cú bứt tốc thứ hạng/i,
+  /theo dõi kênh sau khi xem sản phẩm âm nhạc/i,
+  /nghe thử track mới phát hành và bấm theo dõi/i,
+  /ấn tượng với độ phủ sóng nhanh chóng/i,
+  /cực thích cách xử lý âm thanh tươi mới/i,
+  /thích vibe tự do, phóng khoáng/i,
+  /quan tâm hành trình tự chủ sáng tác/i,
+  /đánh giá cao phần xử lý thanh nhạc/i,
+  /nhấn theo dõi sau khi ấn tượng với phong thái trình diễn/i,
+  /theo dõi ngay sau màn giao lưu thoải mái/i,
+  /bấm theo dõi sau khi trò chuyện ăn ý về sản xuất nhạc/i,
+  /theo dõi sau lần tương tác giàu năng lượng/i,
+  /nhấn theo dõi sau khi đánh giá cao tham vọng/i,
+];
 
-  const recentStoryText = (state.turns || [])
-    .slice(-4)
-    .map((t) => `${t.user || ''} ${t.assistant || ''}`)
-    .join('\n')
-    .toLowerCase();
-
-  // Xác định cấp độ danh tiếng thực tế (0 = vô danh, không bao giờ tự sinh sao theo dõi ngẫu nhiên!)
-  let fameTier: 0 | 1 | 2 | 3 | 4 = 0;
-  if (
-    insta >= 12_000_000 ||
-    spotify >= 15_000_000 ||
-    yt >= 8_000_000 ||
-    bestChartRank <= 10
-  ) {
-    fameTier = 4;
-  } else if (
-    insta >= 2_500_000 ||
-    spotify >= 3_500_000 ||
-    yt >= 1_800_000 ||
-    bestChartRank <= 30 ||
-    viralReleaseCount >= 3
-  ) {
-    fameTier = 3;
-  } else if (
-    insta >= 400_000 ||
-    spotify >= 600_000 ||
-    yt >= 300_000 ||
-    bestChartRank <= 60 ||
-    viralReleaseCount >= 1 ||
-    fashionVenturesCount >= 1
-  ) {
-    fameTier = 2;
-  } else if (
-    insta >= 50_000 ||
-    spotify >= 80_000 ||
-    yt >= 40_000 ||
-    releases.length >= 1
-  ) {
-    fameTier = 1;
-  }
-
-  return {
-    fameTier,
-    insta,
-    yt,
-    spotify,
-    releasesCount: releases.length,
-    viralReleaseCount,
-    bestChartRank,
-    fashionVenturesCount,
-    recentStoryText,
-  };
+export function isClicheCelebrityFollowReason(reason?: string): boolean {
+  const clean = (reason || '').trim();
+  if (!clean || clean.length < 8) return true;
+  return CLICHE_FOLLOW_REASON_PATTERNS.some((re) => re.test(clean));
 }
 
-function stableHash(str: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < str.length; i += 1) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619);
+function escapeRegExp(raw: string): string {
+  return raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function normalizeSearchText(raw: string): string {
+  return raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+interface AliasMatcherSet {
+  normMatchers: RegExp[];
+  rawMatchers: RegExp[];
+}
+
+function buildAliasMatchers(aliases: string[]): AliasMatcherSet {
+  const normMatchers: RegExp[] = [];
+  const rawMatchers: RegExp[] = [];
+  const seenNorm = new Set<string>();
+  const seenRaw = new Set<string>();
+  for (const raw of aliases) {
+    const clean = raw.trim();
+    if (clean.length < 2) continue;
+    const lowerRaw = clean.toLowerCase();
+    // Tránh khớp nhầm từ tiếng Anh phổ thông "rose" (hoa hồng) với Rosé (BLACKPINK)
+    if (lowerRaw === 'rosé') {
+      if (!seenRaw.has('rosé')) {
+        seenRaw.add('rosé');
+        rawMatchers.push(/(^|[^a-z0-9_\u00C0-\u024F])rosé(?=$|[^a-z0-9_\u00C0-\u024F])/i);
+      }
+      continue;
+    }
+    const norm = normalizeSearchText(clean);
+    if (!norm || norm.length < 2 || norm === 'rose' || seenNorm.has(norm)) continue;
+    seenNorm.add(norm);
+    normMatchers.push(new RegExp(`(^|[^a-z0-9_])${escapeRegExp(norm)}(?=$|[^a-z0-9_])`, 'i'));
   }
-  return Math.abs(h);
+  return { normMatchers, rawMatchers };
+}
+
+function textMatchesAnyAlias(
+  normText: string,
+  matchers: AliasMatcherSet,
+  rawText?: string,
+): boolean {
+  if (!normText) return false;
+  if (matchers.normMatchers.some((re) => re.test(normText))) return true;
+  if (rawText && matchers.rawMatchers.some((re) => re.test(rawText))) return true;
+  return false;
+}
+
+function resolveCelebrityPolicy(
+  name: string,
+  category?: ShowbizCelebrityFollowerCategory,
+  groupOrLabel?: string,
+  role?: string,
+): CelebrityFollowPolicy {
+  const key = normalizeCelebrityEntityKey(name);
+  const seed = CELEBRITY_FOLLOWER_SEEDS.find(
+    (s) =>
+      normalizeCelebrityEntityKey(s.name) === key ||
+      s.nameAliases.some((a) => normalizeCelebrityEntityKey(a) === key),
+  );
+  if (seed) return seed.followPolicy;
+
+  const metaBlob = normalizeSearchText(`${name} ${groupOrLabel || ''} ${role || ''}`);
+  if (
+    category === 'kpop' ||
+    /\b(blackpink|bts|twice|ive|aespa|newjeans|stray kids|bigbang|exo|seventeen|red velvet|le sserafim|itzy|babymonster|nct|enhypen|txt|yg|sm entertainment|jyp|hybe|bighit|ador|theblacklabel|starship|odd atelier|lloud|blissoo|kpop|k-pop|idol han|nhom nhac han)\b/i.test(
+      metaBlob,
+    )
+  ) {
+    return 'kpop_zero_following';
+  }
+  if (
+    category === 'producer_mogul' ||
+    /\b(producer|dj|beatmaker|mix|master|engineer|sound|a&r|underground|indie|nha san xuat|phong thu|cung hang|labelmate|dong nghiep)\b/i.test(
+      metaBlob,
+    )
+  ) {
+    return 'scene_peer_producer';
+  }
+  return 'us_uk_a_list';
+}
+
+interface VerifiedStoryEvidence {
+  qualifies: boolean;
+  reason: string;
+  evidenceKind:
+    | 'collab_release'
+    | 'explicit_follow'
+    | 'kpop_close_relation'
+    | 'fashion_week_front_row'
+    | 'studio_work'
+    | 'direct_interaction'
+    | 'dm_exchange'
+    | 'none';
+}
+
+// Dấu hiệu hành động follow trực tiếp trong chính văn
+const EXPLICIT_FOLLOW_ACTION_RE =
+  /(?:bam\s*follow|nhan\s*follow|an\s*follow|vua\s*follow|da\s*follow|bam\s*theo\s*doi|nhan\s*theo\s*doi|an\s*theo\s*doi|vua\s*theo\s*doi|da\s*theo\s*doi|followed\s+back|started\s+following|hit\s+follow|theo\s*doi\s*tai\s*khoan|theo\s*doi\s*instagram|theo\s*doi\s*ig)/i;
+
+// Dấu hiệu quan hệ đặc biệt bắt buộc cho Idol K-Pop (ngoài collab chính thức / explicit follow)
+const KPOP_DEEP_BOND_RE =
+  /(?:hen\s*ho|bi\s*mat|ban\s*than|than\s*thiet|nguoi\s*yeu|ban\s*gai|ban\s*trai|om\s*(?:chat|nhau|lay)|hon\s*(?:nhau|moi|ma)|cung\s*thu\s*am|thu\s*am\s*chung|phong\s*thu\s*rieng|collab|song\s*ca|featuring|ft\.|an\s*toi\s*rieng|di\s*choi\s*rieng|o\s*rieng|can\s*ho\s*rieng|khach\s*san\s*rieng|qua\s*dem|tro\s*chuyen\s*rieng|tam\s*su\s*rieng|nhan\s*tin\s*rieng|trao\s*doi\s*so|so\s*dien\s*thoai\s*rieng|kakaotalk)/i;
+
+// Dấu hiệu tương tác làm việc / gặp trực tiếp thật trong truyện (US-UK / Producer / Scene Peer)
+const DIRECT_WORK_OR_SCENE_INTERACTION_RE =
+  /(?:phong\s*thu|studio|thu\s*am|lam\s*beat|phoi\s*khi|mix|master|demo|collab|hop\s*tac|featuring|song\s*ca|front\s*row|hang\s*ghe\s*dau|fashion\s*week|tuan\s*le\s*thoi\s*trang|show\s*dien|hau\s*truong|backstage|afterparty|after\s*party|tiec\s*rieng|club|dj\s*set|ngoi\s*canh|ngoi\s*cung|tro\s*chuyen|noi\s*chuyen|bat\s*tay|cuoi\s*chao|chup\s*anh\s*chung|an\s*toi|ca\s*phe|uong\s*ruou|hen\s*gap|gap\s*go\s*truc\s*tiep|trao\s*doi\s*contact|trao\s*doi\s*ig|trao\s*doi\s*so|cung\s*hang\s*dia)/i;
+
+// Tách địa điểm / sự kiện cụ thể từ đúng đoạn văn chứa cả Main và ngôi sao đó
+function extractConcreteSceneReasonFromParagraph(
+  rawParagraph: string,
+  normParagraph: string,
+  mcName: string,
+  isKpopDeep: boolean,
+): string {
+  // 1. Show thời trang / Front Row cụ thể
+  const fashionBrandMatch = rawParagraph.match(
+    /(?:show(?:\s+diễn)?|sàn\s+diễn|thảm\s+đỏ|tuần\s+lễ\s+thời\s+trang|front\s*row)[^.,;\n]{0,60}?\b(Saint Laurent|YSL|Louis Vuitton|Chanel|Dior|Balenciaga|Rick Owens|Celine|Prada|Miu Miu|Gucci|Fendi|Bottega Veneta|Valentino|Givenchy|Versace|Hermès|Chrome Hearts|Off-White)\b/i,
+  ) ||
+    rawParagraph.match(
+      /\b(Saint Laurent|YSL|Louis Vuitton|Chanel|Dior|Balenciaga|Rick Owens|Celine|Prada|Miu Miu|Gucci|Fendi|Bottega Veneta|Valentino|Givenchy|Versace|Hermès|Chrome Hearts)\b[^.,;\n]{0,50}?(?:show|front\s*row|fashion\s*week|paris|milan|seoul|new\s*york)/i,
+    );
+  const cityMatch = rawParagraph.match(
+    /\b(West Hollywood|Beverly Hills|Los Angeles|Hollywood|New York|Brooklyn|Manhattan|Paris|Milan|Seoul|Gangnam|Hannam-dong|Cheongdam|Tokyo|London|Atlanta|Toronto|Miami|TP\.?\s*HCM|Sài Gòn|Hà Nội)\b/i,
+  );
+  const cityText = cityMatch ? cityMatch[1].trim() : '';
+
+  if (
+    /(?:front\s*row|hang\s*ghe\s*dau|fashion\s*week|tuan\s*le\s*thoi\s*trang|show\s*dien)/i.test(
+      normParagraph,
+    )
+  ) {
+    const brand = fashionBrandMatch ? fashionBrandMatch[1].trim() : '';
+    if (brand && cityText) {
+      return `Cùng ngồi Front Row tại show ${brand} ${cityText}`;
+    }
+    if (brand) {
+      return `Cùng dự show ${brand} và trò chuyện tại hàng ghế Front Row`;
+    }
+    if (cityText) {
+      return `Gặp gỡ trực tiếp tại Tuần lễ Thời trang ${cityText}`;
+    }
+    return `Cùng dự show thời trang & trò chuyện trực tiếp tại hàng ghế đầu`;
+  }
+
+  // 2. Phòng thu / thu âm / làm beat chung
+  if (/(?:phong\s*thu|studio|thu\s*am|lam\s*beat|phoi\s*khi|demo|mix|master)/i.test(normParagraph)) {
+    if (cityText) {
+      return `Sau buổi thu âm & làm nhạc chung tại ${cityText}`;
+    }
+    return `Sau buổi làm việc & thu âm trực tiếp cùng ${mcName} trong phòng thu`;
+  }
+
+  // 3. Hẹn hò bí mật / gặp riêng (ưu tiên cho K-Pop hoặc tuyến tình cảm)
+  if (/(?:hen\s*ho|bi\s*mat|an\s*toi\s*rieng|di\s*choi\s*rieng|can\s*ho\s*rieng|o\s*rieng)/i.test(normParagraph)) {
+    if (cityText) {
+      return `Sau buổi gặp gỡ riêng tư cùng ${mcName} tại ${cityText}`;
+    }
+    return isKpopDeep
+      ? `Sau khi thân thiết & giữ liên lạc riêng với ${mcName} trong mạch truyện`
+      : `Sau buổi gặp mặt riêng cùng ${mcName} trong mạch truyện`;
+  }
+
+  // 4. Afterparty / club / DJ set / tiệc riêng
+  if (/(?:afterparty|after\s*party|club|dj\s*set|tiec\s*rieng|bar|lounge)/i.test(normParagraph)) {
+    if (cityText) {
+      return `Gặp gỡ & kết nối trực tiếp tại afterparty ở ${cityText}`;
+    }
+    return `Gặp gỡ & trò chuyện trực tiếp cùng ${mcName} tại buổi tiệc hậu trường`;
+  }
+
+  // 5. Hậu trường / backstage
+  if (/(?:hau\s*truong|backstage)/i.test(normParagraph)) {
+    if (cityText) {
+      return `Trò chuyện trực tiếp cùng ${mcName} tại hậu trường ${cityText}`;
+    }
+    return `Trò chuyện trực tiếp cùng ${mcName} trong khu vực hậu trường`;
+  }
+
+  // 6. Hợp tác / collab được nhắc trong cảnh
+  if (/(?:collab|hop\s*tac|song\s*ca|featuring)/i.test(normParagraph)) {
+    return `Kết nối trực tiếp khi bàn dự án hợp tác âm nhạc cùng ${mcName}`;
+  }
+
+  // 7. Follow trực tiếp trong cảnh truyện
+  if (EXPLICIT_FOLLOW_ACTION_RE.test(normParagraph)) {
+    if (cityText) {
+      return `Trực tiếp bấm theo dõi ${mcName} ngay trong cuộc gặp tại ${cityText}`;
+    }
+    return `Trực tiếp bấm theo dõi tài khoản của ${mcName} trong diễn biến chính văn`;
+  }
+
+  if (cityText) {
+    return `Sau cuộc gặp gỡ & trò chuyện trực tiếp cùng ${mcName} tại ${cityText}`;
+  }
+  return `Sau cuộc gặp gỡ & tương tác trực tiếp cùng ${mcName} trong mạch truyện`;
 }
 
 /**
- * Đồng bộ danh sách Idol K-Pop & Người nổi tiếng theo dõi Main trên MXH / YouTube / Spotify.
- * RÀNG BUỘC THỰC TẾ:
- * - Nếu Main chưa có danh tiếng (fameTier === 0) và chưa tương tác trực tiếp với ngôi sao đó trong truyện -> TUYỆT ĐỐI KHÔNG tự thêm sao theo dõi ngẫu nhiên.
- * - Khi Main có bản hit viral, leo BXH, mở BST gây sốt hoặc tương tác trực tiếp trong chính văn -> chỉ bổ sung từ tốn 1–3 ngôi sao phù hợp mỗi chu kỳ.
+ * Đánh giá bằng chứng thực tế trong save (nhạc collab, chính văn, DM, Fashion Week, quan hệ thân thiết)
+ * để quyết định một ngôi sao có ĐỦ ĐIỀU KIỆN thực tế để follow Main hay không, và rút trích lý do thật.
+ */
+function evaluateRealFollowEvidence(
+  state: ArkState,
+  phone: ShowbizPhoneState,
+  candidate: {
+    name: string;
+    handle: string;
+    policy: CelebrityFollowPolicy;
+    aliases: string[];
+    matchedContact?: ShowbizPhoneContact;
+  },
+): VerifiedStoryEvidence {
+  const mc = getShowbizMcProfile(state);
+  const mcName = mc.name || mc.realName || state.player?.name || 'Main';
+  const mcAliases = [mc.name, mc.realName, state.player?.name, mc.handle]
+    .map((s) => (s || '').trim())
+    .filter((s) => s.length >= 2);
+  const mcMatchers = buildAliasMatchers(mcAliases);
+  const celebMatchers = buildAliasMatchers([
+    candidate.name,
+    candidate.handle.replace(/^@/, ''),
+    ...candidate.aliases,
+  ]);
+  if (
+    celebMatchers.normMatchers.length === 0 &&
+    celebMatchers.rawMatchers.length === 0
+  ) {
+    return { qualifies: false, reason: '', evidenceKind: 'none' };
+  }
+
+  // 1. KIỂM TRA BÀI HÁT COLLAB CHÍNH THỨC (đủ điều kiện cho MỌI tier kể cả Idol K-Pop!)
+  for (const rel of phone.musicReleases || []) {
+    const featRaw = [
+      rel.featuringArtist || '',
+      rel.title || '',
+      ...(rel.tracks || []).map((t) => `${t.featuredArtist || ''} ${t.title || ''}`),
+    ].join(' ');
+    const featBlob = normalizeSearchText(featRaw);
+    if (textMatchesAnyAlias(featBlob, celebMatchers, featRaw)) {
+      return {
+        qualifies: true,
+        reason: `Sau khi hợp tác phát hành ca khúc "${rel.title}" cùng ${mcName}`,
+        evidenceKind: 'collab_release',
+      };
+    }
+  }
+  // Kiểm tra file thu âm chung trong Studio (.wav featuring)
+  for (const wav of phone.economy?.studioWavFiles || []) {
+    const wavRaw = `${wav.featuringArtist || ''} ${wav.title || ''}`;
+    const wavBlob = normalizeSearchText(wavRaw);
+    if (textMatchesAnyAlias(wavBlob, celebMatchers, wavRaw)) {
+      return {
+        qualifies: true,
+        reason: `Sau buổi thu âm chung bản "${wav.title}" trong phòng thu cùng ${mcName}`,
+        evidenceKind: 'studio_work',
+      };
+    }
+  }
+
+  // 2. KIỂM TRA QUAN HỆ HẸN HÒ / THÂN THIẾT CHÍNH THỨC VỚI MAIN TRONG ĐỜI TƯ SHOWBIZ
+  for (const relRec of phone.celebrityRelationships || []) {
+    if (
+      relRec.status !== 'public_dating' &&
+      relRec.status !== 'married_engaged'
+    ) {
+      continue;
+    }
+    const artistRaw = `${relRec.artistName || ''} ${relRec.artistHandle || ''}`;
+    const partnerRaw = `${relRec.partnerName || ''}`;
+    const contextRaw = `${relRec.partnerName || ''} ${relRec.headline || ''} ${relRec.detail || ''}`;
+    const artistBlob = normalizeSearchText(artistRaw);
+    const partnerBlob = normalizeSearchText(partnerRaw);
+    const contextBlob = normalizeSearchText(contextRaw);
+
+    const starMatchesArtist = textMatchesAnyAlias(artistBlob, celebMatchers, artistRaw);
+    const starMatchesPartner = textMatchesAnyAlias(partnerBlob, celebMatchers, partnerRaw);
+    const mcMatchesPartner = textMatchesAnyAlias(contextBlob, mcMatchers, contextRaw);
+    const isMcWithThisStar =
+      (Boolean(relRec.isMcRecord) && starMatchesPartner) ||
+      (starMatchesArtist && mcMatchesPartner);
+
+    if (isMcWithThisStar) {
+      return {
+        qualifies: true,
+        reason: `Quan hệ tình cảm / hẹn hò trực tiếp cùng ${mcName} trong mạch truyện`,
+        evidenceKind: 'kpop_close_relation',
+      };
+    }
+  }
+
+  // 3. QUÉT CHÍNH VĂN TRUYỆN (chỉ xét các đoạn có CẢ ngôi sao đó VÀ Main/ngôi kể tương tác trực tiếp)
+  const turns = state.turns || [];
+  let bestParagraphRaw = '';
+  let bestParagraphNorm = '';
+  let hasExplicitFollow = false;
+  let hasKpopDeepBond = false;
+  let hasDirectWorkOrScene = false;
+
+  // Quét từ lượt mới nhất ngược về trước (tối đa 40 lượt gần nhất để mượt trên mobile)
+  const scanTurns = turns.slice(-40);
+  for (let i = scanTurns.length - 1; i >= 0; i -= 1) {
+    const turn = scanTurns[i];
+    const combined = `${turn.user || ''}\n${turn.assistant || ''}`;
+    if (!combined.trim()) continue;
+    const normTurn = normalizeSearchText(combined);
+    if (!textMatchesAnyAlias(normTurn, celebMatchers, combined)) continue;
+
+    // Tách theo đoạn văn để tránh bắt nhầm 2 phân cảnh song song ở 2 địa điểm khác nhau!
+    const paragraphs = combined
+      .split(/\n{1,}/)
+      .map((p) => p.trim())
+      .filter((p) => p.length >= 16);
+
+    for (const para of paragraphs) {
+      const normPara = normalizeSearchText(para);
+      if (!textMatchesAnyAlias(normPara, celebMatchers, para)) continue;
+
+      const paraHasMc =
+        textMatchesAnyAlias(normPara, mcMatchers, para) ||
+        /\b(cau|anh|toi|han|y|main)\b/i.test(normPara);
+      if (!paraHasMc) continue;
+
+      if (EXPLICIT_FOLLOW_ACTION_RE.test(normPara)) {
+        hasExplicitFollow = true;
+        bestParagraphRaw = para;
+        bestParagraphNorm = normPara;
+        break;
+      }
+      if (KPOP_DEEP_BOND_RE.test(normPara)) {
+        hasKpopDeepBond = true;
+        if (!bestParagraphRaw) {
+          bestParagraphRaw = para;
+          bestParagraphNorm = normPara;
+        }
+      }
+      if (DIRECT_WORK_OR_SCENE_INTERACTION_RE.test(normPara)) {
+        hasDirectWorkOrScene = true;
+        if (!bestParagraphRaw) {
+          bestParagraphRaw = para;
+          bestParagraphNorm = normPara;
+        }
+      }
+    }
+    if (hasExplicitFollow) break;
+  }
+
+  if (hasExplicitFollow && bestParagraphRaw) {
+    return {
+      qualifies: true,
+      reason: extractConcreteSceneReasonFromParagraph(
+        bestParagraphRaw,
+        bestParagraphNorm,
+        mcName,
+        candidate.policy === 'kpop_zero_following',
+      ),
+      evidenceKind: 'explicit_follow',
+    };
+  }
+
+  // 4. KIỂM TRA SHOW FASHION WEEK ĐÃ THAM DỰ THẬT (chỉ áp dụng cho US-UK / Diễn viên / Siêu mẫu / Producer — KHÔNG ép K-Pop auto follow!)
+  if (candidate.policy !== 'kpop_zero_following') {
+    for (const att of phone.attendedFashionWeekShows || []) {
+      const showDef = FASHION_WEEK_SHOWS.find((s) => s.id === att.showId);
+      const guestNames = showDef ? showDef.vipGuests.map((g) => g.name) : [];
+      const guestRaw = [att.houseName, ...guestNames].join(' ');
+      const guestBlob = normalizeSearchText(guestRaw);
+      if (textMatchesAnyAlias(guestBlob, celebMatchers, guestRaw)) {
+        const cityLabel = showDef?.cityLabel || att.city.toUpperCase();
+        return {
+          qualifies: true,
+          reason: `Cùng ngồi Front Row tại show ${att.houseName} (${cityLabel})`,
+          evidenceKind: 'fashion_week_front_row',
+        };
+      }
+    }
+  }
+
+  // 5. KIỂM TRA DM THẬT TRONG ĐIỆN THOẠI SHOWBIZ
+  const matchedContact =
+    candidate.matchedContact ||
+    (phone.contacts || []).find((c) => {
+      const cRaw = `${c.name} ${c.handle || ''}`;
+      const cBlob = normalizeSearchText(cRaw);
+      return textMatchesAnyAlias(cBlob, celebMatchers, cRaw);
+    });
+  const dmMessages = matchedContact
+    ? (phone.dmThreads?.[matchedContact.id] || []).filter((m) => !m.isSystemNotice)
+    : [];
+
+  // 6. ÁP DỤNG QUY LUẬT RIÊNG THEO TỪNG NHÓM NGÀNH GIẢI TRÍ
+  if (candidate.policy === 'kpop_zero_following') {
+    // Idol K-Pop: CHỈ follow nếu có quan hệ thân thiết / hẹn hò bí mật thật trong truyện, hoặc nhắn tin riêng sâu (>= 4 tin)
+    if (hasKpopDeepBond && bestParagraphRaw) {
+      return {
+        qualifies: true,
+        reason: extractConcreteSceneReasonFromParagraph(
+          bestParagraphRaw,
+          bestParagraphNorm,
+          mcName,
+          true,
+        ),
+        evidenceKind: 'kpop_close_relation',
+      };
+    }
+    if (dmMessages.length >= 4) {
+      return {
+        qualifies: true,
+        reason: `Sau nhiều cuộc trò chuyện riêng thân thiết qua DM cùng ${mcName}`,
+        evidenceKind: 'dm_exchange',
+      };
+    }
+    return { qualifies: false, reason: '', evidenceKind: 'none' };
+  }
+
+  if (candidate.policy === 'us_uk_a_list') {
+    // Nghệ sĩ US-UK hạng A: chỉ follow khi đã làm việc / tương tác trực tiếp trong truyện hoặc trao đổi DM thật (>= 2 tin)
+    if ((hasDirectWorkOrScene || hasKpopDeepBond) && bestParagraphRaw) {
+      return {
+        qualifies: true,
+        reason: extractConcreteSceneReasonFromParagraph(
+          bestParagraphRaw,
+          bestParagraphNorm,
+          mcName,
+          false,
+        ),
+        evidenceKind: 'direct_interaction',
+      };
+    }
+    if (dmMessages.length >= 2) {
+      return {
+        qualifies: true,
+        reason: `Sau khi nhắn tin trao đổi trực tiếp qua DM cùng ${mcName}`,
+        evidenceKind: 'dm_exchange',
+      };
+    }
+    return { qualifies: false, reason: '', evidenceKind: 'none' };
+  }
+
+  // 'scene_peer_producer': Producer, DJ, nghệ sĩ underground / cùng scene / cùng hãng đĩa
+  if ((hasDirectWorkOrScene || hasKpopDeepBond) && bestParagraphRaw) {
+    return {
+      qualifies: true,
+      reason: extractConcreteSceneReasonFromParagraph(
+        bestParagraphRaw,
+        bestParagraphNorm,
+        mcName,
+        false,
+      ),
+      evidenceKind: 'direct_interaction',
+    };
+  }
+  if (dmMessages.length >= 1) {
+    return {
+      qualifies: true,
+      reason: `Kết nối công việc & trò chuyện qua DM cùng ${mcName}`,
+      evidenceKind: 'dm_exchange',
+    };
+  }
+  if (
+    matchedContact &&
+    matchedContact.contactChannel !== 'fan' &&
+    matchedContact.contactChannel !== 'stranger'
+  ) {
+    const memJoined = Array.isArray(matchedContact.memoryNotes)
+      ? matchedContact.memoryNotes.filter(Boolean).join(' · ')
+      : '';
+    const relNote = (memJoined || matchedContact.relation || '').trim();
+    if (
+      relNote.length >= 10 &&
+      !isClicheCelebrityFollowReason(relNote) &&
+      /(?:phong\s*thu|studio|hang\s*dia|label|producer|dj|beat|mix|master|ban\s*be|dong\s*nghiep|hop\s*tac|collab|cung\s*nhom|quan\s*ly|truc\s*tiep)/i.test(
+        normalizeSearchText(relNote),
+      )
+    ) {
+      return {
+        qualifies: true,
+        reason: relNote.slice(0, 150),
+        evidenceKind: 'studio_work',
+      };
+    }
+  }
+
+  return { qualifies: false, reason: '', evidenceKind: 'none' };
+}
+
+function buildSeedLookupByKey(): Map<string, CelebrityFollowerSeed> {
+  const map = new Map<string, CelebrityFollowerSeed>();
+  for (const s of CELEBRITY_FOLLOWER_SEEDS) {
+    map.set(normalizeCelebrityEntityKey(s.name), s);
+    for (const a of s.nameAliases) {
+      const k = normalizeCelebrityEntityKey(a);
+      if (k && !map.has(k)) map.set(k, s);
+    }
+  }
+  return map;
+}
+
+const SEED_LOOKUP = buildSeedLookupByKey();
+
+function inferCategoryFromContact(contact: ShowbizPhoneContact): ShowbizCelebrityFollowerCategory {
+  const blob = normalizeSearchText(`${contact.role || ''} ${contact.relation || ''} ${contact.bio || ''}`);
+  if (/\b(kpop|k-pop|blackpink|bts|aespa|ive|newjeans|idol han|yg|sm|jyp|hybe)\b/i.test(blob)) {
+    return 'kpop';
+  }
+  if (/\b(producer|dj|beat|mix|master|a&r|ceo|hang dia|label|studio)\b/i.test(blob)) {
+    return 'producer_mogul';
+  }
+  if (/\b(dien vien|actor|actress|model|sieu mau|fashion|nha thiet ke)\b/i.test(blob)) {
+    return 'actor_model';
+  }
+  if (/\b(vpop|v-pop|viet nam|sai gon|ha noi)\b/i.test(blob)) {
+    return 'vpop';
+  }
+  return 'us_uk';
+}
+
+function areFollowerListsEqual(
+  a: ShowbizCelebrityFollower[],
+  b: ShowbizCelebrityFollower[],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (
+      a[i].id !== b[i].id ||
+      a[i].name !== b[i].name ||
+      a[i].reason !== b[i].reason ||
+      a[i].followedBackByMc !== b[i].followedBackByMc ||
+      a[i].unread !== b[i].unread
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Tìm một ngôi sao đang follow Main khớp tên/nghệ danh/handle (không phân biệt hoa/thường hay dấu).
+ */
+export function findMatchingCelebrityFollower(
+  followers: ShowbizCelebrityFollower[] | undefined,
+  nameOrHandle: string,
+): ShowbizCelebrityFollower | undefined {
+  if (!Array.isArray(followers) || followers.length === 0) return undefined;
+  const targetKey = normalizeCelebrityEntityKey(nameOrHandle);
+  const rawKey = normalizeCharacterKey(nameOrHandle);
+  const cleanHandle = nameOrHandle.trim().toLowerCase().replace(/^@/, '');
+  if (!targetKey && !rawKey) return undefined;
+
+  return followers.find((f) => {
+    const fKey = normalizeCelebrityEntityKey(f.name);
+    const fRaw = normalizeCharacterKey(f.name);
+    const fHandle = (f.handle || '').trim().toLowerCase().replace(/^@/, '');
+    if (targetKey && fKey && fKey === targetKey) return true;
+    if (rawKey && fRaw && fRaw === rawKey) return true;
+    if (cleanHandle && fHandle && fHandle === cleanHandle) return true;
+    const seed = SEED_LOOKUP.get(fKey);
+    if (
+      seed &&
+      seed.nameAliases.some((a) => {
+        const ak = normalizeCelebrityEntityKey(a);
+        return Boolean(ak && (ak === targetKey || ak === rawKey));
+      })
+    ) {
+      return true;
+    }
+    return false;
+  });
+}
+
+/**
+ * Trả về danh sách "Sao theo dõi" ĐÃ ĐƯỢC KIỂM CHỨNG THỰC TẾ (dùng chỉ đọc cho ngữ cảnh chính văn / POV
+ * để đảm bảo ngay cả save cũ chưa kịp mở Điện thoại cũng không đưa sao follow ảo vào chính văn).
+ */
+export function getVerifiedCelebrityFollowersForStory(
+  state: ArkState,
+  phone: ShowbizPhoneState,
+): ShowbizCelebrityFollower[] {
+  const synced = syncCelebrityFollowersWithWorld(state, phone);
+  return synced.celebrityFollowers || [];
+}
+
+/**
+ * Đồng bộ & dọn sạch danh sách "Sao theo dõi (Celebrity Followers)" theo đúng thực tế giới giải trí:
+ * 1. Tự động dọn bỏ toàn bộ lượt follow ảo/sáo rỗng cũ của sao K-Pop & US-UK chưa từng tương tác sâu/trực tiếp với Main.
+ * 2. Idol K-Pop giữ nguyên tắc "0 Following" — chỉ follow khi có collab phát hành chung, bấm follow trực tiếp trong truyện, hoặc thân thiết / hẹn hò bí mật thật.
+ * 3. Nghệ sĩ US-UK hạng A & Producer/DJ chỉ follow khi có làm việc, thu âm, Front Row, DM hoặc tương tác thật trong chính văn.
+ * 4. 100% lý do follow được rút trích từ sự kiện có thật trong truyện, xóa sạch mẫu lý do sáo rỗng.
  */
 export function syncCelebrityFollowersWithWorld(
   state: ArkState,
@@ -644,102 +1192,138 @@ export function syncCelebrityFollowersWithWorld(
   const existing = Array.isArray(phone.celebrityFollowers)
     ? phone.celebrityFollowers
     : [];
-  const signals = computeMcFameSignals(state, phone);
-  const existingIds = new Set(existing.map((f) => f.id));
   const clockStamp = getStoryClockStamp(state.memory?.storyClock);
   const now = Date.now();
+  const mc = getShowbizMcProfile(state);
+  const mcKey = normalizeCelebrityEntityKey(mc.name || mc.realName || state.player?.name || '');
 
-  // Tính giới hạn số lượng sao theo dõi thực tế theo cấp danh tiếng (tránh tràn lan thiếu thực tế)
-  const targetCapByTier: Record<0 | 1 | 2 | 3 | 4, number> = {
-    0: 0,
-    1: 3,
-    2: 8,
-    3: 16,
-    4: CELEBRITY_FOLLOWER_SEEDS.length,
-  };
+  const verifiedList: ShowbizCelebrityFollower[] = [];
+  const seenKeys = new Set<string>();
 
-  // Kiểm tra các sao được nhắc/tương tác trực tiếp trong 4 lượt truyện gần nhất
-  const storyMatchedSeeds = CELEBRITY_FOLLOWER_SEEDS.filter(
-    (seed) =>
-      !existingIds.has(seed.id) &&
-      seed.keywords.some((kw) => kw.length >= 3 && signals.recentStoryText.includes(kw)),
-  );
+  // BƯỚC 1: Kiểm duyệt & dọn sạch toàn bộ danh sách đang lưu trong save hiện tại
+  for (const item of existing) {
+    const canonKey = normalizeCelebrityEntityKey(item.name);
+    if (!canonKey || canonKey === mcKey || seenKeys.has(canonKey)) continue;
 
-  const candidates: Array<{
-    seed: CelebrityFollowerSeed;
-    trigger: 'story' | 'chart' | 'release' | 'fame';
-    priority: number;
-  }> = [];
+    const seed = SEED_LOOKUP.get(canonKey);
+    const policy =
+      seed?.followPolicy ||
+      resolveCelebrityPolicy(item.name, item.category, item.groupOrLabel);
+    const aliases = seed ? seed.nameAliases : [item.name, item.handle.replace(/^@/, '')];
 
-  for (const seed of storyMatchedSeeds) {
-    candidates.push({ seed, trigger: 'story', priority: 100 });
-  }
-
-  if (signals.fameTier > 0 && existing.length < targetCapByTier[signals.fameTier]) {
-    const eligible = CELEBRITY_FOLLOWER_SEEDS.filter(
-      (seed) =>
-        !existingIds.has(seed.id) &&
-        !storyMatchedSeeds.some((sm) => sm.id === seed.id) &&
-        seed.minFameTier <= signals.fameTier,
-    );
-
-    const turnCount = (state.turns || []).length;
-    const sorted = [...eligible].sort((a, b) => {
-      const ha = stableHash(`${a.id}_${clockStamp.dayKey}_${turnCount}`);
-      const hb = stableHash(`${b.id}_${clockStamp.dayKey}_${turnCount}`);
-      return (a.minFameTier - b.minFameTier) * 1000 + ((ha % 97) - (hb % 97));
+    const evidence = evaluateRealFollowEvidence(state, phone, {
+      name: seed?.name || formatCanonicalArtistDisplayName(item.name),
+      handle: seed?.handle || item.handle,
+      policy,
+      aliases,
     });
 
-    const trigger: 'chart' | 'release' | 'fame' =
-      signals.bestChartRank <= 60
-        ? 'chart'
-        : signals.viralReleaseCount > 0 || signals.releasesCount > 0
-          ? 'release'
-          : 'fame';
-
-    const roomLeft = Math.max(0, targetCapByTier[signals.fameTier] - existing.length);
-    const maxBatch = Math.min(roomLeft, signals.fameTier >= 3 ? 2 : 1);
-    for (const seed of sorted.slice(0, maxBatch)) {
-      candidates.push({ seed, trigger, priority: 50 });
+    if (!evidence.qualifies) {
+      // Dọn bỏ lượt follow ảo / không có tương tác thật trong chính văn!
+      continue;
     }
+
+    seenKeys.add(canonKey);
+    const cleanReason =
+      !isClicheCelebrityFollowReason(item.reason) && item.reason.trim().length >= 12
+        ? item.reason.trim()
+        : evidence.reason;
+
+    verifiedList.push({
+      ...item,
+      id: seed?.id || item.id,
+      name: seed?.name || formatCanonicalArtistDisplayName(item.name),
+      handle: seed?.handle || item.handle,
+      category: seed?.category || item.category,
+      groupOrLabel: seed?.groupOrLabel || item.groupOrLabel,
+      regionTag: seed?.regionTag || item.regionTag,
+      reason: cleanReason,
+    });
   }
 
-  if (candidates.length === 0) {
+  // BƯỚC 2: Quét dàn sao trong danh mục chuẩn để thêm người THỰC SỰ đạt điều kiện trong cốt truyện
+  const newlyAdded: ShowbizCelebrityFollower[] = [];
+  for (const seed of CELEBRITY_FOLLOWER_SEEDS) {
+    const canonKey = normalizeCelebrityEntityKey(seed.name);
+    if (!canonKey || canonKey === mcKey || seenKeys.has(canonKey)) continue;
+
+    const evidence = evaluateRealFollowEvidence(state, phone, {
+      name: seed.name,
+      handle: seed.handle,
+      policy: seed.followPolicy,
+      aliases: seed.nameAliases,
+    });
+    if (!evidence.qualifies) continue;
+
+    seenKeys.add(canonKey);
+    newlyAdded.push({
+      id: seed.id,
+      name: seed.name,
+      handle: seed.handle,
+      category: seed.category,
+      groupOrLabel: seed.groupOrLabel,
+      regionTag: seed.regionTag,
+      platforms: [...seed.platforms],
+      followedAt: now - newlyAdded.length * 1000,
+      storyDateLabel: clockStamp.dateLabel,
+      reason: evidence.reason,
+      followedBackByMc: false,
+      unread: true,
+      avatarSeedColor: seed.avatarSeedColor,
+    });
+  }
+
+  // BƯỚC 3: Quét thêm các Producer / DJ / Nghệ sĩ thật có trong danh bạ Showbiz (nhưng ngoài danh sách seed) đã làm việc hoặc tương tác trực tiếp với Main
+  for (const contact of phone.contacts || []) {
+    if (contact.contactChannel === 'fan' || contact.contactChannel === 'stranger') continue;
+    const displayName = formatCanonicalArtistDisplayName(contact.name);
+    const canonKey = normalizeCelebrityEntityKey(displayName);
+    if (!canonKey || canonKey === mcKey || seenKeys.has(canonKey)) continue;
+    if (isShowbizStrictNonRealPersonName(displayName)) continue;
+
+    const category = inferCategoryFromContact(contact);
+    const policy = resolveCelebrityPolicy(
+      displayName,
+      category,
+      contact.role,
+      contact.relation,
+    );
+
+    const evidence = evaluateRealFollowEvidence(state, phone, {
+      name: displayName,
+      handle: contact.handle || `@${canonKey.replace(/\s+/g, '')}`,
+      policy,
+      aliases: [displayName, contact.name, (contact.handle || '').replace(/^@/, '')],
+      matchedContact: contact,
+    });
+    if (!evidence.qualifies) continue;
+
+    seenKeys.add(canonKey);
+    newlyAdded.push({
+      id: `celeb_contact_${contact.id}`,
+      name: displayName,
+      handle: contact.handle || `@${canonKey.replace(/\s+/g, '')}`,
+      category,
+      groupOrLabel: contact.role || contact.relation || undefined,
+      regionTag: category === 'vpop' ? 'Việt Nam' : category === 'kpop' ? 'Hàn Quốc' : 'Quốc tế',
+      platforms: ['social', 'spotify'],
+      followedAt: now - newlyAdded.length * 1000,
+      storyDateLabel: clockStamp.dateLabel,
+      reason: evidence.reason,
+      followedBackByMc: false,
+      unread: true,
+      avatarSeedColor: '#6366f1',
+    });
+  }
+
+  const nextList = [...newlyAdded, ...verifiedList].slice(0, 40);
+  if (areFollowerListsEqual(existing, nextList)) {
     return phone;
   }
 
-  // Giới hạn tối đa 3 sao mới mỗi lần đồng bộ để tăng trưởng tự nhiên
-  const toAdd = candidates
-    .sort((a, b) => b.priority - a.priority)
-    .slice(0, 3)
-    .map(({ seed, trigger }, idx): ShowbizCelebrityFollower => {
-      const latestRelease = (phone.musicReleases || [])[0];
-      let reason = seed.reasonTemplates[trigger];
-      if (trigger === 'release' && latestRelease?.title) {
-        reason = `${seed.reasonTemplates.release} ("${latestRelease.title}")`;
-      } else if (trigger === 'chart' && signals.bestChartRank <= 100) {
-        reason = `${seed.reasonTemplates.chart} (hạng #${signals.bestChartRank})`;
-      }
-      return {
-        id: seed.id,
-        name: seed.name,
-        handle: seed.handle,
-        category: seed.category,
-        groupOrLabel: seed.groupOrLabel,
-        regionTag: seed.regionTag,
-        platforms: [...seed.platforms],
-        followedAt: now - idx * 1000,
-        storyDateLabel: clockStamp.dateLabel,
-        reason,
-        followedBackByMc: false,
-        unread: true,
-        avatarSeedColor: seed.avatarSeedColor,
-      };
-    });
-
   return {
     ...phone,
-    celebrityFollowers: [...toAdd, ...existing].slice(0, 40),
+    celebrityFollowers: nextList,
   };
 }
 
@@ -792,7 +1376,7 @@ export function buildCelebrityShoutoutPost(
     authorRole: 'main',
     verified: true,
     isMc: true,
-    content: `Cảm ơn ${follower.name} (${follower.handle}) đã bấm theo dõi và ủng hộ hành trình âm nhạc của mình! Hy vọng sẽ sớm có dịp gặp gỡ hoặc hợp tác trên một dự án thật bùng nổ nhé 🔥✨`,
+    content: `Cảm ơn ${follower.name} (${follower.handle}) — rất vui được kết nối và hẹn sớm tái ngộ trên những dự án tới nhé! 🔥✨`,
     likes: 12_400,
     shares: 1_850,
     likedByMc: false,
@@ -806,7 +1390,7 @@ export function buildCelebrityShoutoutPost(
         authorHandle: follower.handle,
         authorGroup: 'npc',
         authorBadge: follower.groupOrLabel || CELEBRITY_FOLLOWER_CATEGORY_LABELS[follower.category],
-        text: `Keep killing it! Rất thích năng lượng & chất riêng của bạn gần đây 🔥🙌`,
+        text: `Hẹn gặp lại sớm nhé! 🔥🙌`,
         likes: 4_820,
         createdAt: now + 1000,
         isMc: false,
@@ -817,7 +1401,7 @@ export function buildCelebrityShoutoutPost(
         authorName: 'Pop Culture Radar',
         authorHandle: '@popradar_global',
         authorGroup: 'fan',
-        text: `Trời ơi ${follower.name} rep thẳng dưới bài của ${mc.name} luôn kìa!! Chuẩn bị có màn collab chấn động hả mọi người?!`,
+        text: `${follower.name} rep thẳng dưới bài của ${mc.name} luôn kìa!! Có vẻ hai người thân nhau ngoài đời thật rồi?!`,
         likes: 920,
         createdAt: now + 2000,
         isMc: false,
@@ -825,7 +1409,7 @@ export function buildCelebrityShoutoutPost(
     ],
   };
 
-  const storyPrompt = `[TƯƠNG TÁC NGƯỜI NỔI TIẾNG] ${mc.name} vừa đăng bài cảm ơn và tương tác trực tiếp với ${follower.name} (${follower.handle} · ${follower.groupOrLabel || CELEBRITY_FOLLOWER_CATEGORY_LABELS[follower.category]}) sau khi họ theo dõi ${mc.name} (${follower.reason}). Bài đăng lập tức nhận được phản hồi từ ${follower.name} và gây bão cộng đồng mạng!`;
+  const storyPrompt = `[TƯƠNG TÁC NGƯỜI NỔI TIẾNG] ${mc.name} vừa đăng bài tương tác trực tiếp với ${follower.name} (${follower.handle} · ${follower.groupOrLabel || CELEBRITY_FOLLOWER_CATEGORY_LABELS[follower.category]}) — người hiện đang thực sự theo dõi tài khoản MXH của ${mc.name} (Lý do thật: ${follower.reason}). ${follower.name} biết rõ ${mc.name} là ai và đã vào phản hồi trực tiếp dưới bài đăng!`;
 
   return {
     storyPrompt,

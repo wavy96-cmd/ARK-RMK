@@ -982,6 +982,71 @@ export interface ShowbizPrivateFundingRound {
   createdAt: number;
 }
 
+export interface ShowbizNetWorthSnapshot {
+  /** Khóa ngày theo đồng hồ truyện YYYY-MM-DD */
+  dayKey: string;
+  /** Nhãn ngày hiển thị (VD: 18/06/2025) */
+  dateLabel: string;
+  /** Mốc phút trên đồng hồ truyện */
+  storyClockMinutes?: number;
+  /** Tổng tài sản ròng ($) */
+  totalNetWorthUsd: number;
+  /** Tiền mặt Ngân hàng (Cá nhân + Công ty) */
+  cashUsd: number;
+  /** Danh mục Coin AI & Crypto */
+  cryptoUsd: number;
+  /** Cổ phần Công ty / IPO / Cổ phiếu & Dự án kinh doanh */
+  companyEquityUsd: number;
+  /** Siêu xe / BĐS / Tủ đồ & Thương hiệu thời trang */
+  lifestyleAssetsUsd: number;
+  /** Sự kiện nổi bật tạo ra biến động tài sản trong ngày */
+  highlightEvent?: string;
+  /** Đánh dấu điểm lịch sử được nội suy từ sao kê cũ */
+  interpolated?: boolean;
+  updatedAt: number;
+}
+
+export type ShowbizFlagshipCityId =
+  | 'rodeo_la'
+  | 'soho_ny'
+  | 'montaigne_paris'
+  | 'hannam_seoul'
+  | 'aoyama_tokyo';
+
+export type ShowbizFlagshipLevel = 1 | 2 | 3;
+
+export interface ShowbizFlagshipStore {
+  id: string;
+  cityId: ShowbizFlagshipCityId;
+  brandName: string;
+  districtLabel: string;
+  cityLabel: string;
+  level: ShowbizFlagshipLevel;
+  /** Tổng vốn đã đầu tư (mở cửa hàng + các lần nâng cấp) */
+  investedUsd: number;
+  /** Giá trị mặt bằng & định giá thương hiệu hiện tại */
+  brandValuationUsd: number;
+  /** Tổng doanh thu bán lẻ tích lũy */
+  totalRevenueUsd: number;
+  /** Số ngày truyện đã vận hành & giải ngân */
+  daysOperated: number;
+  /** Ngày truyện gần nhất đã chốt doanh thu thụ động (YYYY-MM-DD) */
+  lastSettledStoryDayKey?: string;
+  /** Doanh thu của ngày truyện gần nhất */
+  lastDailyRevenueUsd?: number;
+  /** Ngày khai trương theo đồng hồ truyện */
+  openedStoryDateLabel?: string;
+  /** Đã tổ chức Tiệc Khai trương VIP đưa vào truyện chưa */
+  grandOpeningHosted?: boolean;
+  /** Ngày truyện gần nhất tổ chức sự kiện VIP / ra mắt BST tại cửa hàng */
+  lastVipEventDayKey?: string;
+  /** Tổng số lần tổ chức sự kiện VIP tại cửa hàng */
+  vipEventsCount?: number;
+  /** Tài khoản nhận doanh thu mặc định */
+  account: ShowbizBankAccountMode;
+  openedAt: number;
+}
+
 export interface ShowbizEconomyState {
   billboard: ShowbizMusicChartEntry[];
   /** BXH Billboard Ngày — cập nhật biến động tăng/giảm stream theo từng chu kỳ của truyện */
@@ -1073,6 +1138,10 @@ export interface ShowbizEconomyState {
   restModeUntilClockMinutes?: number;
   /** Danh sách khóa giao dịch thu nhập/bản quyền từ cốt truyện đã giải ngân (chống cộng trùng) */
   settledStoryIncomeKeys?: string[];
+  /** Lịch sử biến động tài sản ròng theo ngày đồng hồ truyện (phục vụ Biểu đồ Tài sản Ròng) */
+  netWorthHistory?: ShowbizNetWorthSnapshot[];
+  /** Chuỗi Cửa hàng Flagship của thương hiệu thời trang tại các kinh đô lớn */
+  flagshipStores?: ShowbizFlagshipStore[];
 }
 
 export type ShowbizTrendingCategory =

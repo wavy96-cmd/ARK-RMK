@@ -986,7 +986,7 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
         const projLabel = getMusicReleaseProjectLabel(rel?.releaseType);
         const trackListLine =
           rel?.tracks && rel.tracks.length > 0
-            ? `\nTracklist ${projLabel} (${rel.tracks.length} bài — mỗi track tính stream & BXH ca khúc ĐỘC LẬP, không gom cục):\n${rel.tracks
+            ? `\nTracklist ${projLabel} (${rel.tracks.length} bài — mỗi track tính stream, BXH ca khúc và FULL LYRICS RIÊNG — CẤM TRỘN LỜI GIỮA CÁC TRACK):\n${rel.tracks
                 .slice(0, 12)
                 .map((t) => {
                   const tStats: string[] = [];
@@ -999,7 +999,11 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
                   if (t.spotifyGlobalRank) {
                     tStats.push(`Spotify Global #${t.spotifyGlobalRank}`);
                   }
-                  return `  #${t.trackNumber} "${t.title}"${t.featuredArtist ? ` ft. ${t.featuredArtist}` : ''}${tStats.length ? ` [${tStats.join(' · ')}]` : ''}${t.lyrics?.trim() ? `\n${t.lyrics.trim()}` : ''}`;
+                  return `  === TRACK #${t.trackNumber} "${t.title}"${t.featuredArtist ? ` ft. ${t.featuredArtist}` : ''}${tStats.length ? ` [${tStats.join(' · ')}]` : ''} ===${
+                    t.lyrics?.trim()
+                      ? `\n  [FULL LYRICS RIÊNG CỦA TRACK #${t.trackNumber} "${t.title}" — CHỈ TRÍCH TỪ ĐÂY KHI NHẮC BÀI NÀY]:\n${t.lyrics.trim()}`
+                      : ''
+                  }`;
                 })
                 .join('\n')}`
             : '';
@@ -1007,6 +1011,10 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
           ? `, BXH Album/Mixtape #${rel.albumChartCurrentRank}`
           : rel?.spotifyAlbumRank
             ? `, Spotify Top Albums #${rel.spotifyAlbumRank}`
+            : '';
+        const perTrackPromptRule =
+          rel?.tracks && rel.tracks.length > 0
+            ? ` CHUẨN XÁC TỪNG BÀI (EP/MIXTAPE/ALBUM): Mỗi track được nhắc tới PHẢI trích nguyên văn từ ĐÚNG phần FULL LYRICS RIÊNG của chính track đó — TUYỆT ĐỐI KHÔNG trộn lời hay nhầm câu giữa các track khác nhau.`
             : '';
         onBridgeToStory(
           `[Phân phối nhạc đa nền tảng — ${rec.distributorName}${rec.sourceWavFileName ? ` · File ${rec.sourceWavFileName}` : ''}]\n` +
@@ -1019,9 +1027,13 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
                 : '') +
             trackListLine +
             (!trackListLine && fullLyrics
-              ? `\nTOÀN BỘ LỜI BÀI HÁT CHÍNH THỨC (FULL LYRICS — ĐẦY ĐỦ VERSE/CHORUS/BRIDGE):\n${fullLyrics}`
+              ? `\nTOÀN BỘ LỜI BÀI HÁT CHÍNH THỨC (FULL LYRICS — BẮT BUỘC TRÍCH NGUYÊN VĂN TỪNG CỤM 2–4 CÂU / 4 BAR TRƯỚC KHI PHẢN ỨNG):\n${fullLyrics}`
               : '') +
-            `\nYÊU CẦU KHI CẮT CẢNH SANG NPC / KHÁN GIẢ / MXH NGHE NHẠC: Phân biệt rõ BXH Album/Mixtape với BXH từng ca khúc lẻ; để AI, NPC và khán giả đọc trọn vẹn toàn bộ Full Lyrics rồi tự do cảm nhận và trích dẫn tự nhiên bất kỳ câu hát/câu rap nào gây ấn tượng nhất với ngữ cảnh (không phụ thuộc hay ép buộc theo khung 4 bar), kết hợp nhận xét vibe, giai điệu, phối khí, sản xuất âm nhạc và ảnh bìa thật. TUYỆT ĐỐI không tự bịa cuộc gặp gỡ chưa có với ${mc.name}.`,
+            `\nYÊU CẦU BẮT BUỘC KHI CẮT CẢNH SANG NPC / KHÁN GIẢ / MXH NGHE NHẠC & REACTION: ` +
+            `(1) Phân biệt rõ BXH Album/Mixtape với BXH từng ca khúc lẻ; ` +
+            `(2) Mỗi khi NPC/khán giả nghe nhạc, reaction hoặc bình luận trên MXH/YouTube/Spotify, BẮT BUỘC trích dẫn trực tiếp NGUYÊN VĂN từng cụm 2–4 câu (tương đương 4 bar, đặt rõ trong ngoặc kép "..." hoặc blockquote \`> ...\`) từ Full Lyrics ở trên NGAY TRƯỚC KHI nhân vật nêu cảm nghĩ; ` +
+            `(3) Giữ nhịp nghe sống động: nghe tới cụm 2–4 câu (4 bar) -> hiện nguyên văn cụm đó -> NPC/người nghe phản ứng & bình phẩm ngay lập tức về đoạn đó (lặp lại qua 2–3 đoạn đắt giá của bài hát), kết hợp nhận xét vibe, giai điệu, phối khí, sản xuất âm nhạc và ảnh bìa thật; ` +
+            `(4) TUYỆT ĐỐI CẤM chỉ tóm tắt chung chung kiểu "lời rap buồn và sâu lắng" mà không hiện nguyên văn ca từ, CẤM sửa chữ/cắt cụt "..."/bịa thêm lời, KHÔNG yêu cầu người chơi dán lại lyric và TUYỆT ĐỐI không tự bịa cuộc gặp gỡ chưa có với ${mc.name}.${perTrackPromptRule}`,
           { autoSend: true },
         );
       };

@@ -2248,6 +2248,39 @@ export function buildMessagesPayload(
       });
     }
   }
+  const showbizReleases = state.showbizPhone?.musicReleases || [];
+  const showbizHasReleaseLyrics =
+    showbizReleases.some(
+      (r) =>
+        Boolean(r.lyrics?.trim()) ||
+        (r.tracks || []).some((t) => Boolean(t.lyrics?.trim())),
+    ) ||
+    (state.showbizPhone?.economy?.studioWavFiles || []).some((w) =>
+      Boolean(w.lyrics?.trim()),
+    );
+  if (showbizHasReleaseLyrics && showbizPovBlock) {
+    const musicSceneCue =
+      /(?:phát hành|ra mắt|single|ep\b|album|mixtape|spotify|youtube|distro|phòng thu|studio|\.wav|nghe nhạc|nghe thử|bật bài|bật nhạc|reaction|react\b|track\s*#?|bình luận|lyric|ca từ|lời bài hát|rap|verse|hook|chorus)/i.test(
+        baseUserText,
+      ) ||
+      showbizReleases.slice(0, 3).some(
+        (r) =>
+          Boolean(r.title?.trim()) &&
+          baseUserText.toLowerCase().includes(r.title.trim().toLowerCase()),
+      );
+    if (musicSceneCue) {
+      msgs.push({
+        role: 'system',
+        content: [
+          '[QUY TẮC BẮT BUỘC KHI VIẾT CẢNH NGHE NHẠC / REACTION / BÌNH LUẬN NHẠC PHÁT HÀNH]',
+          '1. BẮT BUỘC trích dẫn trực tiếp NGUYÊN VĂN từng cụm 2–4 câu (tương đương 4 bar) từ Full Lyrics mà người chơi đã nhập (đặt rõ trong ngoặc kép "..." hoặc blockquote `> ...`) NGAY TRƯỚC KHI nhân vật / NPC / khán giả nêu cảm nghĩ.',
+          '2. Giữ đúng nhịp nghe sống động: nghe tới cụm 2–4 câu (4 bar) -> hiện nguyên văn cụm đó -> NPC/người nghe biểu cảm, phản ứng & bình phẩm ngay lập tức về chính đoạn đó (lặp lại qua 2–3 đoạn đắt giá của bài hát).',
+          '3. TUYỆT ĐỐI CẤM chỉ tóm tắt chung chung kiểu "lời rap buồn và sâu lắng" mà không hiện nguyên văn câu hát/câu rap; CẤM tự sửa chữ, cắt cụt "..." hay bịa thêm lời không có trong Full Lyrics; KHÔNG yêu cầu người chơi dán lại lyric.',
+          '4. CHUẨN XÁC TỪNG BÀI (EP / MIXTAPE / ALBUM): Mỗi track được nhắc tới PHẢI trích nguyên văn từ ĐÚNG phần Full Lyrics riêng của chính track đó — TUYỆT ĐỐI KHÔNG nhầm lẫn hay trộn lời giữa các track khác nhau.',
+        ].join('\n'),
+      });
+    }
+  }
   const phoneMessagingPacingHint = buildPhoneMessagingPacingHint(
     state,
     turnIndex,

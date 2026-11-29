@@ -714,9 +714,6 @@ export const ShowbizSpotifyApp: React.FC<ShowbizSpotifyAppProps> = React.memo(
           ? `\n- Ảnh bìa chính thức: ${matchedRel.coverDescription} (KHÔNG tự bịa ảnh bìa khác).`
           : '';
         const fullLyric = (matchedTrack?.lyrics || matchedRel?.lyrics || '').trim();
-        const lyricText = fullLyric
-          ? `\n- Toàn bộ lyric chính thức (NPC & người nghe thưởng thức trọn vẹn cả bài — không cắt 4 bar, phản hồi tự nhiên đa sắc thái):\n${fullLyric.slice(0, 6000)}`
-          : '';
         const isAlbumBoard = entry.board === 'albums_100';
         const itemKindLabel = isAlbumBoard
           ? `${getMusicReleaseProjectLabel(entry.releaseType || 'album')} (${entry.trackCount || matchedRel?.tracks?.length || 1} bài)`
@@ -725,15 +722,25 @@ export const ShowbizSpotifyApp: React.FC<ShowbizSpotifyAppProps> = React.memo(
             : 'Ca khúc';
         const trackBreakdown =
           isAlbumBoard && matchedRel?.tracks && matchedRel.tracks.length > 0
-            ? `\n- Chỉ số từng bài (tách riêng, không gom cục):\n${ensureReleasePerTrackStats(matchedRel)
+            ? `\n- Chỉ số & FULL LYRICS RIÊNG từng bài (tách riêng — CẤM trộn lời giữa các track):\n${ensureReleasePerTrackStats(matchedRel)
                 .map(
                   (t) =>
-                    `  #${t.trackNumber} "${t.title}" — ${formatCompactCountDot(t.spotifyStreams || 0)} streams (${formatCompactCountDot(t.spotifyDailyStreams || 0)}/ngày)${t.billboardCurrentRank ? ` · Billboard #${t.billboardCurrentRank}` : ''}${t.spotifyGlobalRank ? ` · Spotify Global #${t.spotifyGlobalRank}` : ''}`,
+                    `  === TRACK #${t.trackNumber} "${t.title}" — ${formatCompactCountDot(t.spotifyStreams || 0)} streams (${formatCompactCountDot(t.spotifyDailyStreams || 0)}/ngày)${t.billboardCurrentRank ? ` · Billboard #${t.billboardCurrentRank}` : ''}${t.spotifyGlobalRank ? ` · Spotify Global #${t.spotifyGlobalRank}` : ''} ===${
+                      t.lyrics?.trim()
+                        ? `\n  [FULL LYRICS RIÊNG CỦA TRACK #${t.trackNumber} "${t.title}" — CHỈ trích từ đây khi nhắc bài này]:\n${t.lyrics.trim().slice(0, 1600)}`
+                        : ''
+                    }`,
                 )
                 .join('\n')}`
             : '';
+        const lyricText =
+          !trackBreakdown && fullLyric
+            ? `\n- FULL LYRICS CHÍNH THỨC CỦA "${entry.title}" (BẮT BUỘC trích nguyên văn từng cụm 2–4 câu / 4 bar trước khi NPC/khán giả phản ứng):\n${fullLyric.slice(0, 6000)}`
+            : '';
+        const spotifyQuoteRule =
+          'Khi có cảnh NPC/khán giả mở Spotify nghe nhạc hoặc phản ứng: BẮT BUỘC trích dẫn trực tiếp NGUYÊN VĂN từng cụm 2–4 câu (tương đương 4 bar, trong ngoặc kép hoặc blockquote `> ...`) từ Full Lyrics ở trên NGAY TRƯỚC KHI nhân vật nêu cảm nghĩ (diễn theo nhịp nghe 2–4 câu -> hiện nguyên văn -> phản ứng ngay, lặp 2–3 đoạn đắt giá; CẤM tóm tắt chung chung không trích lời; nếu là EP/Album thì mỗi track PHẢI trích đúng từ Full Lyrics riêng của chính track đó, CẤM trộn lời giữa các track).';
         onBridgeToStory(
-          `[Cập nhật từ Spotify — ${boardLabel}]\n${itemKindLabel} "${entry.title}"${featText} của ${entry.artist} đang giữ hạng #${entry.rank} với ${formatCompactCountDot(entry.dailyStreams)} lượt nghe/ngày (tổng ${formatCompactCountDot(entry.totalStreams)} streams, đỉnh #${entry.peakRank}).${trackBreakdown}${coverText}${lyricText}\nHãy đưa thông tin bảng xếp hạng Spotify này vào mạch truyện hiện tại một cách tự nhiên.`,
+          `[Cập nhật từ Spotify — ${boardLabel}]\n${itemKindLabel} "${entry.title}"${featText} của ${entry.artist} đang giữ hạng #${entry.rank} với ${formatCompactCountDot(entry.dailyStreams)} lượt nghe/ngày (tổng ${formatCompactCountDot(entry.totalStreams)} streams, đỉnh #${entry.peakRank}).${trackBreakdown}${coverText}${lyricText}\nHãy đưa thông tin bảng xếp hạng Spotify này vào mạch truyện hiện tại một cách tự nhiên. ${spotifyQuoteRule}`,
           { autoSend: true },
         );
       },
@@ -747,13 +754,7 @@ export const ShowbizSpotifyApp: React.FC<ShowbizSpotifyAppProps> = React.memo(
         rel.tracks && rel.tracks.length > 0 ? ensureReleasePerTrackStats(rel) : [];
       const epNote =
         tracksWithStats.length > 0
-          ? ` (${projLabel} ${tracksWithStats.length} bài${rel.spotifyAlbumRank ? ` · BXH Album/Mixtape Spotify #${rel.spotifyAlbumRank}` : ''}${rel.albumChartCurrentRank ? ` · BXH Album #${rel.albumChartCurrentRank}` : ''} — từng track tách riêng: ${tracksWithStats
-              .slice(0, 8)
-              .map(
-                (t) =>
-                  `#${t.trackNumber} "${t.title}" (${formatCompactCountDot(t.spotifyStreams || 0)} streams${t.billboardCurrentRank ? `, BB #${t.billboardCurrentRank}` : ''})`,
-              )
-              .join('; ')})`
+          ? ` (${projLabel} ${tracksWithStats.length} bài${rel.spotifyAlbumRank ? ` · BXH Album/Mixtape Spotify #${rel.spotifyAlbumRank}` : ''}${rel.albumChartCurrentRank ? ` · BXH Album #${rel.albumChartCurrentRank}` : ''})`
           : '';
       const featText = rel.featuringArtist
         ? ` ft. ${rel.featuringArtist}${rel.featuringRole ? ` (${rel.featuringRole})` : ''}`
@@ -763,12 +764,31 @@ export const ShowbizSpotifyApp: React.FC<ShowbizSpotifyAppProps> = React.memo(
         : rel.coverPrompt
           ? `\n- Concept ảnh bìa thật: ${rel.coverPrompt}`
           : '';
+      const perTrackLyricsText =
+        tracksWithStats.length > 0
+          ? `\n- Tracklist & FULL LYRICS RIÊNG TỪNG BÀI (CHỈ trích nguyên văn từ đúng track được nhắc, CẤM trộn lời giữa các track):\n${tracksWithStats
+              .slice(0, 10)
+              .map(
+                (t) =>
+                  `  === TRACK #${t.trackNumber} "${t.title}"${t.featuredArtist ? ` ft. ${t.featuredArtist}` : ''} (${formatCompactCountDot(t.spotifyStreams || 0)} streams${t.billboardCurrentRank ? `, BB #${t.billboardCurrentRank}` : ''}) ===${
+                    t.lyrics?.trim()
+                      ? `\n  [FULL LYRICS RIÊNG CỦA TRACK #${t.trackNumber} "${t.title}"]:\n${t.lyrics.trim().slice(0, 1600)}`
+                      : ''
+                  }`,
+              )
+              .join('\n')}`
+          : '';
       const fullLyric = (rel.lyrics || '').trim();
-      const lyricText = fullLyric
-        ? `\n- Toàn bộ lyric chính thức (NPC nghe trọn bài từ đầu đến cuối, phản hồi tự nhiên theo cá tính riêng và đúng mối quan hệ trong truyện):\n${fullLyric.slice(0, 6000)}`
-        : '';
+      const lyricText =
+        !perTrackLyricsText && fullLyric
+          ? `\n- FULL LYRICS CHÍNH THỨC (BẮT BUỘC trích nguyên văn từng cụm 2–4 câu / 4 bar trước khi NPC/khán giả phản ứng):\n${fullLyric.slice(0, 6000)}`
+          : '';
+      const quoteRule =
+        tracksWithStats.length > 0
+          ? 'Khi viết cảnh NPC/khán giả nghe nhạc hoặc reaction: BẮT BUỘC trích trực tiếp NGUYÊN VĂN cụm 2–4 câu (4 bar, trong ngoặc kép hoặc blockquote `> ...`) từ ĐÚNG Full Lyrics riêng của chính track đang nghe NGAY TRƯỚC KHI nêu cảm nghĩ (nghe 2–4 câu -> hiện nguyên văn -> phản ứng ngay, lặp 2–3 đoạn đắt giá; CẤM tóm tắt chung chung và CẤM trộn lời giữa các track).'
+          : 'Khi viết cảnh NPC/khán giả nghe nhạc hoặc reaction: BẮT BUỘC trích trực tiếp NGUYÊN VĂN cụm 2–4 câu (4 bar, trong ngoặc kép hoặc blockquote `> ...`) từ Full Lyrics ở trên NGAY TRƯỚC KHI nêu cảm nghĩ (nghe 2–4 câu -> hiện nguyên văn -> phản ứng ngay, lặp 2–3 đoạn đắt giá; CẤM chỉ tóm tắt chung chung mà không hiện câu lời gốc).';
       onBridgeToStory(
-        `[Spotify Artist Dashboard — ${mc.name}]\nSản phẩm "${rel.title}"${featText}${epNote} (${rel.genre}) trên Spotify hiện đạt ${formatCompactCountDot(spStreams)} tổng lượt stream${rel.spotifyDailyStreams ? ` (${formatCompactCountDot(rel.spotifyDailyStreams)}/ngày)` : ''}, đưa lượng người nghe hàng tháng của ${mc.name} lên ${formatCompactCountDot(fame.spotifyMonthlyListeners)}.${coverText}${lyricText}\nHãy tiếp diễn mạch truyện theo đúng quy mô thực tế này.`,
+        `[Spotify Artist Dashboard — ${mc.name}]\nSản phẩm "${rel.title}"${featText}${epNote} (${rel.genre}) trên Spotify hiện đạt ${formatCompactCountDot(spStreams)} tổng lượt stream${rel.spotifyDailyStreams ? ` (${formatCompactCountDot(rel.spotifyDailyStreams)}/ngày)` : ''}, đưa lượng người nghe hàng tháng của ${mc.name} lên ${formatCompactCountDot(fame.spotifyMonthlyListeners)}.${coverText}${perTrackLyricsText}${lyricText}\nHãy tiếp diễn mạch truyện theo đúng quy mô thực tế này. ${quoteRule}`,
         { autoSend: true },
       );
     };

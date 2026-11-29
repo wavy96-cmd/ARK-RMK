@@ -57,6 +57,9 @@ import type {
   ShowbizFashionProductType,
   ShowbizFashionWeekAttendance,
   ShowbizFashionWeekCity,
+  ShowbizFlagshipCityId,
+  ShowbizFlagshipLevel,
+  ShowbizFlagshipStore,
   ShowbizFixChatMessage,
   ShowbizInstagramAccountCategory,
   ShowbizInstagramRankEntry,
@@ -71,6 +74,7 @@ import type {
   ShowbizMusicCommentReply,
   ShowbizMusicRelease,
   ShowbizMusicReleaseType,
+  ShowbizNetWorthSnapshot,
   ShowbizNewsArticle,
   ShowbizNewsCategory,
   ShowbizPhoneApiConfig,
@@ -7737,6 +7741,142 @@ export function normalizeShowbizPhoneState(raw: unknown): ShowbizPhoneState {
             return keys.length > 0 ? { settledStoryIncomeKeys: keys } : {};
           })()
         : {}),
+      ...(Array.isArray(eco.netWorthHistory)
+        ? (() => {
+            const snaps: ShowbizNetWorthSnapshot[] = eco.netWorthHistory
+              .map((item): ShowbizNetWorthSnapshot | null => {
+                if (!item || typeof item !== 'object') return null;
+                const s = item as Record<string, unknown>;
+                const dayKey =
+                  typeof s.dayKey === 'string' ? s.dayKey.trim().slice(0, 20) : '';
+                if (!dayKey) return null;
+                const dateLabel =
+                  typeof s.dateLabel === 'string' && s.dateLabel.trim()
+                    ? s.dateLabel.trim().slice(0, 32)
+                    : dayKey;
+                const toNum = (v: unknown) =>
+                  typeof v === 'number' && Number.isFinite(v)
+                    ? Number(Math.max(0, v).toFixed(2))
+                    : 0;
+                return {
+                  dayKey,
+                  dateLabel,
+                  ...(typeof s.storyClockMinutes === 'number' &&
+                  Number.isFinite(s.storyClockMinutes)
+                    ? { storyClockMinutes: Math.max(0, Math.trunc(s.storyClockMinutes)) }
+                    : {}),
+                  totalNetWorthUsd: toNum(s.totalNetWorthUsd),
+                  cashUsd: toNum(s.cashUsd),
+                  cryptoUsd: toNum(s.cryptoUsd),
+                  companyEquityUsd: toNum(s.companyEquityUsd),
+                  lifestyleAssetsUsd: toNum(s.lifestyleAssetsUsd),
+                  ...(typeof s.highlightEvent === 'string' && s.highlightEvent.trim()
+                    ? { highlightEvent: s.highlightEvent.trim().slice(0, 96) }
+                    : {}),
+                  ...(typeof s.interpolated === 'boolean'
+                    ? { interpolated: s.interpolated }
+                    : {}),
+                  updatedAt:
+                    typeof s.updatedAt === 'number' && Number.isFinite(s.updatedAt)
+                      ? s.updatedAt
+                      : Date.now(),
+                };
+              })
+              .filter((x): x is ShowbizNetWorthSnapshot => Boolean(x))
+              .sort((a, b) => a.dayKey.localeCompare(b.dayKey))
+              .slice(-180);
+            return snaps.length > 0 ? { netWorthHistory: snaps } : {};
+          })()
+        : {}),
+      ...(Array.isArray(eco.flagshipStores)
+        ? (() => {
+            const VALID_CITIES = new Set<ShowbizFlagshipCityId>([
+              'rodeo_la',
+              'soho_ny',
+              'montaigne_paris',
+              'hannam_seoul',
+              'aoyama_tokyo',
+            ]);
+            const stores: ShowbizFlagshipStore[] = eco.flagshipStores
+              .map((item, idx): ShowbizFlagshipStore | null => {
+                if (!item || typeof item !== 'object') return null;
+                const st = item as Record<string, unknown>;
+                const cityId =
+                  typeof st.cityId === 'string' && VALID_CITIES.has(st.cityId as ShowbizFlagshipCityId)
+                    ? (st.cityId as ShowbizFlagshipCityId)
+                    : null;
+                if (!cityId) return null;
+                const rawLv =
+                  typeof st.level === 'number' && Number.isFinite(st.level)
+                    ? Math.trunc(st.level)
+                    : 1;
+                const level: ShowbizFlagshipLevel =
+                  rawLv >= 3 ? 3 : rawLv === 2 ? 2 : 1;
+                const toMoney = (v: unknown) =>
+                  typeof v === 'number' && Number.isFinite(v)
+                    ? Number(Math.max(0, v).toFixed(2))
+                    : 0;
+                return {
+                  id:
+                    typeof st.id === 'string' && st.id.trim()
+                      ? st.id.trim().slice(0, 64)
+                      : `flagship_${cityId}_${idx}`,
+                  cityId,
+                  brandName:
+                    typeof st.brandName === 'string' && st.brandName.trim()
+                      ? st.brandName.trim().slice(0, 80)
+                      : 'Showbiz Brand',
+                  districtLabel:
+                    typeof st.districtLabel === 'string' && st.districtLabel.trim()
+                      ? st.districtLabel.trim().slice(0, 96)
+                      : cityId,
+                  cityLabel:
+                    typeof st.cityLabel === 'string' && st.cityLabel.trim()
+                      ? st.cityLabel.trim().slice(0, 48)
+                      : cityId,
+                  level,
+                  investedUsd: toMoney(st.investedUsd),
+                  brandValuationUsd: toMoney(st.brandValuationUsd),
+                  totalRevenueUsd: toMoney(st.totalRevenueUsd),
+                  daysOperated:
+                    typeof st.daysOperated === 'number' && Number.isFinite(st.daysOperated)
+                      ? Math.max(0, Math.trunc(st.daysOperated))
+                      : 0,
+                  ...(typeof st.lastSettledStoryDayKey === 'string' &&
+                  st.lastSettledStoryDayKey.trim()
+                    ? { lastSettledStoryDayKey: st.lastSettledStoryDayKey.trim().slice(0, 20) }
+                    : {}),
+                  ...(typeof st.lastDailyRevenueUsd === 'number' &&
+                  Number.isFinite(st.lastDailyRevenueUsd)
+                    ? { lastDailyRevenueUsd: toMoney(st.lastDailyRevenueUsd) }
+                    : {}),
+                  ...(typeof st.openedStoryDateLabel === 'string' &&
+                  st.openedStoryDateLabel.trim()
+                    ? { openedStoryDateLabel: st.openedStoryDateLabel.trim().slice(0, 32) }
+                    : {}),
+                  ...(typeof st.grandOpeningHosted === 'boolean'
+                    ? { grandOpeningHosted: st.grandOpeningHosted }
+                    : {}),
+                  ...(typeof st.lastVipEventDayKey === 'string' &&
+                  st.lastVipEventDayKey.trim()
+                    ? { lastVipEventDayKey: st.lastVipEventDayKey.trim().slice(0, 20) }
+                    : {}),
+                  ...(typeof st.vipEventsCount === 'number' &&
+                  Number.isFinite(st.vipEventsCount)
+                    ? { vipEventsCount: Math.max(0, Math.trunc(st.vipEventsCount)) }
+                    : {}),
+                  account: st.account === 'company' ? 'company' : 'personal',
+                  openedAt:
+                    typeof st.openedAt === 'number' && Number.isFinite(st.openedAt)
+                      ? st.openedAt
+                      : Date.now(),
+                };
+              })
+              .filter((x): x is ShowbizFlagshipStore => Boolean(x))
+              .slice(0, 12);
+            return stores.length > 0 ? { flagshipStores: stores } : {};
+          })()
+        : {}),
     };
   }
 
@@ -9848,7 +9988,7 @@ export function normalizeShowbizPhoneState(raw: unknown): ShowbizPhoneState {
             })
             .filter((x): x is ShowbizCelebrityFollower => Boolean(x))
             .slice(0, 40);
-          return followers.length > 0 ? { celebrityFollowers: followers } : {};
+          return { celebrityFollowers: followers };
         })()
       : {}),
     ...(Array.isArray(rec.storyChartAchievements)
@@ -11860,11 +12000,9 @@ export function mergeShowbizPhoneSafely(
     ...(mergedCelebrityRelationships
       ? { celebrityRelationships: mergedCelebrityRelationships }
       : {}),
-    ...((base.celebrityFollowers?.length || 0) >= (other.celebrityFollowers?.length || 0)
-      ? base.celebrityFollowers?.length
-        ? { celebrityFollowers: base.celebrityFollowers }
-        : {}
-      : other.celebrityFollowers?.length
+    ...(base.celebrityFollowers !== undefined
+      ? { celebrityFollowers: base.celebrityFollowers }
+      : other.celebrityFollowers !== undefined
         ? { celebrityFollowers: other.celebrityFollowers }
         : {}),
     ...(mergedPhoneNotifications
@@ -11938,6 +12076,52 @@ export function mergeShowbizPhoneSafely(
           ...(base.economy || {}),
           ...(mergedContracts ? { contracts: mergedContracts } : {}),
           ...(mergedWavs ? { studioWavFiles: mergedWavs } : {}),
+          ...(() => {
+            const listA = other.economy?.netWorthHistory || [];
+            const listB = base.economy?.netWorthHistory || [];
+            if (listA.length === 0 && listB.length === 0) return {};
+            const byDay = new Map<string, ShowbizNetWorthSnapshot>();
+            for (const item of listA) {
+              if (item && item.dayKey) byDay.set(item.dayKey, item);
+            }
+            for (const item of listB) {
+              if (!item || !item.dayKey) continue;
+              const prev = byDay.get(item.dayKey);
+              if (
+                !prev ||
+                (!item.interpolated && prev.interpolated) ||
+                item.updatedAt >= prev.updatedAt
+              ) {
+                byDay.set(item.dayKey, item);
+              }
+            }
+            const merged = Array.from(byDay.values())
+              .sort((a, b) => a.dayKey.localeCompare(b.dayKey))
+              .slice(-180);
+            return merged.length > 0 ? { netWorthHistory: merged } : {};
+          })(),
+          ...(() => {
+            const listA = other.economy?.flagshipStores || [];
+            const listB = base.economy?.flagshipStores || [];
+            if (listA.length === 0 && listB.length === 0) return {};
+            const byCity = new Map<string, ShowbizFlagshipStore>();
+            for (const st of listA) {
+              if (st && st.cityId) byCity.set(st.cityId, st);
+            }
+            for (const st of listB) {
+              if (!st || !st.cityId) continue;
+              const prev = byCity.get(st.cityId);
+              if (
+                !prev ||
+                st.level > prev.level ||
+                st.totalRevenueUsd >= prev.totalRevenueUsd
+              ) {
+                byCity.set(st.cityId, st);
+              }
+            }
+            const merged = Array.from(byCity.values()).slice(0, 12);
+            return merged.length > 0 ? { flagshipStores: merged } : {};
+          })(),
         }
       : undefined,
   };

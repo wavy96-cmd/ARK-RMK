@@ -40,6 +40,11 @@ import {
   formatStoryClock,
   normalizeStoryClock,
 } from './storyClock';
+import {
+  CELEBRITY_FOLLOWER_PLATFORM_LABELS,
+  findMatchingCelebrityFollower,
+  getVerifiedCelebrityFollowersForStory,
+} from './showbizCelebrityFollowers';
 
 export interface ShowbizPovMainSwitchInput {
   isSwitched: boolean;
@@ -328,6 +333,7 @@ function hasShowbizPhoneActivity(phone?: ShowbizPhoneState): boolean {
   if ((phone.youtubeMcCommentHistory || []).length > 0) return true;
   if (Object.keys(phone.youtubeMcCommentsByVideoKey || {}).length > 0) return true;
   if ((phone.contacts || []).length > 0) return true;
+  if ((phone.celebrityFollowers || []).length > 0) return true;
   if (
     phone.dmThreads &&
     Object.values(phone.dmThreads).some((list) => Array.isArray(list) && list.length > 0)
@@ -450,6 +456,10 @@ function formatReleaseCompactLine(rel: ShowbizMusicRelease, includeFullLyrics = 
       : [];
   const epTag =
     epTracks.length > 0 ? ` · ${projectLabel} ${epTracks.length} bài (tách riêng từng bài trên BXH nhạc)` : '';
+  const perTrackLyricBudget =
+    includeFullLyrics && epTracks.length > 0
+      ? Math.max(480, Math.min(1150, Math.floor(4200 / Math.min(epTracks.length, 8))))
+      : 0;
   const perTrackDetailLines =
     epTracks.length > 0
       ? '\n' +
@@ -477,7 +487,11 @@ function formatReleaseCompactLine(rel: ShowbizMusicRelease, includeFullLyrics = 
             if (t.melonCurrentRank) {
               trStats.push(`BXH Khu vực #${t.melonCurrentRank}`);
             }
-            return `  • Track #${t.trackNumber} "${compactClip(t.title, 48)}"${trFeat}${trStats.length ? ` — ${trStats.join(' · ')}` : ''}`;
+            const trLyricBlock =
+              includeFullLyrics && perTrackLyricBudget > 0 && t.lyrics?.trim()
+                ? `\n    [FULL LYRICS RIÊNG CỦA TRACK #${t.trackNumber} "${compactClip(t.title, 48)}" — CHỈ trích nguyên văn từ đây khi nhắc bài này, CẤM trộn track khác]:\n${formatFullLyricsForPov(t.lyrics, perTrackLyricBudget)}`
+                : '';
+            return `  • Track #${t.trackNumber} "${compactClip(t.title, 48)}"${trFeat}${trStats.length ? ` — ${trStats.join(' · ')}` : ''}${trLyricBlock}`;
           })
           .join('\n')
       : '';
@@ -493,7 +507,7 @@ function formatReleaseCompactLine(rel: ShowbizMusicRelease, includeFullLyrics = 
       : '';
   const fullLyricsBlock =
     includeFullLyrics && epTracks.length === 0 && rel.lyrics?.trim()
-      ? `\n  • FULL LYRICS CHÍNH THỨC (nghe trọn bài, không cắt 4 bar):\n${formatFullLyricsForPov(rel.lyrics, 2600)}`
+      ? `\n  • FULL LYRICS CHÍNH THỨC (BẮT BUỘC trích nguyên văn cụm 2–4 câu / 4 bar trước khi NPC/khán giả phản ứng):\n${formatFullLyricsForPov(rel.lyrics, 2800)}`
       : '';
 
   const conceptCompact = compactClip(rel.description, 120);
@@ -1258,6 +1272,8 @@ export function buildShowbizPovContextBlock(
   verbatimSocialInteractions.sort((a, b) => b.sortAt - a.sortAt);
   const topVerbatimInteractions = verbatimSocialInteractions.slice(0, 6);
 
+  const verifiedCelebrityFollowers = getVerifiedCelebrityFollowersForStory(state, phone);
+
   // If NOT a POV switch AND no famous NPC/idol is focused AND phone has almost no dynamic data, skip to keep prompt light
   const hasDynamicPhoneData =
     (phone.musicReleases || []).length > 0 ||
@@ -1265,6 +1281,7 @@ export function buildShowbizPovContextBlock(
     (phone.trendingVideos || []).length > 0 ||
     mainYoutubeActivities.length > 0 ||
     topVerbatimInteractions.length > 0 ||
+    verifiedCelebrityFollowers.length > 0 ||
     (phone.posts || []).length > 0 ||
     (phone.economy?.contracts || []).some((c) => c.status === 'active' || c.status === 'completed') ||
     (phone.economy?.studioWavFiles || []).length > 0 ||
@@ -1287,6 +1304,25 @@ export function buildShowbizPovContextBlock(
       ? `[ĐỒNG BỘ SHOWBIZ PHONE & KÝ ỨC KHI CẮT CẢNH / CHUYỂN GÓC NHÌN (POV) — ${regionMeta.shortLabel}]`
       : `[NHẬN THỨC BỐI CẢNH SHOWBIZ PHONE HIỆN HÀNH — ${regionMeta.shortLabel}]`,
   );
+
+  // A0. Danh sách Sao / Nghệ sĩ THỰC SỰ ĐANG FOLLOW Main (Ưu tiên cao — KHÔNG BAO GIỜ bị cắt cụt)
+  if (verifiedCelebrityFollowers.length > 0) {
+    const followerLines = verifiedCelebrityFollowers.slice(0, 18).map((f) => {
+      const platLabels = f.platforms
+        .map((p) => CELEBRITY_FOLLOWER_PLATFORM_LABELS[p] || p)
+        .join('/');
+      const groupTag = f.groupOrLabel ? ` · ${f.groupOrLabel}` : '';
+      const mutualTag = f.followedBackByMc ? ' · Follow chéo (mutual)' : '';
+      return `- ${f.name} (${f.handle}${groupTag} · ${platLabels}${mutualTag}) — Lý do/Sự kiện thật: ${compactClip(f.reason, 150)}`;
+    });
+    prioritySections.push(
+      [
+        `[DANH SÁCH SAO / NGHỆ SĨ ĐANG THỰC SỰ FOLLOW ${mc.displayName.toUpperCase()} TRÊN MXH — ĐỒNG BỘ TRÍ NHỚ BẮT BUỘC]:`,
+        ...followerLines,
+        `RÀNG BUỘC NHẬN THỨC NPC: Mọi ngôi sao/NPC có tên trong danh sách trên ĐỀU ĐANG FOLLOW tài khoản của ${mc.displayName} trên MXH ngoài đời thực. Khi nhân vật đó xuất hiện trong chính văn hoặc cảnh cắt song song, họ BẮT BUỘC nhận thức rõ mình đã theo dõi ${mc.displayName}, biết rõ ${mc.displayName} là ai và từng thấy bài đăng/hoạt động của ${mc.displayName} — TUYỆT ĐỐI CẤM viết kiểu ngơ ngác không biết ${mc.displayName} là ai!`,
+      ].join('\n'),
+    );
+  }
 
   // A. Region & Main's honest standing (including synced story/trending/billboard chart achievements)
   const storyAchievements = (phone.storyChartAchievements || []).slice(0, 4);
@@ -1424,10 +1460,14 @@ export function buildShowbizPovContextBlock(
 
   // C. Recent Music Releases & Unreleased Studio .wav files (FULL lyrics + exact cover art metadata + ft. info)
   const recentReleases = (phone.musicReleases || []).slice(0, 2);
-  const hasFullLyricsData = recentReleases.some((r) => Boolean(r.lyrics?.trim()));
+  const hasMultiTrackLyrics = recentReleases.some((r) =>
+    (r.tracks || []).some((t) => Boolean(t.lyrics?.trim())),
+  );
+  const hasFullLyricsData =
+    hasMultiTrackLyrics || recentReleases.some((r) => Boolean(r.lyrics?.trim()));
   if (recentReleases.length > 0) {
     sections.push(
-      `Nhạc mới phát hành gần đây (đầy đủ Full Lyrics, thông tin ft. & mô tả ảnh bìa thật — NPC/MXH/fan nghe trọn bài, KHÔNG ép 4 bar nghe thử):\n${recentReleases.map((r, idx) => formatReleaseCompactLine(r, idx === 0)).join('\n')}`,
+      `Nhạc mới phát hành gần đây (đầy đủ Full Lyrics từng bài, thông tin ft. & mô tả ảnh bìa thật — khi viết cảnh nghe nhạc/reaction BẮT BUỘC trích nguyên văn cụm 2–4 câu / 4 bar từ đúng track trước khi nhân vật bình phẩm):\n${recentReleases.map((r, idx) => formatReleaseCompactLine(r, idx === 0)).join('\n')}`,
     );
   }
   const unreleasedWavs = (phone.economy?.studioWavFiles || [])
@@ -1832,8 +1872,18 @@ export function buildShowbizPovContextBlock(
         t.spotifyRank ? `Spotify #${t.spotifyRank}` : '',
       ].filter(Boolean);
 
+      const matchedFollowingStar =
+        findMatchingCelebrityFollower(verifiedCelebrityFollowers, t.name) ||
+        (t.handle
+          ? findMatchingCelebrityFollower(verifiedCelebrityFollowers, t.handle)
+          : undefined);
+
+      const effectiveFamiliarityLabel = matchedFollowingStar
+        ? `ĐÃ BIẾT & ĐANG FOLLOW MXH CỦA MAIN (${matchedFollowingStar.handle} · ${matchedFollowingStar.platforms.map((p) => CELEBRITY_FOLLOWER_PLATFORM_LABELS[p] || p).join('/')} — Lý do thật: ${compactClip(matchedFollowingStar.reason, 110)})`
+        : famProx.familiarityLabel;
+
       const stateParts = [
-        `Mức độ quen biết với Main: ${famProx.familiarityLabel}`,
+        `Mức độ quen biết với Main: ${effectiveFamiliarityLabel}`,
         `Vị trí/Khoảng cách: ${famProx.proximityLabel}`,
         st?.location ? `Vị trí hiện tại: ${compactClip(st.location, 45)}` : '',
         st?.mood ? `Tâm trạng: ${compactClip(st.mood, 40)}` : '',
@@ -1841,7 +1891,7 @@ export function buildShowbizPovContextBlock(
         compNpc?.personality ? `Tính cách: ${compactClip(compNpc.personality, 65)}` : '',
       ].filter(Boolean);
 
-      const header = `- ${t.name}${t.handle ? ` (${t.handle})` : ''}${t.isSwitchedPovTarget ? ' [POV ĐANG CẮT CẢNH]' : ''}${standingParts.length ? ` — ${standingParts.join(' · ')}` : ''}${stateParts.length ? `\n  • Bối cảnh riêng: ${stateParts.join(' | ')}` : ''}`;
+      const header = `- ${t.name}${t.handle ? ` (${t.handle})` : ''}${t.isSwitchedPovTarget ? ' [POV ĐANG CẮT CẢNH]' : ''}${matchedFollowingStar ? ' [ĐANG FOLLOW MAIN TRÊN MXH]' : ''}${standingParts.length ? ` — ${standingParts.join(' · ')}` : ''}${stateParts.length ? `\n  • Bối cảnh riêng: ${stateParts.join(' | ')}` : ''}`;
       const memLines = collectMainNpcInteractionMemory(
         state,
         phone,
@@ -1849,6 +1899,11 @@ export function buildShowbizPovContextBlock(
         mc,
         mainYoutubeActivities,
       );
+      if (matchedFollowingStar) {
+        memLines.unshift(
+          `  • TRẠNG THÁI MXH BẮT BUỘC NHỚ: ${t.name} ĐANG FOLLOW tài khoản của ${mc.displayName} (${matchedFollowingStar.reason}) — BẮT BUỘC biết rõ ${mc.displayName} là ai và từng thấy hoạt động của ${mc.displayName}, TUYỆT ĐỐI CẤM tỏ vẻ xa lạ/không biết.`,
+        );
+      }
       targetBlocks.push(`${header}\n${memLines.join('\n')}`);
     }
 
@@ -1863,19 +1918,23 @@ export function buildShowbizPovContextBlock(
       'Quy tắc nhập vai khi cắt cảnh / chuyển góc nhìn Showbiz:',
       `- Thế giới vận hành độc lập theo đúng khu vực ${regionMeta.shortLabel}: Idol/nghệ sĩ/streamer có lịch trình, cá tính, vị thế và câu chuyện riêng (tour, thu âm, stream, báo chí) — KHÔNG viết như thể mọi suy nghĩ hay cuộc trò chuyện của họ đều xoay quanh Main.`,
       '- KIỂM CHỨNG GẶP GỠ & KHOẢNG CÁCH: Nếu hồ sơ trên ghi "Chưa từng gặp / Chưa quen biết" hoặc "KHÔNG ở cùng nơi", TUYỆT ĐỐI CẤM tự giả định nhân vật đang ở cạnh Main hay đã quen thân với Main.',
+      '- QUY TẮC NHẬN THỨC SAO ĐANG FOLLOW MAIN & THỰC TẾ NGÀNH GIẢI TRÍ: (1) Nếu một ngôi sao/NPC có tên trong [DANH SÁCH SAO / NGHỆ SĨ ĐANG THỰC SỰ FOLLOW] ở trên, nhân vật đó BẮT BUỘC nhận thức rõ mình đã follow tài khoản MXH của Main, biết Main là ai và từng thấy hoạt động của Main — TUYỆT ĐỐI CẤM viết kiểu ngơ ngác không biết Main là ai; (2) Ngược lại, Idol K-Pop top đầu (như BLACKPINK, BTS, IVE...) ngoài đời giữ nguyên tắc 0 Following — KHÔNG tự viết họ bấm follow Main chỉ vì lọt BXH hay ra nhạc mới trừ khi đã collab chung hoặc thân thiết/hẹn hò bí mật thật trong chính văn.',
       '- Nối tiếp ký ức tự nhiên: Nếu ở trên có lịch sử DM, chat nhóm, bình luận MXH/nhạc, bình luận YouTube chính chủ hoặc trí nhớ truyện với Main, nhân vật ĐƯỢC PHÉP và PHẢI nhớ chính xác chi tiết đó mà không tự mâu thuẫn.',
       '- QUY TẮC PHẢN HỒI BÌNH LUẬN YOUTUBE CỦA MAIN: Nếu ở mục [BÌNH LUẬN YOUTUBE CHÍNH CHỦ CỦA MAIN] có bình luận của Main dưới video của NPC đó (hoặc nghệ sĩ cùng nhóm như BLACKPINK / Lisa), khi cắt cảnh sang họ đang xem YouTube/BXH hoặc khi người chơi nhắc tới, PHẢI để họ nhận ra và bàn luận trực tiếp về nội dung bình luận đó chứ không chỉ phân tích lời bài hát hay nhắc thứ hạng Top 1 / Top 2.',
-      '- QUY TẮC NGHE TRỌN BÀI & ĐÚNG ẢNH BÌA THẬT: Khi cắt cảnh sang các NPC / Idol (như nhóm nhạc, producer, đồng nghiệp), MXH hoặc fan đang nghe bài hát đã phát hành hay bản thu .wav của Main, hãy để họ nghe TRỌN VẸN toàn bộ bài hát dựa trên FULL LYRICS ở trên rồi phản ứng tự nhiên, đa sắc thái theo cá tính từng người (trích dẫn tự nhiên câu lyric nổi bật, nhận xét giai điệu, vibe, phối khí, chất lượng âm thanh, nghệ sĩ ft.). TUYỆT ĐỐI KHÔNG ép "thể hiện 4 bars nghe thử", KHÔNG yêu cầu người chơi dán lại lyric/ảnh bìa, và TUYỆT ĐỐI KHÔNG tự bịa ảnh bìa khác với mô tả ảnh bìa thật ở trên.',
+      '- QUY TẮC NGHE NHẠC, TRÍCH DẪN NGUYÊN VĂN 2–4 CÂU (4 BAR) & ĐÚNG ẢNH BÌA THẬT: Mỗi khi có cảnh NPC / Idol / producer / đồng nghiệp nghe nhạc, reaction, bình luận trên MXH/YouTube/Spotify hoặc cắt cảnh sang nhân vật khác đang bật bài hát đã phát hành / bản thu .wav của Main, AI BẮT BUỘC trích dẫn trực tiếp NGUYÊN VĂN từng cụm 2–4 câu (tương đương 4 bar) từ Full Lyrics ở trên (đặt rõ trong ngoặc kép "..." hoặc blockquote `> ...`) NGAY TRƯỚC KHI nhân vật nêu cảm nghĩ. Hãy giữ nhịp nghe sống động: nghe tới cụm 2–4 câu (4 bar) -> hiện nguyên văn cụm đó -> NPC/khán giả phản ứng, biểu cảm & bình phẩm ngay đoạn đó (lặp lại qua 2–3 đoạn đắt giá của bài hát), kết hợp nhận xét giai điệu, vibe, phối khí, âm thanh và nghệ sĩ ft. TUYỆT ĐỐI CẤM chỉ tóm tắt chung chung kiểu "lời rap buồn và sâu lắng" mà không hiện nguyên văn ca từ, CẤM sửa chữ/cắt cụt "..."/bịa lời, KHÔNG yêu cầu người chơi dán lại lyric/ảnh bìa, và TUYỆT ĐỐI KHÔNG tự bịa ảnh bìa khác với mô tả ảnh bìa thật ở trên. Với EP / Mixtape / Album nhiều bài: mỗi track được nhắc tới BẮT BUỘC trích nguyên văn từ ĐÚNG khối Full Lyrics riêng của chính track đó — TUYỆT ĐỐI KHÔNG trộn lời giữa các track khác nhau.',
       '- Nếu chưa có tương tác trước đó và Main vẫn ở giai đoạn Mục tiêu triệu sub / Ngoài Top 100, tuyệt đối không cho siêu sao tự nhiên biết rõ hay săn đón Main vô lý.',
     ].join('\n'),
   );
 
   // Enforce token/char cap while NEVER truncating high-priority Verbatim Main Social Interactions, YouTube Main Comments, Target NPC Memory, Phone->Story Events, or POV Rules
-  const MAX_SHOWBIZ_POV_CHARS =
-    hasFullLyricsData || unreleasedWavs.length > 0
+  const MAX_SHOWBIZ_POV_CHARS = hasMultiTrackLyrics
+    ? topVerbatimInteractions.length > 0 || mainYoutubeActivities.length > 0
+      ? 10400
+      : 8200
+    : hasFullLyricsData || unreleasedWavs.length > 0
       ? topVerbatimInteractions.length > 0 || mainYoutubeActivities.length > 0
-        ? 8200
-        : 5800
+        ? 8600
+        : 6200
       : topVerbatimInteractions.length > 0
         ? 6400
         : recentPhoneEvents.length > 0 || mainYoutubeActivities.length > 0

@@ -127,6 +127,7 @@ import {
 import {
   buildCelebrityShoutoutPost,
   markCelebrityFollowersSeen,
+  syncCelebrityFollowersWithWorld,
   toggleFollowBackCelebrity,
 } from '../utils/showbizCelebrityFollowers';
 import {
@@ -162,6 +163,7 @@ import {
   resolveShowbizWallpaper,
   syncCharacterAssetsIntoEconomy,
 } from '../utils/showbizEconomy';
+import { recordNetWorthSnapshot } from '../utils/showbizNetWorthEngine';
 import {
   formatCompactMediaCount,
   generateCelebrityRelationshipComments,
@@ -2300,7 +2302,7 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
       setCelebFollowersModalPlatform(platform);
       onUpdatePhone((prev) =>
         markCelebrityFollowersSeen(
-          prev,
+          syncCelebrityFollowersWithWorld(stateRef.current, prev),
           platform === 'all' ? undefined : platform,
         ),
       );
@@ -3931,9 +3933,14 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
     (updater: (prev: ShowbizEconomyState) => ShowbizEconomyState) => {
       onUpdatePhone((prev) => {
         const currentEco = ensureShowbizEconomyState(stateRef.current, prev);
+        const updatedEco = updater(currentEco);
+        const trackedEco = recordNetWorthSnapshot(stateRef.current, updatedEco, {
+          prevEconomy: currentEco,
+          phone: prev,
+        });
         return {
           ...prev,
-          economy: updater(currentEco),
+          economy: trackedEco,
         };
       });
     },
@@ -4120,6 +4127,26 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
     phone.lastSyncedStoryDayKey,
     phone.posts,
     phone.newsArticles,
+    onUpdatePhone,
+  ]);
+
+  // Tự động kiểm duyệt & dọn sạch lượt "Sao theo dõi" ảo/sáo rỗng cũ ngay khi mở Điện thoại Showbiz
+  const lastCelebFollowerAuditKeyRef = useRef<string>('');
+  useEffect(() => {
+    if (!isVisible || !shellReady) return;
+    const auditKey = `${(state.turns || []).length}|${(phone.celebrityFollowers || []).length}|${(phone.musicReleases || []).length}|${(phone.celebrityRelationships || []).length}`;
+    if (lastCelebFollowerAuditKeyRef.current === auditKey) return;
+    lastCelebFollowerAuditKeyRef.current = auditKey;
+    onUpdatePhone((prev) =>
+      syncCelebrityFollowersWithWorld(stateRef.current, prev),
+    );
+  }, [
+    isVisible,
+    shellReady,
+    state.turns,
+    phone.celebrityFollowers,
+    phone.musicReleases,
+    phone.celebrityRelationships,
     onUpdatePhone,
   ]);
 

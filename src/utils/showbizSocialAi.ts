@@ -2360,8 +2360,30 @@ export async function generateOneTapShowbizBundleWithAi(
 
   const recentReleases = (phone.musicReleases || [])
     .slice(0, 3)
-    .map((r) => `"${r.title}" (${r.genre || 'Music'})`)
-    .join(', ');
+    .map((r) => {
+      const tracks = Array.isArray(r.tracks) ? r.tracks : [];
+      if (tracks.length > 0) {
+        const trSnippets = tracks
+          .slice(0, 5)
+          .map((t) => {
+            const cleanLines = String(t.lyrics || '')
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .filter((l) => l.length >= 4 && !/^\[.*\]$/.test(l));
+            const snippet = cleanLines.slice(0, 3).join(' / ');
+            return `Track #${t.trackNumber} "${t.title}"${snippet ? ` [Lyric riêng: "${snippet}"]` : ''}`;
+          })
+          .join('; ');
+        return `"${r.title}" (${r.releaseType.toUpperCase()} · ${r.genre} · ${tracks.length} track: ${trSnippets})`;
+      }
+      const cleanLines = String(r.lyrics || '')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.length >= 4 && !/^\[.*\]$/.test(l));
+      const snippet = cleanLines.slice(0, 4).join(' / ');
+      return `"${r.title}" (${r.genre || 'Music'}${snippet ? ` · Trích nguyên văn: "${snippet}"` : ''})`;
+    })
+    .join('\n  - ');
 
   const xWavyRule = wavyActivity.active
     ? `- X (Twitter): Lượt hiện tại CÓ sự kiện/hoạt động liên quan tới ${stageName} (${wavyActivity.summary}) -> có thể có tối đa 1 bài nhắc ${stageName}, 1 bài còn lại về thế giới âm nhạc/giải trí ${regionMeta.shortLabel}.`
@@ -2370,7 +2392,7 @@ export async function generateOneTapShowbizBundleWithAi(
   const prompt = `${context}
 Thị trường/Khu vực Showbiz: ${regionMeta.label} (${regionMeta.shortLabel}).
 Danh bạ NPC tiêu biểu: ${npcList || 'Nghệ sĩ trong thị trường'}.
-Sản phẩm nhạc gần đây của ${stageName}: ${recentReleases || 'Chưa có sản phẩm mới'}.
+Sản phẩm nhạc gần đây của ${stageName}: ${recentReleases ? `\n  - ${recentReleases}` : 'Chưa có sản phẩm mới'}.
 
 NHIỆM VỤ: Trong DUY NHẤT 1 JSON GỘP, hãy sinh dữ liệu chữ MỚI NHẤT, bám sát diễn biến truyện lúc ${stamp.dateLabel} cho toàn bộ 7 mục ứng dụng chữ của Điện thoại Showbiz (KHÔNG cần URL ảnh, hệ thống tự giữ nguyên ảnh Wiki/iTunes sẵn có):
 1. "socialPosts": 2 bài đăng Bảng tin MXH (kèm 2 bình luận mỗi bài).
@@ -2383,6 +2405,7 @@ NHIỆM VỤ: Trong DUY NHẤT 1 JSON GỘP, hãy sinh dữ liệu chữ MỚI N
 
 QUY TẮC CHUNG:
 - 100% bối cảnh showbiz & đời thường hiện đại, tiếng Việt tự nhiên (giữ nguyên tên riêng quốc tế). KHÔNG yếu tố tu tiên/kiếm hiệp, KHÔNG văn mẫu rập khuôn.
+- QUY TẮC NHẮC NHẠC PHÁT HÀNH: Bất kỳ bài đăng MXH, bình luận, video Reaction hoặc bài báo nào nhận xét về sản phẩm âm nhạc của ${stageName} BẮT BUỘC trích dẫn trực tiếp nguyên văn cụm 2–4 câu (tương đương 4 bar) từ phần Lyric riêng của đúng bài hát đó ngay trước khi bình phẩm (CẤM khen/chê chung chung không có câu lyric thật; với EP/Album CẤM trộn lời giữa các track khác nhau).
 - Trả về DUY NHẤT 1 JSON hợp lệ gọn gàng, đúng cấu trúc sau:
 {
   "socialPosts": [

@@ -735,8 +735,8 @@ export function buildYoutubeReactionStoryBridgePrompt(
       ? `- TOÀN BỘ BÌNH LUẬN KHÁN GIẢ & PHẢN HỒI CỦA CHỦ KÊNH:\n${otherCommentsBlock}`
       : '',
     mcComments.length > 0
-      ? `Hãy lồng ghép video reaction này cùng nguyên văn bình luận thật của ${mcName} và các phản hồi bên dưới vào mạch truyện hiện tại khớp 100%, TUYỆT ĐỐI CẤM tự bịa nội dung bình luận khác.`
-      : `Hãy lồng ghép video reaction này (phản ứng chân thực của streamer, sóng bình luận khán giả và tác động tới độ phủ sóng của ${video.isMcTarget ? mcName : video.targetArtistName}) vào mạch truyện hiện tại một cách tự nhiên.`,
+      ? `Hãy lồng ghép video reaction này cùng nguyên văn bình luận thật của ${mcName} và các phản hồi bên dưới vào mạch truyện hiện tại khớp 100%, TUYỆT ĐỐI CẤM tự bịa nội dung bình luận khác.${video.isMcTarget ? ' Khi miêu tả streamer nghe và react bài hát của Main, BẮT BUỘC trích dẫn trực tiếp NGUYÊN VĂN từng cụm 2–4 câu (4 bar, trong ngoặc kép hoặc blockquote `> ...`) từ Full Lyrics của đúng bài/track đó ngay trước khi streamer bình phẩm (lặp qua 2–3 đoạn đắt giá; CẤM tóm tắt chung chung không trích lời).' : ''}`
+      : `Hãy lồng ghép video reaction này (phản ứng chân thực của streamer, sóng bình luận khán giả và tác động tới độ phủ sóng của ${video.isMcTarget ? mcName : video.targetArtistName}) vào mạch truyện hiện tại một cách tự nhiên.${video.isMcTarget ? ' Khi miêu tả streamer nghe và react bài hát của Main, BẮT BUỘC trích dẫn trực tiếp NGUYÊN VĂN từng cụm 2–4 câu (4 bar, trong ngoặc kép hoặc blockquote `> ...`) từ Full Lyrics của đúng bài/track đó ngay trước khi streamer biểu cảm và bình phẩm (lặp qua 2–3 đoạn đắt giá; CẤM tóm tắt chung chung không trích lời).' : ''}`,
   ]
     .filter(Boolean)
     .join('\n');

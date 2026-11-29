@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowLeftRight,
@@ -48,6 +48,9 @@ import {
   resolveMusicGenreProfile,
   SHOWBIZ_MUSIC_GENRES,
 } from '../utils/showbizMusicGenres';
+import { recordNetWorthSnapshot } from '../utils/showbizNetWorthEngine';
+import { ShowbizFlagshipStoresPanel } from './ShowbizFlagshipStoresPanel';
+import { ShowbizNetWorthDashboard } from './ShowbizNetWorthDashboard';
 import type {
   ArkState,
   PersonalGarageVehicle,
@@ -328,7 +331,7 @@ const STUDIO_SLOT_LABELS: Record<PersonalStudioEquipmentSlotType, string> = {
 };
 
 type BankActionDrawer = 'none' | 'record' | 'transfer' | 'new_venture';
-type BankInnerTab = 'ventures' | 'assets' | 'ledger';
+type BankInnerTab = 'ventures' | 'flagships' | 'assets' | 'ledger';
 
 export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = React.memo(({
   state,
@@ -444,8 +447,10 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
     { kind: 'venture_cover'; ventureId: string } | { kind: 'item_img'; ventureId: string; itemId: string } | null
   >(null);
 
-  // Real Estate / Garage / Equipment / Wardrobe & Fashion Shop sub-views inside Assets tab
-  const [assetSubView, setAssetSubView] = useState<'wardrobe' | 'realestate' | 'garage' | 'equipment'>('wardrobe');
+  // Overview (Net Worth Chart + Allocation + Forbes Mini) / Wardrobe / Real Estate / Garage / Equipment sub-views inside Assets tab
+  const [assetSubView, setAssetSubView] = useState<
+    'overview' | 'wardrobe' | 'realestate' | 'garage' | 'equipment'
+  >('overview');
   const [selectedShopHouseId, setSelectedShopHouseId] = useState<string | null>(null);
   const [ventureFashionHouseId, setVentureFashionHouseId] = useState<string>(() =>
     makeMcOwnHouseId(economy.companyName || 'Wavy Atelier'),
@@ -511,6 +516,15 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
     () => computeShowbizNetWorthSummary(economy),
     [economy],
   );
+
+  // Tự động nội suy & lưu mốc lịch sử tài sản ròng cho file save cũ ngay khi mở tab Tài sản
+  useEffect(() => {
+    if (innerTab !== 'assets') return;
+    if ((economy.netWorthHistory?.length || 0) >= 2) return;
+    onUpdateEconomy((prev) =>
+      recordNetWorthSnapshot(state, prev, { phone }),
+    );
+  }, [innerTab, economy.netWorthHistory?.length, onUpdateEconomy, state, phone]);
   const studioMetrics = useMemo(
     () => computeShowbizStudioMetrics(economy),
     [economy],
@@ -1619,9 +1633,9 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
           coverText +
           `Kết quả: Xuất thành công file ${wav.fileName} đạt chất lượng âm thanh ${wav.audioQualityScore}/100.\n` +
           (wav.lyrics?.trim()
-            ? `TOÀN BỘ LỜI BÀI HÁT (FULL LYRICS):\n${wav.lyrics.trim()}\n`
+            ? `TOÀN BỘ LỜI BÀI HÁT (FULL LYRICS — BẮT BUỘC trích nguyên văn từng cụm 2–4 câu / 4 bar trước khi nhận xét):\n${wav.lyrics.trim()}\n`
             : '') +
-          `Hãy viết 1 lượt truyện sống động miêu tả trọn vẹn quá trình thu âm, điều chỉnh vocal trên micro, phối khí, mix & master và cảm xúc khi nghe trọn file ${wav.fileName} hoàn chỉnh (không yêu cầu dán lại lyric, không ép 4 bar nghe thử).`,
+          `Hãy viết 1 lượt truyện sống động miêu tả quá trình thu âm, điều chỉnh vocal trên micro, phối khí, mix & master và cảm xúc khi nghe lại file ${wav.fileName} hoàn chỉnh. Khi miêu tả đoạn hát/rap hoặc NPC nghe thử, BẮT BUỘC trích nguyên văn từng cụm 2–4 câu (4 bar, trong ngoặc kép hoặc blockquote \`> ...\`) từ Full Lyrics ở trên ngay trước khi nhân vật bình phẩm (lặp qua 2–3 đoạn đắt giá; CẤM tóm tắt chung chung không trích lời và KHÔNG yêu cầu người chơi dán lại lyric).`,
       );
     }
     setWavTitle('');
@@ -1791,12 +1805,22 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
 
         {/* Compact Net Worth Breakdown */}
         <div className="mt-2.5 grid grid-cols-2 gap-x-2.5 gap-y-1.5 border-t border-white/[0.08] pt-2 sm:grid-cols-4">
-          <div className="min-w-0">
-            <div className="truncate text-[10px] text-slate-400">Tài sản ròng</div>
+          <button
+            type="button"
+            onClick={() => {
+              setInnerTab('assets');
+              setAssetSubView('overview');
+            }}
+            className="min-w-0 rounded-lg text-left transition-opacity hover:opacity-85"
+            title="Xem biểu đồ tăng trưởng tài sản ròng"
+          >
+            <div className="truncate text-[10px] text-slate-400">
+              Tài sản ròng · Biểu đồ
+            </div>
             <div className="truncate text-[11.5px] font-bold text-emerald-300 tabular-nums">
               {formatUsd(netWorth.totalNetWorthUsd, { compact: true })}
             </div>
-          </div>
+          </button>
           <div className="min-w-0">
             <div className="truncate text-[10px] text-slate-400">BĐS · Garage</div>
             <div className="truncate text-[11.5px] font-bold text-violet-200 tabular-nums">
@@ -1878,14 +1902,24 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                 cổ phần sáng lập
               </div>
             </div>
-            <button
-              type="button"
-              onClick={handleClaimPrivateDividend}
-              className="inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-lg bg-emerald-500/18 px-2.5 text-[10.5px] font-bold text-emerald-200 ring-1 ring-inset ring-emerald-400/35 hover:bg-emerald-500/28"
-            >
-              <Sparkles className="h-3 w-3 shrink-0" />
-              <span>Chia lợi nhuận định kỳ</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setInnerTab('flagships')}
+                className="inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-lg bg-amber-500/18 px-2.5 text-[10.5px] font-bold text-amber-200 ring-1 ring-inset ring-amber-400/35 hover:bg-amber-500/28 whitespace-nowrap"
+              >
+                <Store className="h-3 w-3 shrink-0" />
+                <span>Flagship ({(economy.flagshipStores || []).length}/5)</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleClaimPrivateDividend}
+                className="inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-lg bg-emerald-500/18 px-2.5 text-[10.5px] font-bold text-emerald-200 ring-1 ring-inset ring-emerald-400/35 hover:bg-emerald-500/28 whitespace-nowrap"
+              >
+                <Sparkles className="h-3 w-3 shrink-0" />
+                <span>Chia lợi nhuận định kỳ</span>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#090f1d] p-2.5 ring-1 ring-white/[0.06]">
@@ -2861,55 +2895,93 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
         </div>
       )}
 
-      {/* Inner Switch: Dự án / BĐS & Garage / Sao kê */}
-      <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#090f1d] p-1 ring-1 ring-inset ring-white/[0.07]">
+      {/* Inner Switch: Dự án / Flagship / Tài sản / Sao kê */}
+      <div className="grid grid-cols-4 gap-1 rounded-xl bg-[#090f1d] p-1 ring-1 ring-inset ring-white/[0.07]">
         <button
           type="button"
           onClick={() => setInnerTab('ventures')}
-          className={`flex min-h-[38px] items-center justify-center gap-1 rounded-lg px-1.5 text-[11.5px] font-semibold transition-colors ${
+          className={`flex min-h-[38px] items-center justify-center gap-1 rounded-lg px-1 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
             innerTab === 'ventures'
               ? 'bg-sky-500/22 text-sky-100 ring-1 ring-inset ring-sky-400/40'
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
-          <Briefcase className="h-3.5 w-3.5 shrink-0" />
+          <Briefcase className="h-3 w-3 shrink-0" />
           <span className="truncate">Dự án ({economy.ventures.length})</span>
         </button>
         <button
           type="button"
-          onClick={() => setInnerTab('assets')}
-          className={`flex min-h-[38px] items-center justify-center gap-1 rounded-lg px-1.5 text-[11.5px] font-semibold transition-colors ${
-            innerTab === 'assets'
-              ? 'bg-violet-500/24 text-violet-100 ring-1 ring-inset ring-violet-400/45'
+          onClick={() => setInnerTab('flagships')}
+          className={`flex min-h-[38px] items-center justify-center gap-1 rounded-lg px-1 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
+            innerTab === 'flagships'
+              ? 'bg-amber-500/22 text-amber-100 ring-1 ring-inset ring-amber-400/40'
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
-          <Shirt className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">Tủ đồ·BĐS ({totalAssetItemCount})</span>
+          <Store className="h-3 w-3 shrink-0" />
+          <span className="truncate">Flagship ({(economy.flagshipStores || []).length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setInnerTab('assets')}
+          className={`flex min-h-[38px] items-center justify-center gap-1 rounded-lg px-1 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
+            innerTab === 'assets'
+              ? 'bg-emerald-500/22 text-emerald-100 ring-1 ring-inset ring-emerald-400/40'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <TrendingUp className="h-3 w-3 shrink-0" />
+          <span className="truncate">Tài sản</span>
         </button>
         <button
           type="button"
           onClick={() => setInnerTab('ledger')}
-          className={`flex min-h-[38px] items-center justify-center gap-1 rounded-lg px-1.5 text-[11.5px] font-semibold transition-colors ${
+          className={`flex min-h-[38px] items-center justify-center gap-1 rounded-lg px-1 text-[10.5px] font-semibold whitespace-nowrap transition-colors ${
             innerTab === 'ledger'
               ? 'bg-sky-500/22 text-sky-100 ring-1 ring-inset ring-sky-400/40'
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
-          <ReceiptText className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">Sao kê ({economy.transactions.length})</span>
+          <ReceiptText className="h-3 w-3 shrink-0" />
+          <span className="truncate">Sao kê</span>
         </button>
       </div>
 
-      {/* PERSONAL ASSETS: TỦ ĐỒ & SHOP 36+ NHÀ MỐT, BĐS, GARAGE & STUDIO */}
+      {/* FLAGSHIP STORES: CHUỖI CỬA HÀNG TẠI 5 KINH ĐÔ THỜI TRANG */}
+      {innerTab === 'flagships' && (
+        <ShowbizFlagshipStoresPanel
+          state={state}
+          phone={phone}
+          economy={economy}
+          accountMode={accountMode}
+          onUpdateEconomy={onUpdateEconomy}
+          onBridgeToStory={onBridgeToStory}
+          onPublishShowcasePost={onPublishShowcasePost}
+          onShowBanner={onShowBanner}
+        />
+      )}
+
+      {/* PERSONAL ASSETS: BIỂU ĐỒ TÀI SẢN RÒNG, PHÂN BỔ DANH MỤC, FORBES MINI + TỦ ĐỒ, BĐS, GARAGE & STUDIO */}
       {innerTab === 'assets' && (
         <div className="space-y-2.5">
-          {/* Sub-tabs */}
-          <div className="grid grid-cols-4 gap-1 rounded-xl bg-[#0d1424] p-1 ring-1 ring-inset ring-white/[0.06]">
+          {/* Sub-tabs (5 single-line mobile touch buttons) */}
+          <div className="grid grid-cols-5 gap-1 rounded-xl bg-[#0d1424] p-1 ring-1 ring-inset ring-white/[0.06]">
+            <button
+              type="button"
+              onClick={() => setAssetSubView('overview')}
+              className={`flex min-h-[36px] items-center justify-center gap-1 rounded-lg px-1 text-[10px] font-semibold whitespace-nowrap transition-colors ${
+                assetSubView === 'overview'
+                  ? 'bg-emerald-500/22 text-emerald-100 ring-1 ring-inset ring-emerald-400/40'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <TrendingUp className="h-3 w-3 shrink-0" />
+              <span className="truncate">Biểu đồ</span>
+            </button>
             <button
               type="button"
               onClick={() => setAssetSubView('wardrobe')}
-              className={`flex min-h-[34px] items-center justify-center gap-1 rounded-lg px-1 text-[10.5px] font-semibold ${
+              className={`flex min-h-[36px] items-center justify-center gap-1 rounded-lg px-1 text-[10px] font-semibold whitespace-nowrap transition-colors ${
                 assetSubView === 'wardrobe'
                   ? 'bg-violet-500/24 text-violet-100 ring-1 ring-inset ring-violet-400/45'
                   : 'text-slate-400 hover:text-slate-200'
@@ -2921,7 +2993,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
             <button
               type="button"
               onClick={() => setAssetSubView('realestate')}
-              className={`flex min-h-[34px] items-center justify-center gap-1 rounded-lg px-1 text-[10.5px] font-semibold ${
+              className={`flex min-h-[36px] items-center justify-center gap-1 rounded-lg px-1 text-[10px] font-semibold whitespace-nowrap transition-colors ${
                 assetSubView === 'realestate'
                   ? 'bg-emerald-500/22 text-emerald-100 ring-1 ring-inset ring-emerald-400/40'
                   : 'text-slate-400 hover:text-slate-200'
@@ -2933,7 +3005,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
             <button
               type="button"
               onClick={() => setAssetSubView('garage')}
-              className={`flex min-h-[34px] items-center justify-center gap-1 rounded-lg px-1 text-[10.5px] font-semibold ${
+              className={`flex min-h-[36px] items-center justify-center gap-1 rounded-lg px-1 text-[10px] font-semibold whitespace-nowrap transition-colors ${
                 assetSubView === 'garage'
                   ? 'bg-amber-500/22 text-amber-100 ring-1 ring-inset ring-amber-400/40'
                   : 'text-slate-400 hover:text-slate-200'
@@ -2945,16 +3017,28 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
             <button
               type="button"
               onClick={() => setAssetSubView('equipment')}
-              className={`flex min-h-[34px] items-center justify-center gap-1 rounded-lg px-1 text-[10.5px] font-semibold ${
+              className={`flex min-h-[36px] items-center justify-center gap-1 rounded-lg px-1 text-[10px] font-semibold whitespace-nowrap transition-colors ${
                 assetSubView === 'equipment'
                   ? 'bg-sky-500/22 text-sky-100 ring-1 ring-inset ring-sky-400/40'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
               <Disc3 className="h-3 w-3 shrink-0" />
-              <span className="truncate">Studio ({ownedEquipment.length})</span>
+              <span className="truncate">Studio</span>
             </button>
           </div>
+
+          {/* NET WORTH CHART, ASSET ALLOCATION & FORBES MINI OVERVIEW */}
+          {assetSubView === 'overview' && (
+            <ShowbizNetWorthDashboard
+              state={state}
+              phone={phone}
+              economy={economy}
+              mcName={mc.name || 'Wavy'}
+              onOpenStocks={onOpenStocks}
+              onJumpToSubView={(sub) => setAssetSubView(sub)}
+            />
+          )}
 
           {/* WARDROBE & 36+ FASHION HOUSES SHOP SECTION */}
           {assetSubView === 'wardrobe' && (
@@ -4208,7 +4292,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                                           ? '\n- Ảnh bìa: Đã đính kèm ảnh bìa chính thức (không tự bịa mô tả ảnh bìa khác).'
                                           : '';
                                       onBridgeToStory(
-                                        `[Phòng thu Studio — Nghe trọn bài file ${wav.fileName}]\n${mc.name} mở file ${wav.fileName} ("${wav.title}" · ${wav.genre} · Chất lượng ${wav.audioQualityScore}/100 · Phối khí: ${wav.arrangementStatus === 'arranged' ? 'Đã phối' : 'Bản nháp'} / Mix: ${wav.mixStatus === 'mixed' ? 'Đã mix' : 'Thô'} / Master: ${wav.masterStatus === 'mastered' ? 'Đã master' : 'Chưa'}).${ftLine}${coverLine}\n${fullLyric ? `TOÀN BỘ LYRIC CHÍNH THỨC (NPC được nghe trọn vẹn từ đầu đến cuối — không cắt 4 bar, phản hồi tự nhiên theo cá tính riêng và đúng mối quan hệ trong truyện):\n${fullLyric}` : ''}`,
+                                        `[Phòng thu Studio — Nghe file ${wav.fileName}]\n${mc.name} mở file ${wav.fileName} ("${wav.title}" · ${wav.genre} · Chất lượng ${wav.audioQualityScore}/100 · Phối khí: ${wav.arrangementStatus === 'arranged' ? 'Đã phối' : 'Bản nháp'} / Mix: ${wav.mixStatus === 'mixed' ? 'Đã mix' : 'Thô'} / Master: ${wav.masterStatus === 'mastered' ? 'Đã master' : 'Chưa'}).${ftLine}${coverLine}\n${fullLyric ? `TOÀN BỘ LYRIC CHÍNH THỨC (BẮT BUỘC trích nguyên văn từng cụm 2–4 câu / 4 bar trong ngoặc kép hoặc blockquote \`> ...\` NGAY TRƯỚC KHI NPC phản ứng & bình phẩm, giữ nhịp nghe 2–4 câu -> hiện nguyên văn -> phản ứng ngay qua 2–3 đoạn đắt giá; CẤM tóm tắt chung chung không trích lời):\n${fullLyric}` : ''}`,
                                       );
                                     }}
                                     className="inline-flex min-h-[28px] items-center gap-1 rounded-lg bg-white/[0.06] px-2 text-[10px] font-semibold text-slate-200 hover:bg-white/[0.12]"

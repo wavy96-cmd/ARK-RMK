@@ -30,6 +30,8 @@ import {
   syncBillboardDailyByStoryCycle,
   syncVentureSoldOutFromStory,
 } from './showbizEconomy';
+import { recordNetWorthSnapshot } from './showbizNetWorthEngine';
+import { settleFlagshipStoresByStoryClock } from './showbizFlagshipStores';
 import { syncCelebrityFollowersWithWorld } from './showbizCelebrityFollowers';
 import {
   formatCompactMediaCount,
@@ -56,6 +58,7 @@ import {
 import {
   buildRegionSpotifyCharts,
   ensureReleasePerTrackStats,
+  extractVerbatimLyricSnippet,
   getMusicReleaseProjectLabel,
   getShowbizRegionMeta,
   isMultiTrackProjectRelease,
@@ -1469,7 +1472,7 @@ export function syncShowbizEcosystemFull(
       ? summaryParts.join(' · ')
       : `Đã quét & đồng bộ toàn bộ hệ sinh thái ${regionMeta.shortLabel} (BXH, Trending, BST, Distro, Spotify, YT, Bank).`;
 
-  const nextEconomy: ShowbizEconomyState = {
+  const rawNextEconomyBeforeFlagship: ShowbizEconomyState = {
     ...workingEconomy,
     billboard: syncedBillboard,
     melon: syncedMelon,
@@ -1479,6 +1482,26 @@ export function syncShowbizEcosystemFull(
     lastFullShowbizSyncAt: now,
     lastFullShowbizSyncSummary: summary,
   };
+  const flagshipSyncRes = settleFlagshipStoresByStoryClock(
+    state,
+    phone,
+    rawNextEconomyBeforeFlagship,
+  );
+  const rawNextEconomy = flagshipSyncRes.nextEconomy;
+  const nextEconomy = recordNetWorthSnapshot(state, rawNextEconomy, {
+    prevEconomy: workingEconomy,
+    phone,
+    eventNote:
+      totalDeltaRoyaltyUsd >= 1
+        ? 'Doanh thu bản quyền phát hành nhạc'
+        : flagshipSyncRes.totalRevenueUsd > 0
+          ? 'Doanh thu chuỗi cửa hàng Flagship'
+          : storyIncomeRes.creditedUsd > 0
+            ? 'Thu nhập & thù lao từ mạch truyện'
+            : ventureClockRes.settledCount > 0
+              ? 'Doanh thu BST & Dự án kinh doanh'
+              : undefined,
+  });
 
   const mergedNews =
     newArticles.length > 0
@@ -1789,10 +1812,27 @@ export function detectAndAttachPhoneToStoryEvents(
   const prevReleaseIds = new Set((prevPhone.musicReleases || []).map((r) => r.id));
   for (const rel of nextPhone.musicReleases || []) {
     if (!prevReleaseIds.has(rel.id)) {
+      const tracks = Array.isArray(rel.tracks) ? rel.tracks : [];
+      const epNote =
+        tracks.length > 0
+          ? ` (${tracks.length} track: ${tracks
+              .slice(0, 6)
+              .map((t) => `#${t.trackNumber} "${t.title}"`)
+              .join(', ')})`
+          : '';
+      const firstTrackWithLyric = tracks.find((t) => Boolean(t.lyrics?.trim()));
+      const verbatimCue = firstTrackWithLyric
+        ? extractVerbatimLyricSnippet(firstTrackWithLyric.lyrics, 0.25, 3)
+        : extractVerbatimLyricSnippet(rel.lyrics, 0.25, 3);
+      const quoteCueText = verbatimCue
+        ? firstTrackWithLyric
+          ? ` — Trích nguyên văn Track #${firstTrackWithLyric.trackNumber} "${firstTrackWithLyric.title}": "${verbatimCue}" (khi viết cảnh nghe nhạc/reaction, BẮT BUỘC trích nguyên văn cụm 2–4 câu từ đúng Full Lyrics của từng bài trước khi bình phẩm).`
+          : ` — Trích nguyên văn: "${verbatimCue}" (khi viết cảnh nghe nhạc/reaction, BẮT BUỘC trích nguyên văn từng cụm 2–4 câu / 4 bar từ Full Lyrics trước khi bình phẩm).`
+        : '';
       working = recordPhoneToStoryEvent(working, state, {
         kind: 'music',
         dedupKey: `p2s_rel_${rel.id}`,
-        summary: `Phát hành sản phẩm âm nhạc "${rel.title}" (${rel.releaseType.toUpperCase()}, ${rel.genre}) lên ${rel.distributedPlatforms?.join(', ') || 'Distro'}.`,
+        summary: `Phát hành sản phẩm âm nhạc "${rel.title}" (${rel.releaseType.toUpperCase()}, ${rel.genre})${epNote} lên ${rel.distributedPlatforms?.join(', ') || 'Distro'}.${quoteCueText}`,
       });
     }
   }
@@ -1829,6 +1869,20 @@ export function detectAndAttachPhoneToStoryEvents(
     }
   }
 
+  // 6. Sao / Nghệ sĩ mới thực sự Follow tài khoản của Main
+  const prevFollowerIds = new Set(
+    (prevPhone.celebrityFollowers || []).map((f) => f.id),
+  );
+  for (const f of (nextPhone.celebrityFollowers || []).slice(0, 6)) {
+    if (!prevFollowerIds.has(f.id)) {
+      working = recordPhoneToStoryEvent(working, state, {
+        kind: 'social',
+        dedupKey: `p2s_cfol_${f.id}`,
+        summary: `${f.name} (${f.handle}) đã bấm theo dõi tài khoản MXH của Main (${f.reason}).`,
+      });
+    }
+  }
+
   return working;
 }
 
@@ -1854,9 +1908,11 @@ export function syncShowbizPhoneWithStoryClockAndState(
 ): ShowbizStoryClockSyncResult {
   const clock = state.memory?.storyClock;
   if (!clock || clock.enabled === false) {
+    const auditedPhone = syncCelebrityFollowersWithWorld(state, phone);
+    const followersChanged = auditedPhone !== phone;
     return {
-      nextPhone: phone,
-      changed: false,
+      nextPhone: auditedPhone,
+      changed: followersChanged,
       dayRolledOver: false,
       addedNewsCount: 0,
       addedPostsCount: 0,
@@ -2030,6 +2086,50 @@ export function syncShowbizPhoneWithStoryClockAndState(
       syncedEconomy = soldOutClockRes.nextEconomy;
       economyTouched = true;
     }
+
+    // Chốt doanh thu bán lẻ thụ động theo ngày truyện cho chuỗi Cửa hàng Flagship
+    let flagshipClockRevenueUsd = 0;
+    if (
+      dayRolledOver ||
+      (syncedEconomy.flagshipStores || []).some(
+        (st) => st.lastSettledStoryDayKey !== curStamp.dayKey,
+      )
+    ) {
+      const fsRes = settleFlagshipStoresByStoryClock(
+        state,
+        phone,
+        syncedEconomy,
+        curStamp.dayKey,
+        curStamp.dateLabel,
+      );
+      if (fsRes.settledStoresCount > 0 && fsRes.totalRevenueUsd > 0) {
+        syncedEconomy = fsRes.nextEconomy;
+        flagshipClockRevenueUsd = fsRes.totalRevenueUsd;
+        economyTouched = true;
+      }
+    }
+
+    // Tự động ghi nhận snapshot Tài sản ròng khi qua ngày mới hoặc có biến động tài chính lớn
+    if (
+      dayRolledOver ||
+      economyTouched ||
+      (syncedEconomy.netWorthHistory?.length || 0) < 2
+    ) {
+      const trackedClockEco = recordNetWorthSnapshot(state, syncedEconomy, {
+        prevEconomy: phone.economy,
+        phone,
+        eventNote:
+          soldOutClockRes.soldOutEvents.length > 0
+            ? `Cháy hàng BST "${soldOutClockRes.soldOutEvents[0].ventureName}"`
+            : flagshipClockRevenueUsd > 0
+              ? 'Doanh thu chuỗi cửa hàng Flagship'
+              : undefined,
+      });
+      if (trackedClockEco !== syncedEconomy) {
+        syncedEconomy = trackedClockEco;
+        economyTouched = true;
+      }
+    }
   }
 
   const nextTrendingVideos = achievementsChanged
@@ -2073,6 +2173,10 @@ export function syncShowbizPhoneWithStoryClockAndState(
     phone.lastDailyRevenueDayKey !== curStamp.dayKey ||
     phone.lastThreadsScannedDayKey !== curStamp.dayKey;
 
+  const auditedFollowersPhone = syncCelebrityFollowersWithWorld(state, phone);
+  const celebrityFollowersChanged =
+    auditedFollowersPhone.celebrityFollowers !== phone.celebrityFollowers;
+
   // Nếu đồng hồ chưa tiến lên, chưa sang ngày mới và không có thay đổi nào -> return sớm
   if (
     !isFirstAnchor &&
@@ -2087,6 +2191,16 @@ export function syncShowbizPhoneWithStoryClockAndState(
     !latestTurnMentionsSocialOrReact &&
     !missingTodayDailyModules
   ) {
+    if (celebrityFollowersChanged) {
+      return {
+        nextPhone: auditedFollowersPhone,
+        changed: true,
+        dayRolledOver: false,
+        addedNewsCount: 0,
+        addedPostsCount: 0,
+        newNotifications: [] as ShowbizPhoneNotificationItem[],
+      };
+    }
     return {
       nextPhone: phone,
       changed: false,
@@ -2121,6 +2235,14 @@ export function syncShowbizPhoneWithStoryClockAndState(
     if (!alreadyHasDailyNews) {
       const dailyArticles: ShowbizNewsArticle[] = [];
       if (latestRel && (latestRel.billboardCurrentRank || (latestRel.spotifyStreams || 0) >= 50_000)) {
+        const relTracks = Array.isArray(latestRel.tracks) ? latestRel.tracks : [];
+        const focusTrack = relTracks.find((t) => Boolean(t.lyrics?.trim()));
+        const dailyLyricQuote = focusTrack
+          ? extractVerbatimLyricSnippet(focusTrack.lyrics, 0.25, 3)
+          : extractVerbatimLyricSnippet(latestRel.lyrics, 0.25, 3);
+        const focusTrackTag = focusTrack
+          ? ` (Track #${String(focusTrack.trackNumber).padStart(2, '0')} "${focusTrack.title}")`
+          : '';
         dailyArticles.push({
           id: dailyNewsId,
           headline: `Điểm tin ngày ${curStamp.dateStr}: "${latestRel.title}" của ${mcName} duy trì sức nóng tại ${regionMeta.shortLabel}`,
@@ -2134,12 +2256,16 @@ export function syncShowbizPhoneWithStoryClockAndState(
           readMinutes: 2,
           bodyParagraphs: [
             `Cập nhật sáng ${curStamp.dateStr} (${curStamp.shortTime}): bảng xếp hạng âm nhạc tại ${regionMeta.shortLabel} ghi nhận sức trụ hạng ổn định của "${latestRel.title}" do ${mcName} phát hành.`,
-            activeContract
-              ? `Song song mảng âm nhạc, giới truyền thông cũng chú ý tới lịch trình hợp tác giữa ${mcName} và ${activeContract.partnerName} trong chiến dịch "${activeContract.roleTitle}".`
-              : `Nhiều playlist biên tập và diễn đàn người nghe tiếp tục đưa bản thu này vào danh sách gợi ý trong ngày.`,
+            dailyLyricQuote
+              ? `Trên các diễn đàn nghe nhạc, cụm ca từ nguyên văn${focusTrackTag}: "${dailyLyricQuote}" đang được cộng đồng trích lại dày đặc cùng nhiều phân tích về nhịp flow và cảm xúc bài hát.`
+              : activeContract
+                ? `Song song mảng âm nhạc, giới truyền thông cũng chú ý tới lịch trình hợp tác giữa ${mcName} và ${activeContract.partnerName} trong chiến dịch "${activeContract.roleTitle}".`
+                : `Nhiều playlist biên tập và diễn đàn người nghe tiếp tục đưa bản thu này vào danh sách gợi ý trong ngày.`,
           ],
           relatedCharacters: [mcName],
-          quoteHighlight: `Bản tin ${curStamp.dateStr}: "${latestRel.title}" giữ nhiệt tốt trên các nền tảng số.`,
+          quoteHighlight: dailyLyricQuote
+            ? `"${dailyLyricQuote}" — trích đoạn${focusTrackTag} đang được người nghe nhắc lại nhiều nhất sáng ${curStamp.dateStr}.`
+            : `Bản tin ${curStamp.dateStr}: "${latestRel.title}" giữ nhiệt tốt trên các nền tảng số.`,
           viewsCount: Math.max(24_000, Math.round((latestRel.spotifyDailyStreams || 40_000) * 0.35)),
           isBreaking: Boolean(latestRel.billboardCurrentRank && latestRel.billboardCurrentRank <= 20),
           createdAt: now,
@@ -2181,6 +2307,16 @@ export function syncShowbizPhoneWithStoryClockAndState(
     const dailyPostId = `sb_post_daily_${curStamp.dayKey}`;
     const alreadyHasDailyPost = nextPosts.some((p) => p.id === dailyPostId);
     if (!alreadyHasDailyPost) {
+      const postTracks = Array.isArray(latestRel?.tracks) ? latestRel.tracks : [];
+      const postFocusTrack = postTracks.find((t) => Boolean(t.lyrics?.trim()));
+      const postLyricSnippet = latestRel
+        ? postFocusTrack
+          ? extractVerbatimLyricSnippet(postFocusTrack.lyrics, 0.35, 3)
+          : extractVerbatimLyricSnippet(latestRel.lyrics, 0.35, 3)
+        : '';
+      const postTrackLabel = postFocusTrack
+        ? ` (Track #${String(postFocusTrack.trackNumber).padStart(2, '0')} "${postFocusTrack.title}")`
+        : '';
       const dailyPost: ShowbizPhonePost = {
         id: dailyPostId,
         authorId: `media_daily_${region}`,
@@ -2191,7 +2327,7 @@ export function syncShowbizPhoneWithStoryClockAndState(
         verified: true,
         isMc: false,
         content: latestRel
-          ? `📰 Điểm tin ngày mới (${curStamp.dateStr}): "${latestRel.title}" của ${mcName} vẫn giữ phong độ ổn định trên các BXH ${regionMeta.shortLabel}${latestRel.billboardCurrentRank ? ` (#${latestRel.billboardCurrentRank} Billboard)` : ''}. Bạn đang nghe bài nào hôm nay? 🎧`
+          ? `📰 Điểm tin ngày mới (${curStamp.dateStr}): "${latestRel.title}" của ${mcName} vẫn giữ phong độ ổn định trên các BXH ${regionMeta.shortLabel}${latestRel.billboardCurrentRank ? ` (#${latestRel.billboardCurrentRank} Billboard)` : ''}.${postLyricSnippet ? ` Cụm ca từ đang được share rần rần${postTrackLabel}: "${postLyricSnippet}" 🎧` : ' Bạn đang nghe bài nào hôm nay? 🎧'}`
           : `☀️ Điểm tin ngày mới (${curStamp.dateStr}) tại ${regionMeta.hubs[0] || regionMeta.shortLabel}: Lịch phát hành nhạc và sự kiện giải trí hôm nay đã chính thức lên sóng. #ShowbizDaily #${regionMeta.shortLabel.replace(/[^a-zA-Z0-9]+/g, '')}`,
         hashtags: ['ShowbizDaily', 'DailyUpdate'],
         likes: 4_200 + (curStamp.clockMinutes % 3_500),
@@ -2205,7 +2341,9 @@ export function syncShowbizPhoneWithStoryClockAndState(
             authorHandle: '@musicradar_feed',
             authorGroup: 'netizen',
             text: latestRel
-              ? `Sáng ${curStamp.dateStr} mở playlist vẫn thấy "${latestRel.title}" lên đề xuất đầu tiên luôn 🔥`
+              ? postLyricSnippet
+                ? `"${postLyricSnippet}" — sáng ${curStamp.dateStr} mở playlist nghe lại đoạn này${postTrackLabel} trong "${latestRel.title}" vẫn cuốn thực sự 🔥`
+                : `Sáng ${curStamp.dateStr} mở playlist vẫn thấy "${latestRel.title}" lên đề xuất đầu tiên luôn 🔥`
               : `Hóng loạt tin tức và dự án mới trong ngày ${curStamp.dateStr} quá!`,
             createdAt: now,
           },

@@ -8524,6 +8524,7 @@ export default function App() {
         curPhone.creatorStats !== rawNextPhone.creatorStats ||
         curPhone.manualStatsOverride !== rawNextPhone.manualStatsOverride ||
         curPhone.celebrityRelationships !== rawNextPhone.celebrityRelationships ||
+        curPhone.celebrityFollowers !== rawNextPhone.celebrityFollowers ||
         curPhone.lastCelebrityRelationshipDayKey !== rawNextPhone.lastCelebrityRelationshipDayKey ||
         curPhone.instagramTop100 !== rawNextPhone.instagramTop100 ||
         curPhone.beefs !== rawNextPhone.beefs ||

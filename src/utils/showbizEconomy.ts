@@ -1195,6 +1195,17 @@ export function computePrivateCompanyValuation(
   const ytSubs = phone.creatorStats?.youtubeSubscribers || 0;
   const fameEquity = Math.round(followers * 0.45 + listeners * 0.75 + ytSubs * 0.35);
 
+  // Flagship Stores global retail & luxury brand valuation
+  const flagshipStores = economy.flagshipStores || [];
+  const flagshipBrandVal = flagshipStores.reduce(
+    (s, st) => s + Math.max(0, Number(st.brandValuationUsd) || 0),
+    0,
+  );
+  const flagshipRevVal = flagshipStores.reduce(
+    (s, st) => s + Math.max(0, Number(st.totalRevenueUsd) || 0),
+    0,
+  );
+
   // Signed/completed contracts boost
   const signedVal = (economy.contracts || [])
     .filter((c) => c.status === 'active' || c.status === 'completed')
@@ -1206,6 +1217,8 @@ export function computePrivateCompanyValuation(
       musicCatalogVal +
       chartBrandPremium +
       fashionBrandMultiple +
+      flagshipBrandVal +
+      flagshipRevVal * 2.5 +
       fameEquity +
       signedVal * 1.5,
   );
@@ -1262,6 +1275,11 @@ export function checkCompanyIpoEligibility(
       (v.totalProfitUsd || 0) >= 250_000;
     if (isHit) {
       hitTitles.push(`Dự án/BST: ${v.name}`);
+    }
+  }
+  for (const st of economy.flagshipStores || []) {
+    if (st.level >= 2 || (st.totalRevenueUsd || 0) >= 500_000) {
+      hitTitles.push(`Flagship ${st.cityLabel} (Cấp ${st.level})`);
     }
   }
 
@@ -6082,9 +6100,11 @@ export function computeShowbizNetWorthSummary(economy: ShowbizEconomyState): {
   portfolioPnlUsd: number;
   businessEquityUsd: number;
   founderEquityValueUsd: number;
+  flagshipValueUsd: number;
   realEstateValueUsd: number;
   garageValueUsd: number;
   equipmentValueUsd: number;
+  wardrobeValueUsd: number;
   personalAssetsValueUsd: number;
   totalNetWorthUsd: number;
 } {
@@ -6114,6 +6134,12 @@ export function computeShowbizNetWorthSummary(economy: ShowbizEconomyState): {
         )
       : 0;
 
+  const flagshipValueUsd = Number(
+    (economy.flagshipStores || [])
+      .reduce((sum, st) => sum + Math.max(0, Number(st.brandValuationUsd) || 0), 0)
+      .toFixed(2),
+  );
+
   const realEstateValueUsd = Number(
     (economy.realEstate || [])
       .reduce((sum, item) => sum + (Number(item.estimatedValueUsd) || 0), 0)
@@ -6129,8 +6155,18 @@ export function computeShowbizNetWorthSummary(economy: ShowbizEconomyState): {
       .reduce((sum, item) => sum + (Number(item.estimatedValueUsd) || 0), 0)
       .toFixed(2),
   );
+  const wardrobeValueUsd = Number(
+    (economy.wardrobe || [])
+      .reduce((sum, item) => sum + Math.max(0, Number(item.priceUsd) || 0), 0)
+      .toFixed(2),
+  );
   const personalAssetsValueUsd = Number(
-    (realEstateValueUsd + garageValueUsd + equipmentValueUsd).toFixed(2),
+    (
+      realEstateValueUsd +
+      garageValueUsd +
+      equipmentValueUsd +
+      wardrobeValueUsd
+    ).toFixed(2),
   );
 
   portfolioValueUsd = Number(portfolioValueUsd.toFixed(2));
@@ -6142,6 +6178,7 @@ export function computeShowbizNetWorthSummary(economy: ShowbizEconomyState): {
       portfolioValueUsd +
       businessEquityUsd +
       founderEquityValueUsd +
+      flagshipValueUsd +
       personalAssetsValueUsd
     ).toFixed(2),
   );
@@ -6153,9 +6190,11 @@ export function computeShowbizNetWorthSummary(economy: ShowbizEconomyState): {
     portfolioPnlUsd,
     businessEquityUsd: Number(businessEquityUsd.toFixed(2)),
     founderEquityValueUsd,
+    flagshipValueUsd,
     realEstateValueUsd,
     garageValueUsd,
     equipmentValueUsd,
+    wardrobeValueUsd,
     personalAssetsValueUsd,
     totalNetWorthUsd,
   };

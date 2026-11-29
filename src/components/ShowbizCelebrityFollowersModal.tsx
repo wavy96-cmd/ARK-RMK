@@ -93,7 +93,7 @@ export const ShowbizCelebrityFollowersModal: React.FC<
                 Sao & Idol đang theo dõi bạn
               </h3>
               <p className="text-[11px] text-slate-400 truncate">
-                {followers.length} người nổi tiếng · Tăng tự nhiên theo danh tiếng & sản phẩm
+                {followers.length} người nổi tiếng · Chỉ ghi nhận theo tương tác thật trong truyện
               </p>
             </div>
           </div>
@@ -174,7 +174,7 @@ export const ShowbizCelebrityFollowersModal: React.FC<
                 Chưa có người nổi tiếng nào theo dõi ở mục này
               </p>
               <p className="text-[11px] text-slate-400 leading-relaxed">
-                Idol K-Pop và sao quốc tế sẽ tự nhiên bấm theo dõi khi bạn ra mắt nhạc viral, leo BXH, mở bán BST thời trang hoặc tương tác trực tiếp trong mạch truyện.
+                Idol K-Pop giữ nguyên tắc 0 Following ngoài đời (chỉ theo dõi khi có collab phát hành chung hoặc quan hệ thân thiết / hẹn hò bí mật trực tiếp trong truyện). Nghệ sĩ US-UK &amp; Producer/DJ chỉ bấm follow sau khi làm việc, thu âm, ngồi Front Row hoặc tương tác trực tiếp cùng bạn.
               </p>
             </div>
           ) : (
