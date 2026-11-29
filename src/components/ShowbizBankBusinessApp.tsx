@@ -28,6 +28,7 @@ import {
   Mic,
   Package,
   PackagePlus,
+  Pencil,
   Plus,
   Radio,
   ReceiptText,
@@ -97,6 +98,7 @@ import {
   computeWavQualityFromStages,
   createShowbizStudioWavFile,
   deleteShowbizStudioWavFile,
+  deleteShowbizVentureProductItem,
   estimateFashionVentureWithAi,
   exitShowbizBusinessVenture,
   FASHION_EDITION_TIER_LABELS,
@@ -125,6 +127,8 @@ import {
   updateShowbizAssetImage,
   updateShowbizBusinessVenture,
   updateShowbizStudioWavFile,
+  updateShowbizVentureProductItem,
+  type ShowbizVentureProductEditPatch,
 } from '../utils/showbizEconomy';
 import {
   DEFAULT_FASHION_MAX_SLOTS,
@@ -472,6 +476,10 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
   const [editingVentureId, setEditingVentureId] = useState<string | null>(null);
   const [editingStudioTab, setEditingStudioTab] = useState<VentureStudioTab>('quick');
   const [cloneSeed, setCloneSeed] = useState<{
+    ventureId: string;
+    item: ShowbizVentureProductItem;
+  } | null>(null);
+  const [editSeed, setEditSeed] = useState<{
     ventureId: string;
     item: ShowbizVentureProductItem;
   } | null>(null);
@@ -869,6 +877,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
       );
       return;
     }
+    setEditSeed(null);
     setCloneSeed({ ventureId: venture.id, item });
     setEditingVentureId(venture.id);
     setEditingStudioTab('custom');
@@ -877,6 +886,82 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
       `Đã mở khung nhân bản phối màu mới từ "${item.name}" — chọn màu sắc & phân hạng Core/Limited để thêm vào ${venture.name}.`,
       'info',
     );
+  };
+
+  const handleOpenEditProduct = (
+    venture: ShowbizBusinessVenture,
+    item: ShowbizVentureProductItem,
+  ) => {
+    setRestockTarget(null);
+    setCloneSeed(null);
+    setEditSeed({ ventureId: venture.id, item });
+    setEditingVentureId(venture.id);
+    setEditingStudioTab('custom');
+    handleJumpToVenture(venture.id);
+    window.setTimeout(() => {
+      document
+        .getElementById(`venture-studio-drawer-${venture.id}`)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 80);
+  };
+
+  const handleUpdateStudioItem = (
+    venture: ShowbizBusinessVenture,
+    itemId: string,
+    patch: ShowbizVentureProductEditPatch,
+  ): boolean => {
+    const res = updateShowbizVentureProductItem(economy, {
+      ventureId: venture.id,
+      itemId,
+      patch,
+    });
+    if (!res.ok) {
+      onShowBanner?.(res.error, 'err');
+      return false;
+    }
+    onUpdateEconomy(() => res.nextEconomy);
+    setEditSeed(null);
+    setEditingVentureId(null);
+    const flagshipSyncNote =
+      res.isCoreGr && res.ownedFlagshipCount > 0
+        ? ` & ${res.ownedFlagshipCount} cửa hàng Flagship`
+        : '';
+    onShowBanner?.(
+      `Đã lưu thay đổi "${res.updatedItem.name}" (${formatUsd(res.updatedItem.unitPriceUsd)}) — đồng bộ tức thì vào BST, Shop${flagshipSyncNote}!`,
+      'info',
+    );
+    return true;
+  };
+
+  const handleDeleteStudioItem = (
+    venture: ShowbizBusinessVenture,
+    itemId: string,
+  ): boolean => {
+    const res = deleteShowbizVentureProductItem(economy, {
+      ventureId: venture.id,
+      itemId,
+    });
+    if (!res.ok) {
+      onShowBanner?.(res.error, 'err');
+      return false;
+    }
+    onUpdateEconomy(() => res.nextEconomy);
+    setEditSeed(null);
+    setEditingVentureId(null);
+    if (selectedQuickProductKey === `${venture.id}:${itemId}`) {
+      setSelectedQuickProductKey(null);
+    }
+    if (restockTarget?.ventureId === venture.id && restockTarget?.itemId === itemId) {
+      setRestockTarget(null);
+    }
+    if (expandedReviewItemId === itemId) {
+      setExpandedReviewItemId(null);
+    }
+    onShowBanner?.(
+      `Đã xóa mẫu "${res.deletedItem.name}" khỏi ${venture.name}, Shop và danh sách sản phẩm.`,
+      'info',
+    );
+    return true;
   };
 
   const handlePromoteSingleProductToMxh = (
@@ -5115,13 +5200,22 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                   const isSelected = selectedQuickProductKey === entry.key;
                   const tier = entry.item.editionTier || 'gr';
                   return (
-                    <button
+                    <div
                       key={entry.key}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       onClick={() =>
                         setSelectedQuickProductKey((cur) => (cur === entry.key ? null : entry.key))
                       }
-                      className={`flex w-[176px] shrink-0 flex-col gap-1.5 rounded-xl p-2 text-left transition ring-1 ring-inset ${
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setSelectedQuickProductKey((cur) =>
+                            cur === entry.key ? null : entry.key,
+                          );
+                        }
+                      }}
+                      className={`flex w-[184px] shrink-0 cursor-pointer flex-col gap-1.5 rounded-xl p-2 text-left transition ring-1 ring-inset ${
                         isSelected
                           ? 'bg-sky-500/18 ring-sky-400/60'
                           : 'bg-[#121d33] ring-white/[0.07] hover:bg-[#172540]'
@@ -5142,8 +5236,22 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                           )}
                         </div>
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-[10.5px] font-bold text-slate-100">
-                            {entry.item.name}
+                          <div className="flex items-start justify-between gap-1">
+                            <div className="truncate text-[10.5px] font-bold text-slate-100">
+                              {entry.item.name}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenEditProduct(entry.venture, entry.item);
+                              }}
+                              title={`Sửa mẫu ${entry.item.name}`}
+                              className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded-md bg-white/[0.08] px-1.5 text-[9px] font-bold text-slate-200 ring-1 ring-inset ring-white/15 hover:bg-sky-500/25 hover:text-sky-100 hover:ring-sky-400/40"
+                            >
+                              <Pencil className="h-2.5 w-2.5 shrink-0" />
+                              <span>Sửa</span>
+                            </button>
                           </div>
                           <div className="truncate text-[9px] text-slate-400">
                             {entry.venture.dropCode ? `[${entry.venture.dropCode}] ` : ''}
@@ -5177,7 +5285,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                           {formatUsd(entry.item.unitPriceUsd)}
                         </span>
                       </div>
-                    </button>
+                    </div>
                   );
                 })}
               </div>
@@ -5197,7 +5305,20 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                       Đi tới {activeSelectedQuickProduct.venture.dropCode || activeSelectedQuickProduct.venture.name} →
                     </button>
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleOpenEditProduct(
+                          activeSelectedQuickProduct.venture,
+                          activeSelectedQuickProduct.item,
+                        )
+                      }
+                      className="inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-lg bg-white/[0.08] px-2 text-[10.5px] font-bold text-slate-100 ring-1 ring-inset ring-white/20 hover:bg-sky-500/22 hover:text-sky-100 hover:ring-sky-400/45"
+                    >
+                      <Pencil className="h-3.5 w-3.5 shrink-0" />
+                      <span>Sửa mẫu</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() =>
@@ -5245,7 +5366,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                           activeSelectedQuickProduct.item,
                         )
                       }
-                      className="inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-lg bg-emerald-500/20 px-2 text-[10.5px] font-bold text-emerald-100 ring-1 ring-inset ring-emerald-400/45 hover:bg-emerald-500/30"
+                      className="col-span-2 inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-lg bg-emerald-500/20 px-2 text-[10.5px] font-bold text-emerald-100 ring-1 ring-inset ring-emerald-400/45 hover:bg-emerald-500/30 sm:col-span-1"
                     >
                       <Shirt className="h-3.5 w-3.5 shrink-0" />
                       <span>Diện ngay trong truyện</span>
@@ -5719,7 +5840,8 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                               type="button"
                               onClick={() => {
                                 setCloneSeed(null);
-                                if (isEditingThis && editingStudioTab === 'quick') {
+                                setEditSeed(null);
+                                if (isEditingThis && editingStudioTab === 'quick' && !editSeed) {
                                   setEditingVentureId(null);
                                 } else {
                                   setEditingVentureId(v.id);
@@ -5729,7 +5851,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                               className={`inline-flex min-h-[28px] items-center gap-1 rounded-lg px-2 text-[10.5px] font-bold ring-1 ring-inset transition ${
                                 cap.isHardCapped
                                   ? 'bg-slate-800/80 text-slate-400 ring-white/10'
-                                  : isEditingThis && editingStudioTab === 'quick'
+                                  : isEditingThis && editingStudioTab === 'quick' && !editSeed
                                     ? 'bg-sky-500/30 text-sky-50 ring-sky-400/50'
                                     : 'bg-sky-500/16 text-sky-200 ring-sky-400/30 hover:bg-sky-500/26'
                               }`}
@@ -5745,7 +5867,8 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                               type="button"
                               onClick={() => {
                                 setCloneSeed(null);
-                                if (isEditingThis && editingStudioTab === 'custom') {
+                                setEditSeed(null);
+                                if (isEditingThis && editingStudioTab === 'custom' && !editSeed) {
                                   setEditingVentureId(null);
                                 } else {
                                   setEditingVentureId(v.id);
@@ -5755,7 +5878,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                               className={`inline-flex min-h-[28px] items-center gap-1 rounded-lg px-2 text-[10.5px] font-bold ring-1 ring-inset transition ${
                                 cap.isHardCapped
                                   ? 'bg-slate-800/80 text-slate-400 ring-white/10'
-                                  : isEditingThis && editingStudioTab === 'custom'
+                                  : isEditingThis && editingStudioTab === 'custom' && !editSeed
                                     ? 'bg-amber-500/30 text-amber-50 ring-amber-400/55'
                                     : 'bg-amber-500/16 text-amber-200 ring-amber-400/35 hover:bg-amber-500/26'
                               }`}
@@ -5952,6 +6075,19 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                                     <div className="flex flex-wrap items-center gap-1 border-t border-white/[0.05] pt-1.5">
                                       <button
                                         type="button"
+                                        onClick={() => handleOpenEditProduct(v, it)}
+                                        className={`inline-flex min-h-[24px] items-center gap-1 rounded-md px-1.5 text-[9.5px] font-bold ring-1 ring-inset transition ${
+                                          editSeed?.ventureId === v.id && editSeed.item.id === it.id
+                                            ? 'bg-sky-500/30 text-sky-50 ring-sky-400/60'
+                                            : 'bg-white/[0.08] text-slate-100 ring-white/15 hover:bg-sky-500/22 hover:text-sky-100 hover:ring-sky-400/40'
+                                        }`}
+                                        title="Sửa thông tin, phối màu, giá bán hoặc xóa mẫu này"
+                                      >
+                                        <Pencil className="h-2.5 w-2.5 shrink-0" />
+                                        <span>Sửa</span>
+                                      </button>
+                                      <button
+                                        type="button"
                                         onClick={() => handleOpenRestock(v, it)}
                                         className="inline-flex min-h-[24px] items-center gap-1 rounded-md bg-indigo-500/16 px-1.5 text-[9.5px] font-bold text-indigo-100 ring-1 ring-inset ring-indigo-400/35 hover:bg-indigo-500/28"
                                         title="Nhập thêm kho (Restock hàng loạt không cần tạo lại mẫu)"
@@ -6015,34 +6151,40 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                     </p>
                   )}
 
-                  {/* Inline Fashion Product Studio Drawer (Quick Add + Custom Design + Expert Review) */}
+                  {/* Inline Fashion Product Studio Drawer (Quick Add + Custom Design + Edit + Expert Review) */}
                   {isEditingThis && !isExited && (
-                    <ShowbizVentureFashionStudio
-                      key={`${v.id}_${editingStudioTab}_${cloneSeed?.ventureId === v.id ? cloneSeed.item.id : 'fresh'}`}
-                      state={state}
-                      phone={phone}
-                      venture={v}
-                      mcName={mc.name || 'Wavy'}
-                      companyName={economy.companyName}
-                      accountBalanceUsd={ventureAccountBalance}
-                      storyDateLabel={getStoryClockStamp(state.memory?.storyClock).dateLabel}
-                      initialTab={editingStudioTab}
-                      cloneSeedItem={cloneSeed?.ventureId === v.id ? cloneSeed.item : null}
-                      hasMxhPublisher={Boolean(onPublishShowcasePost)}
-                      onChangeCoverImage={() => {
-                        pendingExistingUploadRef.current = {
-                          kind: 'venture_cover',
-                          ventureId: v.id,
-                        };
-                        existingItemImgInputRef.current?.click();
-                      }}
-                      onClose={() => {
-                        setEditingVentureId(null);
-                        setCloneSeed(null);
-                      }}
-                      onCommitItem={(payload) => handleCommitStudioItem(v, payload)}
-                      onShowBanner={onShowBanner}
-                    />
+                    <div id={`venture-studio-drawer-${v.id}`}>
+                      <ShowbizVentureFashionStudio
+                        key={`${v.id}_${editingStudioTab}_${cloneSeed?.ventureId === v.id ? cloneSeed.item.id : 'fresh'}_${editSeed?.ventureId === v.id ? editSeed.item.id : 'noedit'}`}
+                        state={state}
+                        phone={phone}
+                        venture={v}
+                        mcName={mc.name || 'Wavy'}
+                        companyName={economy.companyName}
+                        accountBalanceUsd={ventureAccountBalance}
+                        storyDateLabel={getStoryClockStamp(state.memory?.storyClock).dateLabel}
+                        initialTab={editingStudioTab}
+                        cloneSeedItem={cloneSeed?.ventureId === v.id ? cloneSeed.item : null}
+                        editSeedItem={editSeed?.ventureId === v.id ? editSeed.item : null}
+                        hasMxhPublisher={Boolean(onPublishShowcasePost)}
+                        onChangeCoverImage={() => {
+                          pendingExistingUploadRef.current = {
+                            kind: 'venture_cover',
+                            ventureId: v.id,
+                          };
+                          existingItemImgInputRef.current?.click();
+                        }}
+                        onClose={() => {
+                          setEditingVentureId(null);
+                          setCloneSeed(null);
+                          setEditSeed(null);
+                        }}
+                        onCommitItem={(payload) => handleCommitStudioItem(v, payload)}
+                        onUpdateItem={(itemId, patch) => handleUpdateStudioItem(v, itemId, patch)}
+                        onDeleteItem={(itemId) => handleDeleteStudioItem(v, itemId)}
+                        onShowBanner={onShowBanner}
+                      />
+                    </div>
                   )}
 
                   {/* Venture Slot Action Bar */}
@@ -6082,7 +6224,8 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                             type="button"
                             onClick={() => {
                               setCloneSeed(null);
-                              if (isEditingThis && editingStudioTab === 'quick') {
+                              setEditSeed(null);
+                              if (isEditingThis && editingStudioTab === 'quick' && !editSeed) {
                                 setEditingVentureId(null);
                               } else {
                                 setEditingVentureId(v.id);
@@ -6098,7 +6241,8 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                             type="button"
                             onClick={() => {
                               setCloneSeed(null);
-                              if (isEditingThis && editingStudioTab === 'custom') {
+                              setEditSeed(null);
+                              if (isEditingThis && editingStudioTab === 'custom' && !editSeed) {
                                 setEditingVentureId(null);
                               } else {
                                 setEditingVentureId(v.id);

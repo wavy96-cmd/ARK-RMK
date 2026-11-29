@@ -5849,6 +5849,204 @@ export function restockShowbizVentureProductItem(
   };
 }
 
+export interface ShowbizVentureProductEditPatch {
+  name: string;
+  productType?: ShowbizFashionProductType;
+  subStyle?: string;
+  material?: string;
+  colorPattern?: string;
+  styleVibe?: string;
+  editionTier?: ShowbizFashionEditionTier;
+  unitPriceUsd?: number;
+  keyDetails?: string;
+  conceptNote?: string;
+  imageData?: string;
+  thumbData?: string;
+  fashionHouseId?: string;
+  fashionHouseName?: string;
+}
+
+/**
+ * Chỉnh sửa thông tin mẫu sản phẩm đã tạo (tên, phom dáng, chất liệu, phối màu, phân hạng Core/Limited,
+ * giá bán lẻ, mô tả, ảnh) và đồng bộ ngay lập tức vào BST, thanh chọn nhanh, Shop và chuỗi Cửa hàng Flagship.
+ */
+export function updateShowbizVentureProductItem(
+  economy: ShowbizEconomyState,
+  params: {
+    ventureId: string;
+    itemId: string;
+    patch: ShowbizVentureProductEditPatch;
+  },
+):
+  | {
+      ok: true;
+      nextEconomy: ShowbizEconomyState;
+      updatedVenture: ShowbizBusinessVenture;
+      updatedItem: ShowbizVentureProductItem;
+      isCoreGr: boolean;
+      ownedFlagshipCount: number;
+    }
+  | { ok: false; error: string } {
+  const vIdx = economy.ventures.findIndex((v) => v.id === params.ventureId);
+  if (vIdx < 0) return { ok: false, error: 'Không tìm thấy dự án chứa mẫu sản phẩm cần sửa.' };
+  const venture = economy.ventures[vIdx];
+  if (venture.status === 'exited') {
+    return { ok: false, error: 'Dự án đã thoái vốn, không thể chỉnh sửa mẫu sản phẩm.' };
+  }
+
+  const items = Array.isArray(venture.items) ? venture.items : [];
+  const iIdx = items.findIndex((it) => it.id === params.itemId);
+  if (iIdx < 0) return { ok: false, error: 'Không tìm thấy mẫu sản phẩm cần chỉnh sửa.' };
+  const existing = items[iIdx];
+
+  const cleanName = (params.patch.name || '').trim().slice(0, 90);
+  if (!cleanName) {
+    return { ok: false, error: 'Tên sản phẩm không được để trống.' };
+  }
+
+  const nextPrice = Number(
+    Math.max(1, Number(params.patch.unitPriceUsd ?? existing.unitPriceUsd) || 1).toFixed(2),
+  );
+  const nextProductType: ShowbizFashionProductType =
+    params.patch.productType || existing.productType;
+  const nextSubStyle = (params.patch.subStyle ?? existing.subStyle ?? '').trim() || undefined;
+  const nextMaterial = (params.patch.material ?? existing.material ?? '').trim() || undefined;
+  const nextColorPattern =
+    (params.patch.colorPattern ?? existing.colorPattern ?? '').trim() || undefined;
+  const nextStyleVibe = (params.patch.styleVibe ?? existing.styleVibe ?? '').trim() || undefined;
+  const nextEditionTier: ShowbizFashionEditionTier =
+    params.patch.editionTier || existing.editionTier || 'gr';
+  const nextConceptNote =
+    (params.patch.conceptNote ?? existing.conceptNote ?? '').trim() || undefined;
+  const nextKeyDetails =
+    (params.patch.keyDetails ?? existing.imageMeta?.keyDetails ?? '').trim() || undefined;
+
+  const resolvedHouse = resolveFashionHouseTarget(
+    economy,
+    params.patch.fashionHouseId || existing.fashionHouseId || venture.fashionHouseId,
+    params.patch.fashionHouseName || existing.fashionHouseName || venture.fashionHouseName,
+  );
+
+  const nextImageData =
+    params.patch.imageData !== undefined ? params.patch.imageData || undefined : existing.imageData;
+  const nextThumbData =
+    params.patch.thumbData !== undefined ? params.patch.thumbData || undefined : existing.thumbData;
+
+  const styleOrMatSummary = [nextMaterial, nextStyleVibe].filter(Boolean).join(' · ');
+  const updatedItem: ShowbizVentureProductItem = {
+    ...existing,
+    name: cleanName,
+    productType: nextProductType,
+    subStyle: nextSubStyle,
+    material: nextMaterial,
+    colorPattern: nextColorPattern,
+    styleVibe: nextStyleVibe,
+    editionTier: nextEditionTier,
+    unitPriceUsd: nextPrice,
+    conceptNote: nextConceptNote,
+    fashionHouseId: resolvedHouse.brandId,
+    fashionHouseName: resolvedHouse.brandName,
+    imageData: nextImageData,
+    thumbData: nextThumbData,
+    imageMeta: {
+      ...(existing.imageMeta || {}),
+      objectType: `${SHOWBIZ_FASHION_LINE_LABELS[nextProductType]}${nextSubStyle ? ` (${nextSubStyle})` : ''}`,
+      colors: nextColorPattern,
+      styleOrMaterial: styleOrMatSummary || undefined,
+      keyDetails: nextKeyDetails,
+      caption: nextConceptNote,
+    },
+  };
+
+  const now = Date.now();
+  const nextItems = items.map((it, idx) => (idx === iIdx ? updatedItem : it));
+  const updatedVenture: ShowbizBusinessVenture = {
+    ...venture,
+    items: nextItems,
+    lastStoryImpact: `✏️ Cập nhật mẫu "${updatedItem.name}" (${FASHION_EDITION_TIER_LABELS[nextEditionTier]} · giá ${formatUsd(nextPrice)}${nextColorPattern ? ` · ${nextColorPattern}` : ''}).`,
+    updatedAt: now,
+  };
+
+  const nextVentures = [...economy.ventures];
+  nextVentures[vIdx] = updatedVenture;
+  const nextPublishedShop = mergePublishedFashionShopProducts(economy, nextVentures);
+  const ownedFlagshipCount = (economy.flagshipStores || []).length;
+
+  return {
+    ok: true,
+    updatedVenture,
+    updatedItem,
+    isCoreGr: nextEditionTier === 'gr',
+    ownedFlagshipCount,
+    nextEconomy: {
+      ...economy,
+      ventures: nextVentures,
+      publishedFashionShopProducts: nextPublishedShop,
+    },
+  };
+}
+
+/**
+ * Xóa một mẫu sản phẩm khỏi BST/Dự án và gỡ đồng bộ khỏi danh mục Shop & Cửa hàng Flagship.
+ */
+export function deleteShowbizVentureProductItem(
+  economy: ShowbizEconomyState,
+  params: {
+    ventureId: string;
+    itemId: string;
+  },
+):
+  | {
+      ok: true;
+      nextEconomy: ShowbizEconomyState;
+      updatedVenture: ShowbizBusinessVenture;
+      deletedItem: ShowbizVentureProductItem;
+    }
+  | { ok: false; error: string } {
+  const vIdx = economy.ventures.findIndex((v) => v.id === params.ventureId);
+  if (vIdx < 0) return { ok: false, error: 'Không tìm thấy dự án chứa mẫu sản phẩm cần xóa.' };
+  const venture = economy.ventures[vIdx];
+  if (venture.status === 'exited') {
+    return { ok: false, error: 'Dự án đã thoái vốn, không thể xóa mẫu sản phẩm.' };
+  }
+
+  const items = Array.isArray(venture.items) ? venture.items : [];
+  const target = items.find((it) => it.id === params.itemId);
+  if (!target) return { ok: false, error: 'Không tìm thấy mẫu sản phẩm cần xóa.' };
+
+  const now = Date.now();
+  const nextItems = items.filter((it) => it.id !== params.itemId);
+  const updatedVenture: ShowbizBusinessVenture = {
+    ...venture,
+    items: nextItems,
+    lastStoryImpact: `🗑️ Đã gỡ mẫu "${target.name}" khỏi dự án "${venture.name}".`,
+    updatedAt: now,
+  };
+
+  const nextVentures = [...economy.ventures];
+  nextVentures[vIdx] = updatedVenture;
+
+  // Lọc sạch bản ghi tương ứng khỏi publishedFashionShopProducts trước khi merge lại
+  const prunedEconomy: ShowbizEconomyState = {
+    ...economy,
+    publishedFashionShopProducts: (economy.publishedFashionShopProducts || []).filter(
+      (p) => !(p.ventureId === params.ventureId && p.ventureItemId === params.itemId),
+    ),
+  };
+  const nextPublishedShop = mergePublishedFashionShopProducts(prunedEconomy, nextVentures);
+
+  return {
+    ok: true,
+    updatedVenture,
+    deletedItem: target,
+    nextEconomy: {
+      ...prunedEconomy,
+      ventures: nextVentures,
+      publishedFashionShopProducts: nextPublishedShop,
+    },
+  };
+}
+
 function settleSingleVentureInternal(
   state: ArkState,
   phone: ShowbizPhoneState,
