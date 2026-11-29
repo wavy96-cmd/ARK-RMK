@@ -6318,6 +6318,18 @@ export function normalizeShowbizPhoneState(raw: unknown): ShowbizPhoneState {
               ...(typeof v.fashionHouseName === 'string' && v.fashionHouseName.trim()
                 ? { fashionHouseName: v.fashionHouseName.trim().slice(0, 72) }
                 : {}),
+              ...(Array.isArray(v.linkedVentureIds)
+                ? (() => {
+                    const cleanLinked = Array.from(
+                      new Set(
+                        v.linkedVentureIds
+                          .filter((id): id is string => typeof id === 'string' && Boolean(id.trim()))
+                          .map((id) => id.trim().slice(0, 64)),
+                      ),
+                    ).slice(0, 8);
+                    return cleanLinked.length > 0 ? { linkedVentureIds: cleanLinked } : {};
+                  })()
+                : {}),
               ...(v.isCollection === true ? { isCollection: true } : {}),
               ...(v.soldOut === true ? { soldOut: true } : {}),
               ...(typeof v.soldOutAt === 'number' && Number.isFinite(v.soldOutAt)

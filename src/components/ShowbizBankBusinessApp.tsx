@@ -12,6 +12,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
   CreditCard,
   Disc3,
   FileAudio,
@@ -20,6 +21,7 @@ import {
   Home,
   ImagePlus,
   Landmark,
+  Link2,
   Loader2,
   Lock,
   Mic,
@@ -114,6 +116,7 @@ import {
   sellShowbizRealEstate,
   sellShowbizStudioEquipment,
   settleShowbizBusinessCycle,
+  toggleLinkedShowbizVentures,
   toggleStudioEquipmentEquipped,
   transferBetweenShowbizAccounts,
   updateShowbizAssetImage,
@@ -123,7 +126,9 @@ import {
 import {
   DEFAULT_FASHION_MAX_SLOTS,
   DEFAULT_FASHION_MAX_UNITS_CAP,
+  buildProductWearInStoryPrompt,
   buildSingleProductStoryPrompt,
+  getLinkedVentures,
   getVentureCapacityInfo,
 } from '../utils/showbizFashionStudio';
 import {
@@ -142,6 +147,8 @@ import {
 import { ShowbizWardrobeAndShopView } from './ShowbizWardrobeAndShopView';
 import {
   REAL_FASHION_HOUSES,
+  buildPublishedShopProductFromVentureItem,
+  claimPublishedProductToWardrobe,
   makeMcOwnHouseId,
 } from '../utils/showbizWardrobeShop';
 
@@ -433,11 +440,20 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
   const [ventureMetaColors, setVentureMetaColors] = useState('');
   const [ventureMetaStyle, setVentureMetaStyle] = useState('');
   const [ventureMetaDetails, setVentureMetaDetails] = useState('');
+  const [ventureLinkedIds, setVentureLinkedIds] = useState<string[]>([]);
 
   // Inline fashion product studio (Quick catalog + Custom design + Expert review) per active venture
   const [editingVentureId, setEditingVentureId] = useState<string | null>(null);
   const [editingStudioTab, setEditingStudioTab] = useState<VentureStudioTab>('quick');
+  const [cloneSeed, setCloneSeed] = useState<{
+    ventureId: string;
+    item: ShowbizVentureProductItem;
+  } | null>(null);
   const [expandedReviewItemId, setExpandedReviewItemId] = useState<string | null>(null);
+  const [selectedQuickProductKey, setSelectedQuickProductKey] = useState<string | null>(null);
+  const [highlightedVentureId, setHighlightedVentureId] = useState<string | null>(null);
+  const [linkPickerVentureId, setLinkPickerVentureId] = useState<string | null>(null);
+  const quickProductShelfScroll = useHorizontalDragScroll();
 
   const ventureCoverInputRef = useRef<HTMLInputElement | null>(null);
   const draftItemImgInputRef = useRef<HTMLInputElement | null>(null);
@@ -691,27 +707,45 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
       );
       return;
     }
+    const linkedPartners = getLinkedVentures(v, economy.ventures);
     const { nextPhone, storyBridgePrompt } = buildBatchCollectionLaunchBuzz(
       state,
       phone,
       v,
       mc.name || 'Wavy',
       mc.handle || '@artist',
+      linkedPartners,
     );
     const now = Date.now();
+    const linkedIdsSet = new Set(linkedPartners.map((lv) => lv.id));
     onUpdateEconomy((prev) => ({
       ...prev,
-      ventures: prev.ventures.map((item) =>
-        item.id === v.id
-          ? {
-              ...item,
-              isCollection: true,
-              launchedBatchAt: now,
-              lastStoryImpact: `🚀 Đã mở bán toàn bộ BST (${v.items?.length || 0} mẫu) đồng loạt lên MXH, Threads, X & Reddit!`,
-              updatedAt: now,
-            }
-          : item,
-      ),
+      ventures: prev.ventures.map((item) => {
+        if (item.id === v.id) {
+          return {
+            ...item,
+            isCollection: true,
+            launchedBatchAt: now,
+            ...(linkedPartners.length > 0
+              ? { aiDemandScore: Math.min(100, (item.aiDemandScore ?? 72) + 4) }
+              : {}),
+            lastStoryImpact:
+              linkedPartners.length > 0
+                ? `🚀 Mở bán toàn bộ BST (${v.items?.length || 0} mẫu) + Full Lookbook cùng ${linkedPartners.map((p) => p.name).join(', ')}!`
+                : `🚀 Đã mở bán toàn bộ BST (${v.items?.length || 0} mẫu) đồng loạt lên MXH, Threads, X & Reddit!`,
+            updatedAt: now,
+          };
+        }
+        if (linkedIdsSet.has(item.id)) {
+          return {
+            ...item,
+            aiDemandScore: Math.min(100, (item.aiDemandScore ?? 72) + 4),
+            lastStoryImpact: `🔗 Hưởng sóng Full Lookbook từ đợt mở bán "${v.name}" (+4 sức mua & tăng độ phủ thương hiệu).`,
+            updatedAt: now,
+          };
+        }
+        return item;
+      }),
     }));
     if (onUpdatePhone) {
       onUpdatePhone((prev) => ({
@@ -723,10 +757,203 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
       }));
     }
     onShowBanner?.(
-      `Đã mở bán toàn bộ BST "${v.name}" (${v.items.length} mẫu) — tạo sóng truyền thông đồng loạt trên MXH, Threads, X, Reddit & đẩy sang truyện chính!`,
+      linkedPartners.length > 0
+        ? `Đã mở bán toàn bộ BST "${v.name}" (${v.items.length} mẫu) kèm hiệu ứng Full Lookbook cùng ${linkedPartners.map((p) => p.name).join(', ')} — tăng độ phủ & chuyển đổi cho cả hai dự án!`
+        : `Đã mở bán toàn bộ BST "${v.name}" (${v.items.length} mẫu) — tạo sóng truyền thông đồng loạt trên MXH, Threads, X, Reddit & đẩy sang truyện chính!`,
       'info',
     );
     onBridgeToStory(storyBridgePrompt);
+  };
+
+  const myCreatedProducts = useMemo(() => {
+    const entries: Array<{
+      key: string;
+      venture: ShowbizBusinessVenture;
+      item: ShowbizVentureProductItem;
+      remainingQty: number;
+      isSoldOut: boolean;
+    }> = [];
+    for (const v of economy.ventures) {
+      if (v.status === 'exited' || !Array.isArray(v.items) || v.items.length === 0) continue;
+      for (const it of v.items) {
+        const remainingQty = Math.max(0, it.batchQty - it.soldQty);
+        entries.push({
+          key: `${v.id}::${it.id}`,
+          venture: v,
+          item: it,
+          remainingQty,
+          isSoldOut: Boolean(it.soldOut || remainingQty <= 0),
+        });
+      }
+    }
+    return entries;
+  }, [economy.ventures]);
+
+  const activeSelectedQuickProduct = useMemo(
+    () => myCreatedProducts.find((entry) => entry.key === selectedQuickProductKey) || null,
+    [myCreatedProducts, selectedQuickProductKey],
+  );
+
+  const handleJumpToVenture = (targetVentureId: string) => {
+    setHighlightedVentureId(targetVentureId);
+    const el = document.getElementById(`venture-card-${targetVentureId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    window.setTimeout(() => {
+      setHighlightedVentureId((cur) => (cur === targetVentureId ? null : cur));
+    }, 2200);
+  };
+
+  const handleToggleLinkedVenture = (ventureIdA: string, ventureIdB: string) => {
+    const res = toggleLinkedShowbizVentures(economy, ventureIdA, ventureIdB);
+    if (!res.ok) return;
+    onUpdateEconomy(() => res.nextEconomy);
+    setLinkPickerVentureId(null);
+    onShowBanner?.(
+      res.linked
+        ? `🔗 Đã liên kết Full Lookbook cùng "${res.partnerName}" — cả 2 BST cùng tăng +5 sức mua & +15% tỷ lệ chuyển đổi đơn!`
+        : `Đã gỡ liên kết BST "${res.partnerName}".`,
+      'info',
+    );
+  };
+
+  const handleCloneProductColorway = (
+    venture: ShowbizBusinessVenture,
+    item: ShowbizVentureProductItem,
+  ) => {
+    const cap = getVentureCapacityInfo(venture);
+    if (cap.isHardCapped) {
+      onShowBanner?.(
+        `Dự án "${venture.name}" đã chạm giới hạn (${cap.usedSlots}/${cap.maxSlots} mẫu · ${cap.usedUnits}/${cap.maxUnits} sp). Hãy mở BST mới hoặc nâng trần sản lượng.`,
+        'err',
+      );
+      return;
+    }
+    setCloneSeed({ ventureId: venture.id, item });
+    setEditingVentureId(venture.id);
+    setEditingStudioTab('custom');
+    handleJumpToVenture(venture.id);
+    onShowBanner?.(
+      `Đã mở khung nhân bản phối màu mới từ "${item.name}" — chọn màu sắc & phân hạng Core/Limited để thêm vào ${venture.name}.`,
+      'info',
+    );
+  };
+
+  const handlePromoteSingleProductToMxh = (
+    venture: ShowbizBusinessVenture,
+    item: ShowbizVentureProductItem,
+  ) => {
+    if (!onPublishShowcasePost) {
+      onShowBanner?.('Tính năng đăng MXH đang được kết nối.', 'err');
+      return;
+    }
+    const now = Date.now();
+    const stamp = getStoryClockStamp(state.memory?.storyClock);
+    const linkedPartners = getLinkedVentures(venture, economy.ventures);
+    const imageData = item.imageData || venture.coverImageData || '';
+    const imageThumb = item.thumbData || venture.coverThumbData || '';
+    const tierLabel = FASHION_EDITION_TIER_LABELS[item.editionTier || 'gr'];
+    const remain = Math.max(0, item.batchQty - item.soldQty);
+    const designBits = [
+      item.subStyle ? `Phom: ${item.subStyle}` : '',
+      item.material ? `Chất liệu: ${item.material}` : '',
+      item.colorPattern ? `Phối màu: ${item.colorPattern}` : '',
+      item.styleVibe ? `Vibe: ${item.styleVibe}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    const lookbookLine =
+      linkedPartners.length > 0
+        ? `🔗 Phối Full Lookbook đồng bộ cùng: ${linkedPartners
+            .map((lv) => `${lv.dropCode ? `[${lv.dropCode}] ` : ''}${lv.name}`)
+            .join(' + ')}`
+        : '';
+    const metaCaption = formatVisualImageMetaSummary(item.imageMeta);
+    const post: ShowbizPhonePost = {
+      id: `sb_post_promo_${item.id}_${now}`,
+      authorId: 'mc',
+      authorName: mc.name,
+      authorHandle: mc.handle,
+      authorRole: mc.role,
+      authorType: 'user',
+      verified: true,
+      authorAvatarData: mc.avatarData,
+      isMc: true,
+      content: [
+        `🔥 SPOTLIGHT [${tierLabel}] — ${item.name.toUpperCase()} (${venture.dropCode ? `${venture.dropCode} · ` : ''}${venture.name})`,
+        designBits,
+        lookbookLine,
+        item.conceptNote ? `“${item.conceptNote}”` : '',
+        `Giá bán lẻ: ${formatUsd(item.unitPriceUsd)} · ${remain > 0 ? `Đang lên kệ (còn ${remain.toLocaleString('en-US')}/${item.batchQty.toLocaleString('en-US')} sp)` : `ĐÃ CHÁY HÀNG ${item.batchQty.toLocaleString('en-US')} sp!`}`,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      ...(imageData ? { imageData, imageUpdatedAt: now } : {}),
+      ...(imageThumb ? { coverThumbData: imageThumb } : {}),
+      ...(metaCaption ? { imageCaption: metaCaption } : {}),
+      ...(item.imageMeta ? { imageMeta: item.imageMeta } : {}),
+      locationTag: `${item.fashionHouseName || venture.fashionHouseName || economy.companyName} Atelier`,
+      hashtags: [
+        venture.dropCode ? `#${venture.dropCode.replace(/[^a-zA-Z0-9]/g, '')}` : '#SpotlightDrop',
+        `#${(mc.name || 'Wavy').replace(/\s+/g, '')}`,
+        ...(linkedPartners.length > 0 ? ['#FullLookbook'] : ['#FashionDrop']),
+      ],
+      likes: linkedPartners.length > 0 ? 5_200 : 2_800,
+      shares: linkedPartners.length > 0 ? 960 : 480,
+      likedByMc: true,
+      sharedByMc: false,
+      comments: [],
+      createdAt: now,
+      storyClockMinutes: stamp.clockMinutes,
+      storyDateLabel: stamp.dateLabel,
+      storyDayKey: stamp.dayKey,
+    };
+    void onPublishShowcasePost(post);
+    if (linkedPartners.length > 0) {
+      const boostIds = new Set([venture.id, ...linkedPartners.map((p) => p.id)]);
+      onUpdateEconomy((prev) => ({
+        ...prev,
+        ventures: prev.ventures.map((vItem) =>
+          boostIds.has(vItem.id)
+            ? {
+                ...vItem,
+                aiDemandScore: Math.min(100, (vItem.aiDemandScore ?? 72) + 2),
+                updatedAt: now,
+              }
+            : vItem,
+        ),
+      }));
+    }
+    onShowBanner?.(
+      linkedPartners.length > 0
+        ? `Đã đăng bài MXH quảng bá riêng "${item.name}" kèm cộng hưởng Full Lookbook (+2 sức mua cho cả 2 BST)!`
+        : `Đã đăng bài MXH quảng bá riêng mẫu "${item.name}" (${tierLabel})!`,
+      'info',
+    );
+  };
+
+  const handleWearProductInStory = (
+    venture: ShowbizBusinessVenture,
+    item: ShowbizVentureProductItem,
+  ) => {
+    const linkedPartners = getLinkedVentures(venture, economy.ventures);
+    const pubProduct = buildPublishedShopProductFromVentureItem(economy, venture, item);
+    const claimed = claimPublishedProductToWardrobe(economy, pubProduct, { autoEquip: true });
+    onUpdateEconomy(() => claimed.nextEconomy);
+    onShowBanner?.(
+      `Đã trang bị "${item.name}" vào Tủ đồ của ${mc.name || 'Main'} và đẩy cảnh lên đồ sang truyện chính!`,
+      'info',
+    );
+    onBridgeToStory(
+      buildProductWearInStoryPrompt({
+        mcName: mc.name || 'Wavy',
+        companyName: economy.companyName,
+        venture,
+        item,
+        linkedVentures: linkedPartners,
+      }),
+    );
   };
 
   const handleTransfer = () => {
@@ -1001,6 +1228,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
       fashionLine: isFashionBuilderMode ? ventureFashionLine : undefined,
       fashionHouseId: resolvedLaunchHouseId,
       fashionHouseName: resolvedLaunchHouseName,
+      linkedVentureIds: ventureLinkedIds.length > 0 ? ventureLinkedIds : undefined,
       items: validItems,
       maxProductSlots: isFashionBuilderMode
         ? Math.max(validItems?.length || 1, Math.round(ventureMaxSlots || DEFAULT_FASHION_MAX_SLOTS))
@@ -1036,6 +1264,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
     setVentureMetaColors('');
     setVentureMetaStyle('');
     setVentureMetaDetails('');
+    setVentureLinkedIds([]);
     setVentureAiDemandScore(undefined);
     setVentureAiProjectionNote('');
     setVentureItems([createDefaultFashionDraftItem(ventureFashionLine, 0, mc.name || 'Wavy')]);
@@ -1043,7 +1272,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
     setDrawer('none');
     setInnerTab('ventures');
     onShowBanner?.(
-      `Đã khởi chạy ${res.venture.dropCode ? `[${res.venture.dropCode}] ` : ''}"${res.venture.name}" (Giải ngân ${formatUsd(res.venture.investedUsd)})${res.venture.fashionHouseName ? ` · Tự động niêm yết tại Shop ${res.venture.fashionHouseName}` : ''}.`,
+      `Đã khởi chạy ${res.venture.dropCode ? `[${res.venture.dropCode}] ` : ''}"${res.venture.name}" (Giải ngân ${formatUsd(res.venture.investedUsd)})${res.venture.fashionHouseName ? ` · Tự động niêm yết tại Shop ${res.venture.fashionHouseName}` : ''}${res.venture.linkedVentureIds?.length ? ' · Đã kích hoạt liên kết Full Lookbook!' : ''}.`,
       'info',
     );
   };
@@ -1097,6 +1326,9 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
       'info',
     );
 
+    const linkedPartners = getLinkedVentures(res.updatedVenture, res.nextEconomy.ventures);
+    setCloneSeed(null);
+
     if (params.publishToMxh && onPublishShowcasePost) {
       const now = Date.now();
       const stamp = getStoryClockStamp(state.memory?.storyClock);
@@ -1111,6 +1343,10 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
         .filter(Boolean)
         .join(' · ');
       const metaCaption = formatVisualImageMetaSummary(item.imageMeta);
+      const lookbookLine =
+        linkedPartners.length > 0
+          ? `🔗 Full Lookbook đồng bộ cùng: ${linkedPartners.map((lv) => `${lv.dropCode ? `[${lv.dropCode}] ` : ''}${lv.name}`).join(' + ')}`
+          : '';
       const post: ShowbizPhonePost = {
         id: `sb_post_item_${now}`,
         authorId: 'mc',
@@ -1124,6 +1360,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
         content: [
           `✨ RA MẮT MẪU ${item.origin === 'custom_design' ? 'TỰ THIẾT KẾ ĐỘC QUYỀN' : 'MỚI'} — ${item.name.toUpperCase()} (${res.updatedVenture.name})`,
           designBits,
+          lookbookLine,
           item.conceptNote ? `“${item.conceptNote}”` : '',
           `Giá bán lẻ: ${formatUsd(item.unitPriceUsd)} · Giới hạn ${item.batchQty.toLocaleString('en-US')} sản phẩm${item.expertReview ? ` · Hội đồng thẩm định ${item.expertReview.overallScore}/100 (Hạng ${item.expertReview.grade})` : ''}.`,
         ]
@@ -1139,10 +1376,11 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
             ? `#${res.updatedVenture.dropCode.replace(/[^a-zA-Z0-9]/g, '')}`
             : '#NewDrop',
           `#${(mc.name || 'Wavy').replace(/\s+/g, '')}`,
+          ...(linkedPartners.length > 0 ? ['#FullLookbook'] : []),
           item.origin === 'custom_design' ? '#CustomDesign' : '#FashionDrop',
         ],
-        likes: 1,
-        shares: 0,
+        likes: linkedPartners.length > 0 ? 4_600 : 1,
+        shares: linkedPartners.length > 0 ? 840 : 0,
         likedByMc: true,
         sharedByMc: false,
         comments: [],
@@ -1161,6 +1399,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
           companyName: economy.companyName,
           venture: res.updatedVenture,
           item,
+          linkedVentures: linkedPartners,
         }),
       );
     }
@@ -1206,6 +1445,13 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
       caption: `${venture.dropCode ? `[${venture.dropCode}] ` : ''}${venture.name}`,
     };
     const metaCaption = formatVisualImageMetaSummary(combinedMeta);
+    const linkedPartners = getLinkedVentures(venture, economy.ventures);
+    const lookbookLine =
+      linkedPartners.length > 0
+        ? `🔗 FULL LOOKBOOK ĐỒNG BỘ (Quần áo + Giày dép/Phụ kiện) liên kết cùng: ${linkedPartners
+            .map((lv) => `${lv.dropCode ? `[${lv.dropCode}] ` : ''}${lv.name}`)
+            .join(' + ')}`
+        : '';
     const post: ShowbizPhonePost = {
       id: `sb_post_bst_${now}`,
       authorId: 'mc',
@@ -1218,6 +1464,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
       isMc: true,
       content: [
         `🔥 CHÍNH THỨC RA MẮT ${venture.dropCode ? `[${venture.dropCode}] ` : ''}${venture.name.toUpperCase()} — ${economy.companyName}!`,
+        lookbookLine,
         itemLines || `Dự án ${getBusinessCategoryLabel(venture.category)} đã chính thức mở bán.`,
         snap.totalBatchQty > 0
           ? `Số lượng giới hạn ${snap.totalBatchQty.toLocaleString('en-US')} sản phẩm (đã chốt ${snap.totalSoldQty.toLocaleString('en-US')} đơn · ${snap.sellThroughPct}%). Anh em ấn tượng mẫu nào nhất?`
@@ -1233,10 +1480,11 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
       hashtags: [
         venture.dropCode ? `#${venture.dropCode.replace(/[^a-zA-Z0-9]/g, '')}` : '#NewDrop',
         `#${(mc.name || 'Wavy').replace(/\s+/g, '')}`,
+        ...(linkedPartners.length > 0 ? ['#FullLookbook'] : []),
         '#FashionDrop',
       ],
-      likes: 1,
-      shares: 0,
+      likes: linkedPartners.length > 0 ? 7_400 : 1,
+      shares: linkedPartners.length > 0 ? 1_450 : 0,
       likedByMc: true,
       sharedByMc: false,
       comments: [],
@@ -1246,8 +1494,25 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
       storyDayKey: stamp.dayKey,
     };
     void onPublishShowcasePost(post);
+    if (linkedPartners.length > 0) {
+      const boostIds = new Set([venture.id, ...linkedPartners.map((p) => p.id)]);
+      onUpdateEconomy((prev) => ({
+        ...prev,
+        ventures: prev.ventures.map((vItem) =>
+          boostIds.has(vItem.id)
+            ? {
+                ...vItem,
+                aiDemandScore: Math.min(100, (vItem.aiDemandScore ?? 72) + 3),
+                updatedAt: now,
+              }
+            : vItem,
+        ),
+      }));
+    }
     onShowBanner?.(
-      `Đã đăng bài giới thiệu "${venture.name}" kèm đầy đủ chi tiết thiết kế lên MXH — fan & NPC sẽ vào bình luận đúng mẫu sản phẩm!`,
+      linkedPartners.length > 0
+        ? `Đã đăng bài MXH Full Lookbook cho "${venture.name}" + ${linkedPartners.map((p) => p.name).join(', ')} (+3 sức mua & tăng độ phủ cho cả 2 dự án)!`
+        : `Đã đăng bài giới thiệu "${venture.name}" kèm đầy đủ chi tiết thiết kế lên MXH — fan & NPC sẽ vào bình luận đúng mẫu sản phẩm!`,
       'info',
     );
   };
@@ -1282,6 +1547,19 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
     const snap = computeVentureFinancialSnapshot(venture);
     const cap = getVentureCapacityInfo(venture);
     const visualSummary = formatVisualImageMetaSummary(venture.imageMeta);
+    const linkedPartners = getLinkedVentures(venture, economy.ventures);
+    const lookbookBlock =
+      linkedPartners.length > 0
+        ? `\n🔗 FULL LOOKBOOK ĐỒNG BỘ (Liên kết chéo giữa các BST): Phối nguyên cây cùng ${linkedPartners
+            .map((lv) => {
+              const sampleNames = (lv.items || [])
+                .slice(0, 2)
+                .map((x) => x.name)
+                .join(', ');
+              return `${lv.dropCode ? `[${lv.dropCode}] ` : ''}"${lv.name}"${sampleNames ? ` (${sampleNames})` : ''}`;
+            })
+            .join(' & ')} — tăng mạnh độ phủ thương hiệu và tỷ lệ chốt đơn cho cả hai dự án.`
+        : '';
     const itemsDetail =
       venture.items && venture.items.length > 0
         ? `\nDanh sách mẫu sản phẩm (${cap.usedSlots}/${cap.maxSlots} mẫu · ${cap.usedUnits.toLocaleString('en-US')}/${cap.maxUnits.toLocaleString('en-US')} sp):\n${venture.items
@@ -1297,7 +1575,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
             .join('\n')}`
         : '';
     onBridgeToStory(
-      `[Cập nhật từ Điện thoại Showbiz — Công ty & Dự án ${venture.dropCode ? `[${venture.dropCode}]` : ''}]\nDự án/BST "${venture.name}" (${getBusinessCategoryLabel(venture.category)}${venture.fashionLine ? ` — ${SHOWBIZ_FASHION_LINE_LABELS[venture.fashionLine]}` : ''}) thuộc ${venture.account === 'company' ? economy.companyName : mc.name}.${visualSummary ? `\nNhận diện thiết kế tổng thể: ${visualSummary}.` : ''}${itemsDetail}\nTài chính hiện tại: Định giá ${formatUsd(venture.valuationUsd)}, Doanh thu thực tế ${formatUsd(snap.actualGrossRevenueUsd)}${snap.projectedGrossRevenueUsd > 0 ? ` / Dự kiến ${formatUsd(snap.projectedGrossRevenueUsd)}` : ''}, Lãi/lỗ ròng ${formatUsd(venture.totalProfitUsd, { signed: true })}${snap.totalBatchQty > 0 ? `, Tiến độ bán ${snap.totalSoldQty}/${snap.totalBatchQty} sp (${snap.sellThroughPct}%)` : ''}.${venture.lastStoryImpact ? `\nGhi nhận gần nhất: ${venture.lastStoryImpact}.` : ''}\nHãy đưa sản phẩm/BST này vào mạch truyện hiện tại và để NPC/fan nhận xét đúng tên mẫu, chất liệu, kiểu dáng, màu sắc, điểm chuyên gia và chi tiết thiết kế.`,
+      `[Cập nhật từ Điện thoại Showbiz — Công ty & Dự án ${venture.dropCode ? `[${venture.dropCode}]` : ''}]\nDự án/BST "${venture.name}" (${getBusinessCategoryLabel(venture.category)}${venture.fashionLine ? ` — ${SHOWBIZ_FASHION_LINE_LABELS[venture.fashionLine]}` : ''}) thuộc ${venture.account === 'company' ? economy.companyName : mc.name}.${visualSummary ? `\nNhận diện thiết kế tổng thể: ${visualSummary}.` : ''}${lookbookBlock}${itemsDetail}\nTài chính hiện tại: Định giá ${formatUsd(venture.valuationUsd)}, Doanh thu thực tế ${formatUsd(snap.actualGrossRevenueUsd)}${snap.projectedGrossRevenueUsd > 0 ? ` / Dự kiến ${formatUsd(snap.projectedGrossRevenueUsd)}` : ''}, Lãi/lỗ ròng ${formatUsd(venture.totalProfitUsd, { signed: true })}${snap.totalBatchQty > 0 ? `, Tiến độ bán ${snap.totalSoldQty}/${snap.totalBatchQty} sp (${snap.sellThroughPct}%)` : ''}.${venture.lastStoryImpact ? `\nGhi nhận gần nhất: ${venture.lastStoryImpact}.` : ''}\nHãy đưa sản phẩm/BST này vào mạch truyện hiện tại và để NPC/fan nhận xét đúng tên mẫu, chất liệu, kiểu dáng, màu sắc, điểm chuyên gia và chi tiết thiết kế.`,
     );
   };
 
@@ -2738,6 +3016,50 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                     </optgroup>
                   </select>
                 </label>
+
+                {/* Cross-BST Full Lookbook Link Selector in Creation Form */}
+                {economy.ventures.some((ev) => ev.status === 'active') && (
+                  <div className="col-span-2 space-y-1.5 rounded-xl bg-[#0a101e] px-2.5 py-2 ring-1 ring-inset ring-sky-400/25">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-300">
+                        <Link2 className="h-3 w-3 shrink-0" />
+                        <span>Liên kết BST / Bộ phối đồ đồng bộ (Full Lookbook)</span>
+                      </span>
+                      <span className="text-[9.5px] text-emerald-300">+15% chuyển đổi đơn</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {economy.ventures
+                        .filter((ev) => ev.status === 'active')
+                        .map((ev) => {
+                          const isChecked = ventureLinkedIds.includes(ev.id);
+                          return (
+                            <button
+                              key={ev.id}
+                              type="button"
+                              onClick={() =>
+                                setVentureLinkedIds((prev) =>
+                                  prev.includes(ev.id)
+                                    ? prev.filter((id) => id !== ev.id)
+                                    : [...prev, ev.id],
+                                )
+                              }
+                              className={`inline-flex min-h-[28px] items-center gap-1 rounded-lg px-2 text-[10px] font-semibold ring-1 ring-inset transition ${
+                                isChecked
+                                  ? 'bg-sky-500/25 text-sky-50 ring-sky-400/55'
+                                  : 'bg-[#131d31] text-slate-300 ring-white/[0.08] hover:text-white'
+                              }`}
+                            >
+                              {isChecked && <Check className="h-3 w-3 shrink-0 text-emerald-300" />}
+                              <span>
+                                {ev.dropCode ? `[${ev.dropCode}] ` : ''}
+                                {ev.name}
+                              </span>
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-500/10 px-3 py-2 ring-1 ring-inset ring-emerald-400/25">
@@ -4566,6 +4888,166 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
             </div>
           )}
 
+          {/* Horizontal Quick-Select Shelf: Created & On-Sale Products */}
+          {myCreatedProducts.length > 0 && (
+            <div className="space-y-2 rounded-2xl border border-white/[0.08] bg-[#0d1628] p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-bold text-slate-100">
+                    Sản phẩm của tôi ({myCreatedProducts.length} mẫu vừa tạo & đang lên kệ)
+                  </div>
+                  <div className="text-[9.5px] text-slate-400">
+                    Chạm 1 mẫu để nhân bản phối màu, đăng MXH quảng bá hoặc cho {mc.name || 'Main'} diện ngay
+                  </div>
+                </div>
+                {activeSelectedQuickProduct && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedQuickProductKey(null)}
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-white/[0.06] text-slate-400 hover:text-white"
+                    aria-label="Đóng thao tác nhanh"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div
+                {...quickProductShelfScroll}
+                className="flex gap-2 overflow-x-auto pb-1 select-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
+                {myCreatedProducts.map((entry) => {
+                  const isSelected = selectedQuickProductKey === entry.key;
+                  const tier = entry.item.editionTier || 'gr';
+                  return (
+                    <button
+                      key={entry.key}
+                      type="button"
+                      onClick={() =>
+                        setSelectedQuickProductKey((cur) => (cur === entry.key ? null : entry.key))
+                      }
+                      className={`flex w-[176px] shrink-0 flex-col gap-1.5 rounded-xl p-2 text-left transition ring-1 ring-inset ${
+                        isSelected
+                          ? 'bg-sky-500/18 ring-sky-400/60'
+                          : 'bg-[#121d33] ring-white/[0.07] hover:bg-[#172540]'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-slate-900 ring-1 ring-white/10">
+                          {entry.item.imageData || entry.venture.coverImageData ? (
+                            <img
+                              src={entry.item.imageData || entry.venture.coverImageData}
+                              alt={entry.item.name}
+                              loading="lazy"
+                              decoding="async"
+                              className="h-full w-full object-cover object-[50%_20%]"
+                            />
+                          ) : (
+                            <Package className="h-3.5 w-3.5 text-sky-300" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[10.5px] font-bold text-slate-100">
+                            {entry.item.name}
+                          </div>
+                          <div className="truncate text-[9px] text-slate-400">
+                            {entry.venture.dropCode ? `[${entry.venture.dropCode}] ` : ''}
+                            {entry.venture.name}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-[9px] tabular-nums">
+                        <span
+                          className={`rounded px-1.5 py-0.5 font-bold ring-1 ${
+                            tier === 'limited'
+                              ? 'bg-amber-500/20 text-amber-200 ring-amber-400/40'
+                              : tier === 'collab'
+                                ? 'bg-fuchsia-500/20 text-fuchsia-200 ring-fuchsia-400/40'
+                                : 'bg-sky-500/18 text-sky-200 ring-sky-400/35'
+                          }`}
+                        >
+                          {tier === 'limited' ? 'Limited' : tier === 'collab' ? 'Collab' : 'Core'}
+                        </span>
+                        <span
+                          className={`font-semibold ${
+                            entry.isSoldOut ? 'text-rose-300' : 'text-emerald-300'
+                          }`}
+                        >
+                          {entry.isSoldOut
+                            ? 'SOLD OUT'
+                            : `Còn ${entry.remainingQty}/${entry.item.batchQty}`}
+                        </span>
+                        <span className="font-bold text-slate-100">
+                          {formatUsd(entry.item.unitPriceUsd)}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Compact Quick Action Drawer for Selected Product */}
+              {activeSelectedQuickProduct && (
+                <div className="space-y-1.5 rounded-xl bg-[#09101f] p-2.5 ring-1 ring-inset ring-sky-400/35">
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-[10.5px]">
+                    <div className="min-w-0 truncate font-bold text-sky-100">
+                      {activeSelectedQuickProduct.item.name}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleJumpToVenture(activeSelectedQuickProduct.venture.id)}
+                      className="text-[9.5px] font-semibold text-sky-300 hover:underline"
+                    >
+                      Đi tới {activeSelectedQuickProduct.venture.dropCode || activeSelectedQuickProduct.venture.name} →
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCloneProductColorway(
+                          activeSelectedQuickProduct.venture,
+                          activeSelectedQuickProduct.item,
+                        )
+                      }
+                      className="inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-lg bg-amber-500/18 px-2.5 text-[10.5px] font-bold text-amber-100 ring-1 ring-inset ring-amber-400/40 hover:bg-amber-500/28"
+                    >
+                      <Copy className="h-3.5 w-3.5 shrink-0" />
+                      <span>Nhân bản phối màu mới</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handlePromoteSingleProductToMxh(
+                          activeSelectedQuickProduct.venture,
+                          activeSelectedQuickProduct.item,
+                        )
+                      }
+                      className="inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-lg bg-sky-500/18 px-2.5 text-[10.5px] font-bold text-sky-100 ring-1 ring-inset ring-sky-400/40 hover:bg-sky-500/28"
+                    >
+                      <Share2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>Đăng MXH quảng bá mẫu này</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleWearProductInStory(
+                          activeSelectedQuickProduct.venture,
+                          activeSelectedQuickProduct.item,
+                        )
+                      }
+                      className="inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-lg bg-emerald-500/20 px-2.5 text-[10.5px] font-bold text-emerald-100 ring-1 ring-inset ring-emerald-400/45 hover:bg-emerald-500/30"
+                    >
+                      <Shirt className="h-3.5 w-3.5 shrink-0" />
+                      <span>Cho Main diện ngay trong truyện</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {economy.ventures.length === 0 ? (
             <div className="rounded-2xl border border-white/[0.07] bg-[#101829]/95 p-4 text-center text-xs text-slate-400">
               Chưa có dự án / BST nào. Bấm “Mở dự án” để tạo BST thời trang (Giày, Áo, Phụ kiện), dự án âm nhạc, studio hoặc sự kiện.
@@ -4578,6 +5060,10 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
               const cap = getVentureCapacityInfo(v);
               const hasItems = Boolean(v.items && v.items.length > 0);
               const isEditingThis = editingVentureId === v.id;
+              const linkedPartners = getLinkedVentures(v, economy.ventures);
+              const linkableCandidates = economy.ventures.filter(
+                (other) => other.id !== v.id && other.status === 'active',
+              );
               const ventureAccountBalance =
                 v.account === 'company' ? economy.companyBalanceUsd : economy.personalBalanceUsd;
               const coverSrc =
@@ -4590,10 +5076,13 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
               return (
                 <div
                   key={v.id}
-                  className={`space-y-2.5 rounded-2xl border p-3 ${
-                    isExited
-                      ? 'border-white/[0.06] bg-[#0d1422]/80 opacity-75'
-                      : 'border-white/[0.09] bg-[#101829]/95'
+                  id={`venture-card-${v.id}`}
+                  className={`space-y-2.5 rounded-2xl border p-3 transition-all ${
+                    highlightedVentureId === v.id
+                      ? 'border-sky-400/75 bg-[#122038] ring-2 ring-sky-400/35'
+                      : isExited
+                        ? 'border-white/[0.06] bg-[#0d1422]/80 opacity-75'
+                        : 'border-white/[0.09] bg-[#101829]/95'
                   }`}
                 >
                   {/* Header with optional Cover Thumbnail */}
@@ -4683,6 +5172,103 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                     </div>
                   </div>
 
+                  {/* Cross-BST Full Lookbook Linking Bar */}
+                  {!isExited && (linkedPartners.length > 0 || linkableCandidates.length > 0) && (
+                    <div className="space-y-1.5 rounded-xl bg-[#0c1425] px-2.5 py-2 ring-1 ring-inset ring-white/[0.06]">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {linkedPartners.length > 0 ? (
+                            linkedPartners.map((partner) => (
+                              <div
+                                key={partner.id}
+                                className="inline-flex items-center overflow-hidden rounded-lg bg-sky-500/18 ring-1 ring-inset ring-sky-400/40"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => handleJumpToVenture(partner.id)}
+                                  className="inline-flex min-h-[26px] items-center gap-1 px-2 text-[10px] font-bold text-sky-100 hover:bg-sky-500/25"
+                                  title="Nhấn để nhảy nhanh tới BST liên kết"
+                                >
+                                  <Link2 className="h-3 w-3 shrink-0 text-sky-300" />
+                                  <span>
+                                    Liên kết cùng: {partner.dropCode ? `[${partner.dropCode}] ` : ''}
+                                    {partner.name}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleLinkedVenture(v.id, partner.id)}
+                                  className="inline-flex h-[26px] w-6 items-center justify-center border-l border-sky-400/25 text-sky-200/80 hover:bg-rose-500/25 hover:text-rose-100"
+                                  title="Gỡ liên kết"
+                                  aria-label="Gỡ liên kết BST"
+                                >
+                                  <X className="h-3 w-3" />
+                                </button>
+                              </div>
+                            ))
+                          ) : (
+                            <span className="text-[10px] text-slate-400">
+                              Chưa liên kết BST phối đồ đồng bộ (Full Lookbook)
+                            </span>
+                          )}
+                          {linkedPartners.length > 0 && (
+                            <span className="rounded bg-emerald-500/16 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
+                              Full Lookbook · +15% chuyển đổi
+                            </span>
+                          )}
+                        </div>
+
+                        {linkableCandidates.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLinkPickerVentureId((cur) => (cur === v.id ? null : v.id))
+                            }
+                            className="inline-flex min-h-[26px] shrink-0 items-center gap-1 rounded-lg bg-white/[0.06] px-2 text-[10px] font-semibold text-sky-200 ring-1 ring-inset ring-white/10 hover:bg-sky-500/20 whitespace-nowrap"
+                          >
+                            <Link2 className="h-3 w-3 shrink-0" />
+                            <span>
+                              {linkPickerVentureId === v.id ? 'Đóng chọn BST' : 'Liên kết BST'}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+
+                      {linkPickerVentureId === v.id && (
+                        <div className="flex flex-wrap gap-1.5 border-t border-white/[0.06] pt-1.5">
+                          {linkableCandidates.map((cand) => {
+                            const isLinked = linkedPartners.some((p) => p.id === cand.id);
+                            return (
+                              <button
+                                key={cand.id}
+                                type="button"
+                                onClick={() => handleToggleLinkedVenture(v.id, cand.id)}
+                                className={`inline-flex min-h-[28px] items-center gap-1 rounded-lg px-2 text-[10px] font-semibold ring-1 ring-inset transition ${
+                                  isLinked
+                                    ? 'bg-emerald-500/20 text-emerald-100 ring-emerald-400/45'
+                                    : 'bg-[#131d31] text-slate-300 ring-white/[0.08] hover:text-white'
+                                }`}
+                              >
+                                {isLinked ? (
+                                  <Check className="h-3 w-3 shrink-0 text-emerald-300" />
+                                ) : (
+                                  <Plus className="h-3 w-3 shrink-0 text-sky-300" />
+                                )}
+                                <span>
+                                  {cand.dropCode ? `[${cand.dropCode}] ` : ''}
+                                  {cand.name}
+                                  {cand.fashionLine
+                                    ? ` (${SHOWBIZ_FASHION_LINE_LABELS[cand.fashionLine]})`
+                                    : ''}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* Project Product Catalog, Edition Cap Indicator & Items Table */}
                   {(hasItems || v.category === 'fashion_brand') && (
                     <div className="space-y-2 rounded-xl bg-[#0b1220] p-2.5 ring-1 ring-white/[0.06]">
@@ -4736,6 +5322,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                             <button
                               type="button"
                               onClick={() => {
+                                setCloneSeed(null);
                                 if (isEditingThis && editingStudioTab === 'quick') {
                                   setEditingVentureId(null);
                                 } else {
@@ -4761,6 +5348,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                             <button
                               type="button"
                               onClick={() => {
+                                setCloneSeed(null);
                                 if (isEditingThis && editingStudioTab === 'custom') {
                                   setEditingVentureId(null);
                                 } else {
@@ -4962,6 +5550,41 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                                       )}
                                     </div>
                                   )}
+
+                                  {/* Compact Quick Actions per Created Product */}
+                                  {!isExited && (
+                                    <div className="flex flex-wrap items-center gap-1 border-t border-white/[0.05] pt-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCloneProductColorway(v, it)}
+                                        className="inline-flex min-h-[24px] items-center gap-1 rounded-md bg-amber-500/12 px-1.5 text-[9.5px] font-semibold text-amber-200 ring-1 ring-inset ring-amber-400/25 hover:bg-amber-500/22"
+                                        title="Nhân bản phối màu mới (Core / Limited)"
+                                      >
+                                        <Copy className="h-2.5 w-2.5 shrink-0" />
+                                        <span>Nhân bản màu</span>
+                                      </button>
+                                      {onPublishShowcasePost && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handlePromoteSingleProductToMxh(v, it)}
+                                          className="inline-flex min-h-[24px] items-center gap-1 rounded-md bg-sky-500/12 px-1.5 text-[9.5px] font-semibold text-sky-200 ring-1 ring-inset ring-sky-400/25 hover:bg-sky-500/22"
+                                          title="Đăng MXH quảng bá riêng mẫu này"
+                                        >
+                                          <Share2 className="h-2.5 w-2.5 shrink-0" />
+                                          <span>Đăng MXH</span>
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => handleWearProductInStory(v, it)}
+                                        className="inline-flex min-h-[24px] items-center gap-1 rounded-md bg-emerald-500/14 px-1.5 text-[9.5px] font-semibold text-emerald-200 ring-1 ring-inset ring-emerald-400/30 hover:bg-emerald-500/24"
+                                        title="Cho Main diện ngay trong truyện"
+                                      >
+                                        <Shirt className="h-2.5 w-2.5 shrink-0" />
+                                        <span>Diện ngay</span>
+                                      </button>
+                                    </div>
+                                  )}
                                 </div>
                               );
                             })}
@@ -4985,7 +5608,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                   {/* Inline Fashion Product Studio Drawer (Quick Add + Custom Design + Expert Review) */}
                   {isEditingThis && !isExited && (
                     <ShowbizVentureFashionStudio
-                      key={`${v.id}_${editingStudioTab}`}
+                      key={`${v.id}_${editingStudioTab}_${cloneSeed?.ventureId === v.id ? cloneSeed.item.id : 'fresh'}`}
                       state={state}
                       phone={phone}
                       venture={v}
@@ -4994,6 +5617,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                       accountBalanceUsd={ventureAccountBalance}
                       storyDateLabel={getStoryClockStamp(state.memory?.storyClock).dateLabel}
                       initialTab={editingStudioTab}
+                      cloneSeedItem={cloneSeed?.ventureId === v.id ? cloneSeed.item : null}
                       hasMxhPublisher={Boolean(onPublishShowcasePost)}
                       onChangeCoverImage={() => {
                         pendingExistingUploadRef.current = {
@@ -5002,7 +5626,10 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                         };
                         existingItemImgInputRef.current?.click();
                       }}
-                      onClose={() => setEditingVentureId(null)}
+                      onClose={() => {
+                        setEditingVentureId(null);
+                        setCloneSeed(null);
+                      }}
                       onCommitItem={(payload) => handleCommitStudioItem(v, payload)}
                       onShowBanner={onShowBanner}
                     />
@@ -5044,6 +5671,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                           <button
                             type="button"
                             onClick={() => {
+                              setCloneSeed(null);
                               if (isEditingThis && editingStudioTab === 'quick') {
                                 setEditingVentureId(null);
                               } else {
@@ -5059,6 +5687,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                           <button
                             type="button"
                             onClick={() => {
+                              setCloneSeed(null);
                               if (isEditingThis && editingStudioTab === 'custom') {
                                 setEditingVentureId(null);
                               } else {

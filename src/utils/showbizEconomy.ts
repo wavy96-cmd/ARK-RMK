@@ -5200,6 +5200,7 @@ export function launchShowbizBusinessVenture(
     fashionLine?: ShowbizFashionProductType;
     fashionHouseId?: string;
     fashionHouseName?: string;
+    linkedVentureIds?: string[];
     items?: ShowbizVentureProductItem[];
     maxProductSlots?: number;
     maxTotalUnitsCap?: number;
@@ -5286,6 +5287,17 @@ export function launchShowbizBusinessVenture(
           fashionHouseName: resolvedHouse.brandName,
         }
       : {}),
+    ...(Array.isArray(input.linkedVentureIds) && input.linkedVentureIds.length > 0
+      ? {
+          linkedVentureIds: Array.from(
+            new Set(
+              input.linkedVentureIds.filter((id) =>
+                economy.ventures.some((ev) => ev.id === id && ev.status !== 'exited'),
+              ),
+            ),
+          ).slice(0, 6),
+        }
+      : {}),
     ...(input.category === 'fashion_brand' ? { isCollection: true } : {}),
     ...(cleanItems && cleanItems.length > 0
       ? {
@@ -5365,7 +5377,23 @@ export function launchShowbizBusinessVenture(
     createdAt: now,
   };
 
-  const nextVentures = [venture, ...economy.ventures].slice(0, 30);
+  const linkedIdsSet = new Set(venture.linkedVentureIds || []);
+  const syncedExistingVentures = economy.ventures.map((ev) => {
+    if (!linkedIdsSet.has(ev.id)) return ev;
+    const nextLinks = Array.from(new Set([...(ev.linkedVentureIds || []), venture.id])).slice(0, 8);
+    const boostedDemand = Math.min(100, (ev.aiDemandScore ?? 72) + 5);
+    return {
+      ...ev,
+      linkedVentureIds: nextLinks,
+      aiDemandScore: boostedDemand,
+      lastStoryImpact: `🔗 Full Lookbook: Đã liên kết đồng bộ cùng "${venture.name}" (+5 sức mua & +15% tỷ lệ chuyển đổi).`,
+      updatedAt: now,
+    };
+  });
+  if (linkedIdsSet.size > 0) {
+    venture.aiDemandScore = Math.min(100, (venture.aiDemandScore ?? 74) + 5);
+  }
+  const nextVentures = [venture, ...syncedExistingVentures].slice(0, 30);
   const nextPublishedShop = mergePublishedFashionShopProducts(economy, nextVentures);
 
   return {
@@ -5423,6 +5451,67 @@ export function updateShowbizBusinessVenture(
   return {
     ...economy,
     ventures: nextVentures,
+  };
+}
+
+/**
+ * Liên kết hoặc gỡ liên kết chéo 2 chiều giữa 2 dự án / BST thời trang (Full Lookbook: VD Quần áo + Giày dép).
+ * Khi liên kết thành công, cả 2 dự án cùng nhận cộng hưởng sức mua (+5 aiDemandScore) và +15% tỷ lệ chuyển đổi mỗi kỳ chốt.
+ */
+export function toggleLinkedShowbizVentures(
+  economy: ShowbizEconomyState,
+  ventureIdA: string,
+  ventureIdB: string,
+): {
+  ok: boolean;
+  linked: boolean;
+  nextEconomy: ShowbizEconomyState;
+  partnerName?: string;
+} {
+  if (!ventureIdA || !ventureIdB || ventureIdA === ventureIdB) {
+    return { ok: false, linked: false, nextEconomy: economy };
+  }
+  const vA = economy.ventures.find((v) => v.id === ventureIdA);
+  const vB = economy.ventures.find((v) => v.id === ventureIdB);
+  if (!vA || !vB) {
+    return { ok: false, linked: false, nextEconomy: economy };
+  }
+
+  const alreadyLinked =
+    (vA.linkedVentureIds || []).includes(ventureIdB) ||
+    (vB.linkedVentureIds || []).includes(ventureIdA);
+  const now = Date.now();
+
+  const nextVentures = economy.ventures.map((v) => {
+    if (v.id !== ventureIdA && v.id !== ventureIdB) return v;
+    const other = v.id === ventureIdA ? vB : vA;
+    const curLinks = Array.isArray(v.linkedVentureIds) ? v.linkedVentureIds : [];
+    const nextLinks = alreadyLinked
+      ? curLinks.filter((id) => id !== other.id)
+      : Array.from(new Set([...curLinks, other.id])).slice(0, 8);
+    const curDemand = typeof v.aiDemandScore === 'number' ? v.aiDemandScore : 72;
+    const nextDemand = alreadyLinked
+      ? Math.max(40, curDemand - 5)
+      : Math.min(100, curDemand + 5);
+    return {
+      ...v,
+      linkedVentureIds: nextLinks.length > 0 ? nextLinks : undefined,
+      aiDemandScore: nextDemand,
+      lastStoryImpact: alreadyLinked
+        ? `Đã gỡ liên kết Full Lookbook với "${other.name}".`
+        : `🔗 Full Lookbook: Đã liên kết đồng bộ cùng "${other.name}" (+5 sức mua & +15% chuyển đổi đơn).`,
+      updatedAt: now,
+    };
+  });
+
+  return {
+    ok: true,
+    linked: !alreadyLinked,
+    partnerName: vB.name,
+    nextEconomy: {
+      ...economy,
+      ventures: nextVentures,
+    },
   };
 }
 
@@ -5624,11 +5713,22 @@ function settleSingleVentureInternal(
       0,
     );
     const demandBase = Math.max(30, Math.min(98, venture.aiDemandScore || 68)) / 100;
+    const linkedActivePartners = (economy.ventures || []).filter(
+      (other) =>
+        other.id !== venture.id &&
+        other.status === 'active' &&
+        ((venture.linkedVentureIds || []).includes(other.id) ||
+          (other.linkedVentureIds || []).includes(venture.id)),
+    );
+    const hasFullLookbookSynergy = linkedActivePartners.length > 0;
     const hypeBoost = (hasTopChart ? 0.14 : 0) + Math.max(-0.08, sentiment.luxuryBoost + sentiment.showbizBoost * 0.45);
     // Daily auto progression sells a realistic slice (8%-24% of remaining/batch); manual cycle sells slightly bigger wave (14%-32%)
     const baseRate = options?.isAutoDaily ? 0.09 + demandBase * 0.14 : 0.15 + demandBase * 0.18;
     const jitter = (((h % 1001) / 1000) - 0.45) * 0.06;
-    const sellRate = Math.max(0.03, Math.min(0.42, baseRate + hypeBoost + jitter));
+    const rawSellRate = Math.max(0.03, Math.min(0.42, baseRate + hypeBoost + jitter));
+    const sellRate = hasFullLookbookSynergy
+      ? Math.min(0.48, rawSellRate * 1.15)
+      : rawSellRate;
 
     let grossRevenueUsd = 0;
     let unitsSoldThisCycle = 0;
@@ -5676,10 +5776,13 @@ function settleSingleVentureInternal(
       Number((venture.valuationUsd + Math.max(-operatingCostUsd, netCashflowUsd * 0.45)).toFixed(2)),
     );
 
+    const lookbookTag = hasFullLookbookSynergy
+      ? ` · Full Lookbook (+15% chuyển đổi cùng ${linkedActivePartners[0].name})`
+      : '';
     const impactNote = soldOut
-      ? `Cháy hàng toàn bộ ${totalBatch} sản phẩm! Doanh thu kỳ +${formatUsd(grossRevenueUsd)}`
+      ? `Cháy hàng toàn bộ ${totalBatch} sản phẩm! Doanh thu kỳ +${formatUsd(grossRevenueUsd)}${lookbookTag}`
       : unitsSoldThisCycle > 0
-        ? `Bán thêm ${unitsSoldThisCycle} sp (${totalSold}/${totalBatch}) · Thu ${formatUsd(grossRevenueUsd)} · Vận hành -${formatUsd(operatingCostUsd)}${hasTopChart ? ' · Hưởng hiệu ứng BXH' : ''}`
+        ? `Bán thêm ${unitsSoldThisCycle} sp (${totalSold}/${totalBatch}) · Thu ${formatUsd(grossRevenueUsd)} · Vận hành -${formatUsd(operatingCostUsd)}${hasTopChart ? ' · Hưởng hiệu ứng BXH' : ''}${lookbookTag}`
         : 'Kho đã bán hết, không phát sinh đơn mới kỳ này';
 
     const updatedVenture: ShowbizBusinessVenture = {
@@ -6409,6 +6512,7 @@ export function buildBatchCollectionLaunchBuzz(
   venture: ShowbizBusinessVenture,
   mcName: string,
   mcHandle: string,
+  linkedVentures: ShowbizBusinessVenture[] = [],
 ): {
   nextPhone: ShowbizPhoneState;
   storyBridgePrompt: string;
@@ -6417,6 +6521,11 @@ export function buildBatchCollectionLaunchBuzz(
   const items = Array.isArray(venture.items) ? venture.items : [];
   const totalUnits = items.reduce((s, it) => s + it.batchQty, 0);
   const houseLabel = venture.fashionHouseName || venture.name;
+  const hasFullLookbook = linkedVentures.length > 0;
+  const lookbookPartnerNames = linkedVentures
+    .map((lv) => `${lv.dropCode ? `[${lv.dropCode}] ` : ''}${lv.name}`)
+    .join(' + ');
+  const reachMult = hasFullLookbook ? 1.28 : 1;
   const itemSummaryLines = items.map((it, idx) => {
     const tierLabel = FASHION_EDITION_TIER_LABELS[it.editionTier || 'gr'];
     return `${idx + 1}. ${it.name} [${tierLabel}] — ${formatUsd(it.unitPriceUsd)} (${it.batchQty.toLocaleString('vi-VN')} sp)`;
@@ -6438,9 +6547,9 @@ export function buildBatchCollectionLaunchBuzz(
     authorRole: 'main',
     verified: true,
     isMc: true,
-    content: `🔥 CHÍNH THỨC MỞ BÁN TOÀN BỘ BST "${venture.name}" (${venture.dropCode || 'FULL DROP'}) — ${houseLabel}!\nTổng ${items.length} thiết kế (${totalUnits.toLocaleString('vi-VN')} sản phẩm):\n${itemSummaryLines.join('\n')}\nĐã mở giỏ hàng toàn cầu. Các bạn chấm mẫu nào nhất?`,
-    likes: 18_400 + items.length * 4_200,
-    shares: 3_600 + items.length * 950,
+    content: `🔥 CHÍNH THỨC MỞ BÁN TOÀN BỘ BST "${venture.name}" (${venture.dropCode || 'FULL DROP'}) — ${houseLabel}!${hasFullLookbook ? `\n🔗 FULL LOOKBOOK ĐỒNG BỘ cùng: ${lookbookPartnerNames} (Phối nguyên cây Quần áo + Giày dép chuẩn sàn diễn!)` : ''}\nTổng ${items.length} thiết kế (${totalUnits.toLocaleString('vi-VN')} sản phẩm):\n${itemSummaryLines.join('\n')}\nĐã mở giỏ hàng toàn cầu. Các bạn chấm mẫu nào nhất?`,
+    likes: Math.round((18_400 + items.length * 4_200) * reachMult),
+    shares: Math.round((3_600 + items.length * 950) * reachMult),
     likedByMc: false,
     createdAt: now,
     storyDateLabel: clockLabel,
@@ -6548,7 +6657,7 @@ export function buildBatchCollectionLaunchBuzz(
     })),
   };
 
-  const storyBridgePrompt = `[MỞ BÁN TOÀN BỘ BST THỜI TRANG] ${mcName} chính thức mở bán toàn bộ Bộ sưu tập "${venture.name}" (${houseLabel}) gồm đầy đủ ${items.length} thiết kế (${totalUnits.toLocaleString('vi-VN')} sản phẩm):\n${itemSummaryLines.join('\n')}\nHãy miêu tả phản ứng của truyền thông, giới mộ điệu, lượt săn mua từng mẫu (từ bản GR đến bản Limited/Collab) và tốc độ tiêu thụ thực tế trên thị trường!`;
+  const storyBridgePrompt = `[MỞ BÁN TOÀN BỘ BST THỜI TRANG${hasFullLookbook ? ' — FULL LOOKBOOK ĐỒNG BỘ' : ''}] ${mcName} chính thức mở bán toàn bộ Bộ sưu tập "${venture.name}" (${houseLabel}) gồm đầy đủ ${items.length} thiết kế (${totalUnits.toLocaleString('vi-VN')} sản phẩm):\n${itemSummaryLines.join('\n')}${hasFullLookbook ? `\n🔗 Kết hợp Full Lookbook đồng bộ cùng BST liên kết: ${lookbookPartnerNames} (tạo hiệu ứng phối nguyên cây Quần áo + Giày dép, đẩy mạnh độ phủ thương hiệu & tỷ lệ chuyển đổi cho cả hai dự án!).` : ''}\nHãy miêu tả phản ứng của truyền thông, giới mộ điệu, lượt săn mua từng mẫu (từ bản Core/GR đến bản Limited/Collab) và tốc độ tiêu thụ thực tế trên thị trường!`;
 
   return {
     storyBridgePrompt,

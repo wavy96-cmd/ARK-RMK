@@ -1,6 +1,7 @@
 import type {
   ArkState,
   ShowbizBusinessVenture,
+  ShowbizFashionEditionTier,
   ShowbizFashionExpertMemberNote,
   ShowbizFashionExpertReview,
   ShowbizFashionProductType,
@@ -77,11 +78,69 @@ export function getVentureCapacityInfo(venture: ShowbizBusinessVenture): Venture
   };
 }
 
+export type VentureFashionDomain = 'shoes' | 'apparel' | 'accessories' | 'all';
+
+export const VENTURE_FASHION_DOMAIN_LABELS: Record<VentureFashionDomain, string> = {
+  shoes: 'Giày dép (Sneaker / Boots / Loafer)',
+  apparel: 'Quần áo & Trang phục (Apparel)',
+  accessories: 'Túi xách & Phụ kiện',
+  all: 'Đa danh mục / Capsule',
+};
+
+export function resolveVentureLockedFashionDomain(
+  venture: ShowbizBusinessVenture,
+): VentureFashionDomain {
+  if (venture.fashionLine === 'shoes') return 'shoes';
+  if (venture.fashionLine === 'tops' || venture.fashionLine === 'bottoms_set') return 'apparel';
+  if (venture.fashionLine === 'accessories') return 'accessories';
+  if (venture.fashionLine === 'custom') return 'all';
+
+  // Fallback suy luận từ tên dự án hoặc danh sách sản phẩm sẵn có (hỗ trợ save cũ)
+  const lowerName = (venture.name || '').toLowerCase();
+  const hasShoeKw = /\b(giày|giay|sneaker|boots|boot|loafer|runner|slides|footwear|dép)\b/.test(
+    lowerName,
+  );
+  const hasApparelKw =
+    /\b(quần|áo|apparel|hoodie|jacket|denim|đầm|váy|suit|tracksuit|tee|shirt|clothing)\b/.test(
+      lowerName,
+    );
+  const hasAccessoryKw = /\b(phụ kiện|túi|bag|kính|shades|trang sức|jewelry|chain|mũ)\b/.test(
+    lowerName,
+  );
+  if (hasShoeKw && !hasApparelKw) return 'shoes';
+  if (hasApparelKw && !hasShoeKw) return 'apparel';
+  if (hasAccessoryKw && !hasShoeKw && !hasApparelKw) return 'accessories';
+
+  const items = Array.isArray(venture.items) ? venture.items : [];
+  if (items.length > 0) {
+    const types = new Set(items.map((it) => it.productType));
+    if (types.size === 1 && types.has('shoes')) return 'shoes';
+    if (Array.from(types).every((t) => t === 'tops' || t === 'bottoms_set')) return 'apparel';
+    if (types.size === 1 && types.has('accessories')) return 'accessories';
+  }
+  return 'all';
+}
+
+export function getLinkedVentures(
+  venture: ShowbizBusinessVenture,
+  allVentures: ShowbizBusinessVenture[],
+): ShowbizBusinessVenture[] {
+  const explicitIds = new Set(venture.linkedVentureIds || []);
+  return allVentures.filter(
+    (other) =>
+      other.id !== venture.id &&
+      other.status !== 'exited' &&
+      (explicitIds.has(other.id) || (other.linkedVentureIds || []).includes(venture.id)),
+  );
+}
+
 export interface QuickFashionPreset {
   id: string;
   name: string;
   productType: ShowbizFashionProductType;
   categoryGroup: 'outerwear_tops' | 'bottoms_dress' | 'shoes' | 'bags_accessories' | 'limited';
+  footwearSubGroup?: 'sneaker' | 'boots_loafer_slides';
+  defaultEditionTier?: ShowbizFashionEditionTier;
   silhouetteLabel: string;
   subStyle: string;
   material: string;
@@ -106,6 +165,42 @@ export const QUICK_FASHION_FILTER_GROUPS: Array<{
   { id: 'bags_accessories', label: 'Túi & Phụ kiện' },
   { id: 'limited', label: 'Limited' },
 ];
+
+export interface DomainQuickFilterOption {
+  id: string;
+  label: string;
+}
+
+export function getQuickFilterGroupsForDomain(
+  domain: VentureFashionDomain,
+): DomainQuickFilterOption[] {
+  if (domain === 'shoes') {
+    return [
+      { id: 'all', label: 'Tất cả Giày' },
+      { id: 'core', label: 'Bản Core (GR)' },
+      { id: 'limited_collab', label: 'Limited / Collab' },
+      { id: 'sneaker', label: 'Sneaker' },
+      { id: 'boots_loafer_slides', label: 'Boots · Loafer · Slides' },
+    ];
+  }
+  if (domain === 'apparel') {
+    return [
+      { id: 'all', label: 'Tất cả Quần áo' },
+      { id: 'outerwear_tops', label: 'Áo khoác & Áo' },
+      { id: 'bottoms_dress', label: 'Quần & Đầm/Set' },
+      { id: 'core', label: 'Bản Core (GR)' },
+      { id: 'limited_collab', label: 'Limited / Collab' },
+    ];
+  }
+  if (domain === 'accessories') {
+    return [
+      { id: 'all', label: 'Tất cả Phụ kiện' },
+      { id: 'core', label: 'Bản Core (GR)' },
+      { id: 'limited_collab', label: 'Limited / Collab' },
+    ];
+  }
+  return QUICK_FASHION_FILTER_GROUPS;
+}
 
 export const SHOWBIZ_QUICK_FASHION_PRESETS: QuickFashionPreset[] = [
   {
@@ -249,6 +344,8 @@ export const SHOWBIZ_QUICK_FASHION_PRESETS: QuickFashionPreset[] = [
     name: 'Aero Carbon Chunky Runner',
     productType: 'shoes',
     categoryGroup: 'shoes',
+    footwearSubGroup: 'sneaker',
+    defaultEditionTier: 'gr',
     silhouetteLabel: 'Giày Chunky Runner',
     subStyle: 'Chunky Runner',
     material: 'Da lộn Ý phối lưới kỹ thuật thoáng khí',
@@ -257,33 +354,18 @@ export const SHOWBIZ_QUICK_FASHION_PRESETS: QuickFashionPreset[] = [
     keyDetails: 'Đế 2 lớp carbon nhẹ, dây giày phản quang, logo ép nhiệt gót',
     unitCostUsd: 64,
     unitPriceUsd: 240,
-    defaultBatchQty: 300,
-    editionTag: 'Footwear Hero',
-    conceptNote: 'Mẫu sneaker mũi nhọn dễ viral trên TikTok/Sneakerhead nhờ phối màu kem-bạc dễ mang hằng ngày.',
-  },
-  {
-    id: 'qf_chelsea_lug',
-    name: 'Noir Lug-Sole Chelsea Boots',
-    productType: 'shoes',
-    categoryGroup: 'shoes',
-    silhouetteLabel: 'Boots Chelsea đế răng cưa',
-    subStyle: 'Chelsea Boots',
-    material: 'Da bê nguyên tấm phủ sáp chống nước',
-    colorPattern: 'Đen Bóng Mờ / Đế cao su răng cưa',
-    styleVibe: 'Avant-Garde / Dark Luxury',
-    keyDetails: 'Đế cao 4.5cm tôn dáng, quai kéo sau thêu chỉ đỏ',
-    unitCostUsd: 78,
-    unitPriceUsd: 295,
-    defaultBatchQty: 200,
-    editionTag: 'Runway Cut',
-    conceptNote: 'Đôi boots hoàn hảo khi kết hợp quần âu ống rộng hoặc áo khoác da trên sân khấu.',
+    defaultBatchQty: 360,
+    editionTag: 'Core Hero',
+    conceptNote: 'Mẫu sneaker thương mại chủ lực dễ viral trên TikTok/Sneakerhead nhờ phối màu kem-bạc dễ mang hằng ngày.',
   },
   {
     id: 'qf_suede_lowtop',
     name: 'Espresso Suede Court Low',
     productType: 'shoes',
     categoryGroup: 'shoes',
-    silhouetteLabel: 'Sneaker cổ thấp tối giản',
+    footwearSubGroup: 'sneaker',
+    defaultEditionTier: 'gr',
+    silhouetteLabel: 'Sneaker Low-Top tối giản',
     subStyle: 'Sneaker Low-Top',
     material: 'Da lộn Ý mềm + lót da thật kháng mùi',
     colorPattern: 'Nâu Espresso / Đế Gum cổ điển',
@@ -291,9 +373,180 @@ export const SHOWBIZ_QUICK_FASHION_PRESETS: QuickFashionPreset[] = [
     keyDetails: 'Đường may thủ công mũi giày, dập chìm chữ ký lưỡi gà',
     unitCostUsd: 52,
     unitPriceUsd: 195,
+    defaultBatchQty: 420,
+    editionTag: 'Core Best-Seller',
+    conceptNote: 'Sneaker cổ thấp sạch mắt, dễ tiếp cận cả tệp khách đại chúng lẫn giới chơi giày.',
+  },
+  {
+    id: 'qf_court_hightop_core',
+    name: 'Westside Leather Court High',
+    productType: 'shoes',
+    categoryGroup: 'shoes',
+    footwearSubGroup: 'sneaker',
+    defaultEditionTier: 'gr',
+    silhouetteLabel: 'Sneaker High-Top bóng rổ',
+    subStyle: 'Sneaker High-Top',
+    material: 'Da bò nguyên tấm hạt mềm (Tumbled Leather)',
+    colorPattern: 'Trắng Phấn Chalk / Đen Tuyền cổ điển',
+    styleVibe: 'West Coast / Retro Court',
+    keyDetails: 'Cổ đệm êm ôm mắt cá, lỗ thoáng khí mũi giày, đế khâu cupsole',
+    unitCostUsd: 58,
+    unitPriceUsd: 225,
     defaultBatchQty: 340,
-    editionTag: 'Everyday Icon',
-    conceptNote: 'Sneaker sạch mắt, thanh lịch, dễ tiếp cận cả tệp khách thời trang đại chúng lẫn giới sưu tầm.',
+    editionTag: 'Core Street',
+    conceptNote: 'Phom High-Top kinh điển chuẩn văn hóa Hip-Hop bờ Tây, dễ phối quần ống rộng và hoodie.',
+  },
+  {
+    id: 'qf_sculpted_slides',
+    name: 'Monolith Sculpted Luxury Slides',
+    productType: 'shoes',
+    categoryGroup: 'shoes',
+    footwearSubGroup: 'boots_loafer_slides',
+    defaultEditionTier: 'gr',
+    silhouetteLabel: 'Dép đúc Luxury Slides',
+    subStyle: 'Luxury Slides',
+    material: 'EVA cao cấp đúc nguyên khối siêu nhẹ',
+    colorPattern: 'Xám Đá Slate / Đen Nhám Matte',
+    styleVibe: 'Off-Duty / Resort Luxe',
+    keyDetails: 'Rãnh đế sóng chống trượt, logo dập nổi thân quai bản rộng',
+    unitCostUsd: 24,
+    unitPriceUsd: 115,
+    defaultBatchQty: 480,
+    editionTag: 'Core Volume',
+    conceptNote: 'Mẫu Slides dễ chốt đơn số lượng lớn cho tệp fan phổ thông, biên lợi nhuận cực cao.',
+  },
+  {
+    id: 'qf_chunky_loafer',
+    name: 'Atelier Penny Chunky Loafer',
+    productType: 'shoes',
+    categoryGroup: 'shoes',
+    footwearSubGroup: 'boots_loafer_slides',
+    defaultEditionTier: 'gr',
+    silhouetteLabel: 'Loafer đế phồng sang trọng',
+    subStyle: 'Chunky Loafer',
+    material: 'Da bê đánh bóng Spazzolato + Đế cao su Vibram',
+    colorPattern: 'Đen Bóng Gương / Khuy kim loại bạc khắc logo',
+    styleVibe: 'Old Money / High-Fashion',
+    keyDetails: 'Đường may viền tay moccasin, đế đôn 3.8cm tôn dáng thảm đỏ',
+    unitCostUsd: 68,
+    unitPriceUsd: 265,
+    defaultBatchQty: 260,
+    editionTag: 'Core Tailoring',
+    conceptNote: 'Đôi Loafer lai streetwear & tailoring cực ăn ảnh khi phối quần âu xếp ly hoặc tất trắng.',
+  },
+  {
+    id: 'qf_triple_black_runner_ltd',
+    name: 'Obsidian Stealth Carbon Runner',
+    productType: 'shoes',
+    categoryGroup: 'shoes',
+    footwearSubGroup: 'sneaker',
+    defaultEditionTier: 'limited',
+    silhouetteLabel: 'Chunky Runner bản Limited',
+    subStyle: 'Chunky Runner',
+    material: 'Da bê phủ sáp đen + Sợi Carbon thật + Lưới Ballistic',
+    colorPattern: 'Triple Black Obsidian / Phản quang 3M ẩn',
+    styleVibe: 'Dark Luxury / Stealth Tech',
+    keyDetails: 'Khung gót carbon đúc nổi, hộp nam châm đen nhám đánh số lô',
+    unitCostUsd: 84,
+    unitPriceUsd: 330,
+    defaultBatchQty: 150,
+    editionTag: 'Limited 150 Đôi',
+    conceptNote: 'Phối màu Triple Black sang lạnh chuyên trị paparazzi ban đêm và tệp sneakerhead sưu tầm.',
+  },
+  {
+    id: 'qf_crimson_velvet_high_ltd',
+    name: 'Crimson Velvet Stage High-Top',
+    productType: 'shoes',
+    categoryGroup: 'shoes',
+    footwearSubGroup: 'sneaker',
+    defaultEditionTier: 'limited',
+    silhouetteLabel: 'High-Top nhung đỏ sân khấu',
+    subStyle: 'Sneaker High-Top',
+    material: 'Da lộn đỏ Crimson phối cổ nhung Ý + Đế bán trong suốt',
+    colorPattern: 'Đỏ Nhung Crimson / Đen Tuyền / Đế Khói Icy',
+    styleVibe: 'Stage Icon / Couture Street',
+    keyDetails: 'Khóa kéo hông kim loại mạ gunmetal, chữ ký nghệ sĩ thêu gót',
+    unitCostUsd: 88,
+    unitPriceUsd: 345,
+    defaultBatchQty: 120,
+    editionTag: 'Limited Stage',
+    conceptNote: 'Thiết kế sinh ra cho ánh đèn sân khấu và thảm đỏ, cực dễ tạo cơn sốt resell ngay sau khi lên kệ.',
+  },
+  {
+    id: 'qf_vintage_chalk_low_ltd',
+    name: 'Archive Distressed Leather Low',
+    productType: 'shoes',
+    categoryGroup: 'shoes',
+    footwearSubGroup: 'sneaker',
+    defaultEditionTier: 'limited',
+    silhouetteLabel: 'Sneaker Low-Top mài thủ công',
+    subStyle: 'Sneaker Low-Top',
+    material: 'Da bê Ý nhuộm thực vật + Mài cổ điển thủ công từng đôi',
+    colorPattern: 'Trắng Ngà Vintage / Xám Khói / Đế Ố Vàng',
+    styleVibe: 'Archive Luxury / Paris Street',
+    keyDetails: 'Dây sáp bản to, hiệu ứng mài độc bản không đôi nào giống hệt nhau',
+    unitCostUsd: 76,
+    unitPriceUsd: 295,
+    defaultBatchQty: 160,
+    editionTag: 'Limited Archive',
+    conceptNote: 'Phong cách Archive Luxury đúng gu các biên tập viên thời trang Paris & Seoul.',
+  },
+  {
+    id: 'qf_chelsea_lug',
+    name: 'Noir Lug-Sole Chelsea Boots',
+    productType: 'shoes',
+    categoryGroup: 'shoes',
+    footwearSubGroup: 'boots_loafer_slides',
+    defaultEditionTier: 'limited',
+    silhouetteLabel: 'Boots Chelsea đế răng cưa',
+    subStyle: 'Chelsea Boots',
+    material: 'Da bê nguyên tấm phủ sáp chống nước',
+    colorPattern: 'Đen Bóng Mờ / Đế cao su răng cưa',
+    styleVibe: 'Avant-Garde / Dark Luxury',
+    keyDetails: 'Đế cao 4.5cm tôn dáng, quai kéo sau thêu chỉ đỏ',
+    unitCostUsd: 78,
+    unitPriceUsd: 310,
+    defaultBatchQty: 180,
+    editionTag: 'Limited Runway',
+    conceptNote: 'Đôi boots hoàn hảo khi kết hợp quần âu ống rộng hoặc áo khoác da trên sân khấu.',
+  },
+  {
+    id: 'qf_chrome_tech_collab',
+    name: 'Cyber Chrome 3M Tech-Runner',
+    productType: 'shoes',
+    categoryGroup: 'shoes',
+    footwearSubGroup: 'sneaker',
+    defaultEditionTier: 'collab',
+    silhouetteLabel: 'Runner ánh kim bản Collab',
+    subStyle: 'Chunky Runner',
+    material: 'Lưới ánh kim bạc Chrome + Khung TPU trong suốt + Đệm khí kép',
+    colorPattern: 'Bạc Gương Chrome / Xanh Băng Ice / Trắng Bạch Kim',
+    styleVibe: 'Futuristic Collab / Runway',
+    keyDetails: 'Phát sáng rực dưới đèn flash paparazzi, thẻ thép khắc mã Collab',
+    unitCostUsd: 96,
+    unitPriceUsd: 390,
+    defaultBatchQty: 100,
+    editionTag: 'Collab Special',
+    conceptNote: 'Đôi giày hút ống kính bậc nhất khi xuất hiện ở tuần lễ thời trang và các trang hypebeast quốc tế.',
+  },
+  {
+    id: 'qf_numbered_collector_sneaker',
+    name: '001/100 Platinum Collector High',
+    productType: 'shoes',
+    categoryGroup: 'shoes',
+    footwearSubGroup: 'sneaker',
+    defaultEditionTier: 'collab',
+    silhouetteLabel: 'Sneaker Đánh số Sưu tầm',
+    subStyle: 'Collector Edition Sneaker',
+    material: 'Da bê Ý bạch kim + Lót da Nappa + Hộp gỗ phủ nhung',
+    colorPattern: 'Trắng Bạch Kim / Đen Tuyền / Điểm nhấn Vàng Champagne',
+    styleVibe: 'Ultra-Limited Collector',
+    keyDetails: 'Đánh số thứ tự laser 001–100 bên gót, kèm certificate chữ ký tay',
+    unitCostUsd: 122,
+    unitPriceUsd: 480,
+    defaultBatchQty: 100,
+    editionTag: 'Numbered 100 Đôi',
+    conceptNote: 'Phiên bản đinh đẩy uy tín dòng giày của Main lên phân khúc sưu tầm xa xỉ.',
   },
   {
     id: 'qf_mini_crossbody',
@@ -422,13 +675,67 @@ export const CUSTOM_FASHION_SILHOUETTES: CustomSilhouetteOption[] = [
     suggestedQty: 180,
   },
   {
-    id: 'sil_shoes',
-    label: 'Giày Sneaker / Boots / Loafer',
+    id: 'sil_sneaker_low',
+    label: 'Sneaker Low-Top (Cổ thấp)',
     productType: 'shoes',
-    subStyle: 'Designer Footwear',
-    benchmarkCost: [48, 105],
-    benchmarkPrice: [175, 420],
+    subStyle: 'Sneaker Low-Top',
+    benchmarkCost: [46, 86],
+    benchmarkPrice: [175, 340],
+    suggestedQty: 320,
+  },
+  {
+    id: 'sil_sneaker_high',
+    label: 'Sneaker High-Top (Cổ cao)',
+    productType: 'shoes',
+    subStyle: 'Sneaker High-Top',
+    benchmarkCost: [54, 98],
+    benchmarkPrice: [210, 420],
+    suggestedQty: 240,
+  },
+  {
+    id: 'sil_chunky_runner',
+    label: 'Chunky Runner / Tech Sneaker',
+    productType: 'shoes',
+    subStyle: 'Chunky Runner',
+    benchmarkCost: [58, 108],
+    benchmarkPrice: [220, 440],
     suggestedQty: 260,
+  },
+  {
+    id: 'sil_chelsea_boots',
+    label: 'Chelsea / Combat Boots',
+    productType: 'shoes',
+    subStyle: 'Chelsea Boots',
+    benchmarkCost: [68, 120],
+    benchmarkPrice: [260, 480],
+    suggestedQty: 180,
+  },
+  {
+    id: 'sil_loafer_derby',
+    label: 'Loafer / Derby đế phồng',
+    productType: 'shoes',
+    subStyle: 'Chunky Loafer',
+    benchmarkCost: [60, 105],
+    benchmarkPrice: [230, 420],
+    suggestedQty: 220,
+  },
+  {
+    id: 'sil_slides_mule',
+    label: 'Luxury Slides / Mule đúc',
+    productType: 'shoes',
+    subStyle: 'Luxury Slides',
+    benchmarkCost: [20, 48],
+    benchmarkPrice: [95, 210],
+    suggestedQty: 380,
+  },
+  {
+    id: 'sil_shoes',
+    label: 'Giày Collector / Phom đặc biệt',
+    productType: 'shoes',
+    subStyle: 'Collector Footwear',
+    benchmarkCost: [72, 135],
+    benchmarkPrice: [280, 560],
+    suggestedQty: 140,
   },
   {
     id: 'sil_bag',
@@ -459,6 +766,65 @@ export const CUSTOM_FASHION_SILHOUETTES: CustomSilhouetteOption[] = [
   },
 ];
 
+export function getQuickPresetsForDomain(
+  domain: VentureFashionDomain,
+  subFilter: string = 'all',
+): QuickFashionPreset[] {
+  const domainPool = SHOWBIZ_QUICK_FASHION_PRESETS.filter((p) => {
+    if (domain === 'shoes') return p.productType === 'shoes';
+    if (domain === 'apparel') return p.productType === 'tops' || p.productType === 'bottoms_set';
+    if (domain === 'accessories') return p.productType === 'accessories';
+    return true;
+  });
+
+  if (subFilter === 'all') return domainPool;
+  if (subFilter === 'core') {
+    return domainPool.filter((p) => (p.defaultEditionTier || 'gr') === 'gr');
+  }
+  if (subFilter === 'limited_collab') {
+    return domainPool.filter(
+      (p) =>
+        p.defaultEditionTier === 'limited' ||
+        p.defaultEditionTier === 'collab' ||
+        p.categoryGroup === 'limited' ||
+        /limited|collab|vip|numbered/i.test(p.editionTag),
+    );
+  }
+  if (subFilter === 'sneaker') {
+    return domainPool.filter((p) => p.footwearSubGroup === 'sneaker');
+  }
+  if (subFilter === 'boots_loafer_slides') {
+    return domainPool.filter((p) => p.footwearSubGroup === 'boots_loafer_slides');
+  }
+  return domainPool.filter((p) => p.categoryGroup === subFilter);
+}
+
+export function getCustomSilhouettesForDomain(
+  domain: VentureFashionDomain,
+): CustomSilhouetteOption[] {
+  if (domain === 'shoes') {
+    return CUSTOM_FASHION_SILHOUETTES.filter((s) => s.productType === 'shoes');
+  }
+  if (domain === 'apparel') {
+    return CUSTOM_FASHION_SILHOUETTES.filter(
+      (s) => s.productType === 'tops' || s.productType === 'bottoms_set',
+    );
+  }
+  if (domain === 'accessories') {
+    return CUSTOM_FASHION_SILHOUETTES.filter((s) => s.productType === 'accessories');
+  }
+  return CUSTOM_FASHION_SILHOUETTES;
+}
+
+export const CUSTOM_FOOTWEAR_MATERIALS: string[] = [
+  'Da bê nguyên tấm Ý (Full-Grain Calfskin)',
+  'Da lộn Ý cao cấp + Lót da thật',
+  'Lưới kỹ thuật Carbon + Đế Vibram',
+  'Da bóng Spazzolato + Đế cao su răng cưa',
+  'EVA cao cấp đúc nguyên khối siêu nhẹ',
+  'Da bê phủ sáp + Khung TPU phản quang 3M',
+];
+
 export const CUSTOM_FASHION_MATERIALS: string[] = [
   'Da cừu Ý hạt mịn',
   'Da lộn Ý cao cấp',
@@ -471,6 +837,11 @@ export const CUSTOM_FASHION_MATERIALS: string[] = [
   'Nhung Velour mịn lì',
   'Bạc 925 / Acetate Nhật',
 ];
+
+export function getCustomMaterialsForDomain(domain: VentureFashionDomain): string[] {
+  if (domain === 'shoes') return CUSTOM_FOOTWEAR_MATERIALS;
+  return CUSTOM_FASHION_MATERIALS;
+}
 
 export const CUSTOM_FASHION_COLORS: string[] = [
   'Đen Obsidian tối giản',
@@ -846,8 +1217,9 @@ export function buildSingleProductStoryPrompt(params: {
   companyName: string;
   venture: ShowbizBusinessVenture;
   item: ShowbizVentureProductItem;
+  linkedVentures?: ShowbizBusinessVenture[];
 }): string {
-  const { mcName, companyName, venture, item } = params;
+  const { mcName, companyName, venture, item, linkedVentures = [] } = params;
   const originTag =
     item.origin === 'custom_design'
       ? 'mẫu tự thiết kế độc quyền đã qua Hội đồng Chuyên gia thẩm định'
@@ -865,5 +1237,45 @@ export function buildSingleProductStoryPrompt(params: {
     ? `\n- Đánh giá Hội đồng Chuyên gia trước khi mở bán: ${item.expertReview.overallScore}/100 (Hạng ${item.expertReview.grade} — ${item.expertReview.verdictLabel}). ${item.expertReview.summary}`
     : '';
   const conceptLine = item.conceptNote ? `\n- Ý tưởng thiết kế: ${item.conceptNote}` : '';
-  return `[Ra mắt Mẫu Sản phẩm Thời trang — Điện thoại Showbiz ${venture.dropCode ? `[${venture.dropCode}]` : ''}]\n${mcName} (${venture.account === 'company' ? companyName : mcName}) vừa chính thức đưa "${item.name}" (${originTag}) ra thị trường trong dự án "${venture.name}".\n- Thông số: Giá bán lẻ $${item.unitPriceUsd.toLocaleString('en-US')} (vốn SX $${item.unitCostUsd.toLocaleString('en-US')}) · Số lượng giới hạn ${item.batchQty.toLocaleString('en-US')} sản phẩm.${details ? `\n- Chi tiết thiết kế: ${details}.` : ''}${conceptLine}${reviewLine}\nHãy đưa sự kiện ra mắt sản phẩm này vào mạch truyện hiện tại một cách tự nhiên (phản ứng của ekip, stylist, người thân, fan hoặc truyền thông xoay quanh đúng tên mẫu, chất liệu, phối màu và mức giá).`;
+  const lookbookLine =
+    linkedVentures.length > 0
+      ? `\n- Phối bộ Full Lookbook đồng bộ cùng BST liên kết: ${linkedVentures
+          .map((lv) => `${lv.dropCode ? `[${lv.dropCode}] ` : ''}"${lv.name}"`)
+          .join(', ')} (tăng độ phủ thương hiệu & hiệu ứng phối nguyên cây Quần áo + Giày/Phụ kiện).`
+      : '';
+  return `[Ra mắt Mẫu Sản phẩm Thời trang — Điện thoại Showbiz ${venture.dropCode ? `[${venture.dropCode}]` : ''}]\n${mcName} (${venture.account === 'company' ? companyName : mcName}) vừa chính thức đưa "${item.name}" (${originTag}) ra thị trường trong dự án "${venture.name}".\n- Thông số: Giá bán lẻ $${item.unitPriceUsd.toLocaleString('en-US')} (vốn SX $${item.unitCostUsd.toLocaleString('en-US')}) · Số lượng giới hạn ${item.batchQty.toLocaleString('en-US')} sản phẩm.${details ? `\n- Chi tiết thiết kế: ${details}.` : ''}${conceptLine}${reviewLine}${lookbookLine}\nHãy đưa sự kiện ra mắt sản phẩm này vào mạch truyện hiện tại một cách tự nhiên (phản ứng của ekip, stylist, người thân, fan hoặc truyền thông xoay quanh đúng tên mẫu, chất liệu, phối màu và mức giá).`;
+}
+
+export function buildProductWearInStoryPrompt(params: {
+  mcName: string;
+  companyName: string;
+  venture: ShowbizBusinessVenture;
+  item: ShowbizVentureProductItem;
+  linkedVentures?: ShowbizBusinessVenture[];
+}): string {
+  const { mcName, companyName, venture, item, linkedVentures = [] } = params;
+  const brandLabel = item.fashionHouseName || venture.fashionHouseName || companyName;
+  const tierLabel =
+    item.editionTier === 'limited'
+      ? 'Bản Limited'
+      : item.editionTier === 'collab'
+        ? 'Bản Collab'
+        : 'Bản Core';
+  const details = [
+    item.subStyle ? `phom ${item.subStyle}` : '',
+    item.material ? `chất liệu ${item.material}` : '',
+    item.colorPattern ? `phối màu ${item.colorPattern}` : '',
+    item.styleVibe ? `vibe ${item.styleVibe}` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+  const linkedPairItem = linkedVentures
+    .flatMap((lv) => (lv.items || []).map((lit) => ({ lv, lit })))
+    .find(Boolean);
+  const fullLookbookLine = linkedPairItem
+    ? `\n- Phối nguyên cây Full Lookbook cùng BST liên kết "${linkedPairItem.lv.name}" (kết hợp cùng mẫu "${linkedPairItem.lit.name}" tạo tổng thể đồng bộ cực hút ống kính).`
+    : linkedVentures.length > 0
+      ? `\n- Nằm trong hệ sinh thái Full Lookbook liên kết cùng ${linkedVentures.map((lv) => `"${lv.name}"`).join(', ')}.`
+      : '';
+  return `[Main Diện Sản Phẩm Thương Hiệu Riêng — Tủ đồ Showbiz]\n${mcName} chọn diện ngay mẫu "${item.name}" (${tierLabel} · thương hiệu ${brandLabel} · thuộc ${venture.dropCode ? `[${venture.dropCode}] ` : ''}BST "${venture.name}"${details ? ` — ${details}` : ''}) trong bối cảnh hiện tại của truyện.${fullLookbookLine}\nHãy miêu tả tự nhiên khoảnh khắc ${mcName} lên đồ/xỏ giày với đúng tên mẫu, phom dáng, màu sắc và chất liệu này, cùng ánh nhìn hoặc lời khen tinh tế từ những người có mặt / ống kính paparazzi nếu phù hợp bối cảnh.`;
 }

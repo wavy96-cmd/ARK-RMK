@@ -632,6 +632,8 @@ export interface ShowbizBusinessVenture {
   /** Nhà mốt / thương hiệu liên kết cho dự án thời trang */
   fashionHouseId?: string;
   fashionHouseName?: string;
+  /** Danh sách ID các dự án / BST liên kết chéo (VD: BST Quần áo + BST Giày đồng bộ Full Lookbook) */
+  linkedVentureIds?: string[];
   /** Danh sách các mẫu sản phẩm cụ thể trong dự án / BST (giày, áo, quần, phụ kiện...) */
   items?: ShowbizVentureProductItem[];
   /** Giới hạn số lượng mẫu tối đa (SKU cap) mỗi dự án */
