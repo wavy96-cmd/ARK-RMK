@@ -82,7 +82,12 @@ import {
   getCleanMcStageName,
   matchesReactionVideo,
 } from '../utils/showbizSocialAi';
-import { getShowbizMcProfile, makeShowbizHandle } from '../utils/showbizPhone';
+import {
+  getActiveSocialIdentity,
+  getShowbizMcProfile,
+  makeShowbizHandle,
+} from '../utils/showbizPhone';
+import { computePassiveStudioBuff } from '../utils/showbizEconomy';
 import {
   getMusicReleaseProjectLabel,
   getShowbizRegionMeta,
@@ -126,6 +131,9 @@ interface ShowbizVideoMusicAppProps {
     kind: 'news' | 'video' | 'post';
   }) => void;
   onAdvancePhoneClock?: (deltaMinutes: number, reason: string) => void;
+  celebrityFollowersCount?: number;
+  celebrityFollowersUnread?: number;
+  onOpenCelebrityFollowers?: () => void;
 }
 
 const RELEASE_TYPE_LABELS: Record<ShowbizMusicReleaseType, string> = {
@@ -404,7 +412,7 @@ const YoutubeLeaderboardRow: React.FC<{
 YoutubeLeaderboardRow.displayName = 'YoutubeLeaderboardRow';
 
 export const ShowbizVideoMusicApp: React.FC<ShowbizVideoMusicAppProps> =
-  React.memo(({ state, phone, onUpdatePhone, onBridgeToStory, onShowBanner, onShareToDm, onAdvancePhoneClock }) => {
+  React.memo(({ state, phone, onUpdatePhone, onBridgeToStory, onShowBanner, onShareToDm, onAdvancePhoneClock, celebrityFollowersCount = 0, celebrityFollowersUnread = 0, onOpenCelebrityFollowers }) => {
     const mc = useMemo(
       () => getShowbizMcProfile(state),
       // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -416,7 +424,14 @@ export const ShowbizVideoMusicApp: React.FC<ShowbizVideoMusicAppProps> =
         state.portraitBank?.portraits,
         state.showbizPhone?.customDisplayName,
         state.showbizPhone?.customHandle,
+        state.showbizPhone?.activeSocialAccountId,
+        state.showbizPhone?.cloneAccounts,
       ],
+    );
+    const activeSocial = useMemo(() => getActiveSocialIdentity(state), [state]);
+    const passiveStudioBuff = useMemo(
+      () => computePassiveStudioBuff(phone.economy),
+      [phone.economy],
     );
 
     const storyClockLabel = getStoryClockCompactLabel(state);
@@ -671,17 +686,23 @@ export const ShowbizVideoMusicApp: React.FC<ShowbizVideoMusicAppProps> =
       if (!raw) return;
       const now = Date.now();
       const stamp = getStoryClockStamp(state.memory?.storyClock);
-      const cleanName = getCleanMcStageName(state);
+      const cleanName = activeSocial.isClone
+        ? activeSocial.displayName
+        : getCleanMcStageName(state);
+      const commentHandle = activeSocial.isClone
+        ? activeSocial.handle
+        : mc.officialHandle || mc.handle || makeShowbizHandle(cleanName);
       const mcComment: ShowbizMusicComment = {
         id: `yt_rx_mc_${now}_${Math.random().toString(36).slice(2, 6)}`,
         authorName: cleanName,
-        authorHandle: mc.handle || makeShowbizHandle(cleanName),
-        tone: 'npc',
-        badgeLabel: 'Nghệ sĩ chính chủ',
+        authorHandle: commentHandle,
+        tone: activeSocial.isClone ? 'netizen' : 'npc',
+        ...(activeSocial.isClone ? {} : { badgeLabel: 'Nghệ sĩ chính chủ' }),
         text: raw.slice(0, 420),
-        likes: 28 + (now % 90),
+        likes: activeSocial.isClone ? 2 + (now % 9) : 28 + (now % 90),
         likedByMc: true,
         isMc: true,
+        ...(activeSocial.isClone ? { isCloneAccount: true } : {}),
         createdAt: now,
         storyTimeLabel: stamp.dateLabel,
       };
@@ -747,7 +768,11 @@ export const ShowbizVideoMusicApp: React.FC<ShowbizVideoMusicAppProps> =
               {
                 id: `ev_rx_mc_${Date.now()}`,
                 kind: 'social' as const,
-                summary: `YouTube Reaction (${video.channelName}: "${video.title.slice(0, 75)}") — ${cleanName} bình luận thật: "${raw}" → Phản hồi: ${replyPreview}`,
+                summary: `YouTube Reaction (${video.channelName}: "${video.title.slice(0, 75)}") — ${
+                  activeSocial.isClone
+                    ? `[NICK CLONE ẨN DANH ${activeSocial.displayName} ${activeSocial.handle}]`
+                    : cleanName
+                } bình luận thật: "${raw}" → Phản hồi: ${replyPreview}`,
                 storyDateLabel: liveClockStr,
                 createdAt: Date.now(),
               },
@@ -1176,19 +1201,25 @@ export const ShowbizVideoMusicApp: React.FC<ShowbizVideoMusicAppProps> =
         const now = Date.now();
         const clockStamp = getStoryClockStamp(state.memory?.storyClock);
         const timeLabel = getStoryClockCompactLabel(state) || clockStamp.dateLabel;
-        const cleanMcName = getCleanMcStageName(state);
+        const cleanMcName = activeSocial.isClone
+          ? activeSocial.displayName
+          : getCleanMcStageName(state);
+        const commentHandle = activeSocial.isClone
+          ? activeSocial.handle
+          : mc.officialHandle || mc.handle;
         const newComment: ShowbizMusicComment = {
           id: `sb_tr_mc_${now}`,
           authorName: cleanMcName,
-          authorHandle: mc.handle,
-          tone: 'npc',
-          badgeLabel: 'Chủ máy',
+          authorHandle: commentHandle,
+          tone: activeSocial.isClone ? 'netizen' : 'npc',
+          ...(activeSocial.isClone ? {} : { badgeLabel: 'Chủ máy' }),
           text: draft,
           likes: 1,
           likedByMc: true,
           createdAt: now,
           storyTimeLabel: timeLabel,
           isMc: true,
+          ...(activeSocial.isClone ? { isCloneAccount: true } : {}),
         };
         const canonicalKey = makeYoutubeVideoCommentKey(item);
         onUpdatePhone((prev) => {
@@ -1232,19 +1263,23 @@ export const ShowbizVideoMusicApp: React.FC<ShowbizVideoMusicAppProps> =
               : {}),
             commentText: draft,
             mcName: cleanMcName,
-            mcHandle: mc.handle,
+            mcHandle: commentHandle,
             storyDateLabel: clockStamp.dateLabel || timeLabel,
             storyClockMinutes: clockStamp.clockMinutes,
             createdAt: now,
           };
 
-          const mcRankContext = mcTrendingItem
+          const mcRankContext = !activeSocial.isClone && mcTrendingItem
             ? ` (trong khi ${cleanMcName} đang ở Top #${mcTrendingItem.rank} Trending với "${mcTrendingItem.title}")`
             : '';
           const storySyncEvent: ShowbizPhoneToStoryEvent = {
             id: `p2s_yt_cm_${now}`,
             kind: 'social',
-            summary: `${cleanMcName} (${mc.handle}) bình luận YouTube dưới video Top #${item.rank} Trending "${item.title}" [ID:${item.id}] của ${item.channelName} (${item.channelHandle})${mcRankContext}: "${draft}"`,
+            summary: `${
+              activeSocial.isClone
+                ? `[NICK CLONE ẨN DANH ${activeSocial.displayName} ${activeSocial.handle}]`
+                : `${cleanMcName} (${commentHandle})`
+            } bình luận YouTube dưới video Top #${item.rank} Trending "${item.title}" [ID:${item.id}] của ${item.channelName} (${item.channelHandle})${mcRankContext}: "${draft}"`,
             storyDateLabel: clockStamp.dateLabel || timeLabel,
             storyClockMinutes: clockStamp.clockMinutes,
             createdAt: now,
@@ -1658,14 +1693,19 @@ export const ShowbizVideoMusicApp: React.FC<ShowbizVideoMusicAppProps> =
         const now = Date.now();
         const clockStamp = getStoryClockStamp(state.memory?.storyClock);
         const timeLabel = getStoryClockCompactLabel(state) || clockStamp.dateLabel;
-        const cleanMcName = getCleanMcStageName(state);
+        const cleanMcName = activeSocial.isClone
+          ? activeSocial.displayName
+          : getCleanMcStageName(state);
+        const replyHandle = activeSocial.isClone
+          ? activeSocial.handle
+          : mc.officialHandle || mc.handle;
         const newReply: ShowbizMusicCommentReply = {
           id: `sb_tr_rep_mc_${now}`,
           authorName: cleanMcName,
-          authorHandle: mc.handle,
-          tone: 'npc',
-          badgeLabel: 'Chủ máy',
-          verified: true,
+          authorHandle: replyHandle,
+          tone: activeSocial.isClone ? 'netizen' : 'npc',
+          ...(activeSocial.isClone ? {} : { badgeLabel: 'Chủ máy' }),
+          verified: !activeSocial.isClone,
           isMc: true,
           text: draft,
           likes: 1,
@@ -1934,13 +1974,32 @@ export const ShowbizVideoMusicApp: React.FC<ShowbizVideoMusicAppProps> =
           { isInitialUpload: true },
         );
 
+        const studioMult = passiveStudioBuff.streamMultiplier;
+        const boostedViews = Math.max(
+          reactRes.deltaViews,
+          Math.round(reactRes.deltaViews * studioMult),
+        );
+        const boostedLikes = Math.max(
+          reactRes.deltaLikes,
+          Math.round(reactRes.deltaLikes * studioMult),
+        );
+        const boostedShares = Math.max(
+          reactRes.deltaShares,
+          Math.round(reactRes.deltaShares * studioMult),
+        );
+
         const finalizedRelease: ShowbizMusicRelease = {
           ...baseRelease,
-          viewsCount: reactRes.deltaViews,
-          likesCount: reactRes.deltaLikes,
-          sharesCount: reactRes.deltaShares,
+          audioQualityScore: passiveStudioBuff.audioQualityScore,
+          viewsCount: boostedViews,
+          likesCount: boostedLikes,
+          sharesCount: boostedShares,
           trendingRank: reactRes.trendingRank,
-          fanBuzzSummary: reactRes.fanBuzzSummary,
+          fanBuzzSummary: `${reactRes.fanBuzzSummary || ''}${
+            passiveStudioBuff.equippedCount > 0
+              ? ` · ${passiveStudioBuff.effectSummary}`
+              : ''
+          }`.trim(),
           comments: reactRes.newComments,
           lastRefreshedAt: Date.now(),
         };
@@ -2342,19 +2401,27 @@ export const ShowbizVideoMusicApp: React.FC<ShowbizVideoMusicAppProps> =
       const now = Date.now();
       const clockStamp = getStoryClockStamp(state.memory?.storyClock);
       const timeLabel = storyClockLabel || clockStamp.dateLabel;
-      const cleanName = getCleanMcStageName(state);
+      const cleanName = activeSocial.isClone
+        ? activeSocial.displayName
+        : getCleanMcStageName(state);
+      const commentHandle = activeSocial.isClone
+        ? activeSocial.handle
+        : release.artistHandle || mc.officialHandle || mc.handle;
       const mcComment: ShowbizMusicComment = {
         id: `sb_mc_self_${now}`,
-        authorName: release.artistName || cleanName,
-        authorHandle: release.artistHandle || mc.handle,
-        tone: 'npc',
-        badgeLabel: 'Chủ kênh',
+        authorName: activeSocial.isClone
+          ? activeSocial.displayName
+          : release.artistName || cleanName,
+        authorHandle: commentHandle,
+        tone: activeSocial.isClone ? 'netizen' : 'npc',
+        ...(activeSocial.isClone ? {} : { badgeLabel: 'Chủ kênh' }),
         text,
         likes: 1,
         likedByMc: true,
         createdAt: now,
         storyTimeLabel: timeLabel,
         isMc: true,
+        ...(activeSocial.isClone ? { isCloneAccount: true } : {}),
       };
       const activityRecord: ShowbizYoutubeMcCommentActivity = {
         id: `yt_mc_rel_act_${now}`,
@@ -2365,11 +2432,11 @@ export const ShowbizVideoMusicApp: React.FC<ShowbizVideoMusicAppProps> =
           ? `${release.title} (ft. ${release.featuringArtist})`
           : release.title,
         channelName: release.featuringArtist || release.artistName || cleanName,
-        channelHandle: release.artistHandle || mc.handle,
+        channelHandle: release.artistHandle || mc.officialHandle || mc.handle,
         ...(release.trendingRank ? { videoRank: release.trendingRank } : {}),
         commentText: text,
         mcName: cleanName,
-        mcHandle: mc.handle,
+        mcHandle: commentHandle,
         storyDateLabel: clockStamp.dateLabel || timeLabel,
         storyClockMinutes: clockStamp.clockMinutes,
         createdAt: now,
@@ -2377,7 +2444,11 @@ export const ShowbizVideoMusicApp: React.FC<ShowbizVideoMusicAppProps> =
       const storySyncEvent: ShowbizPhoneToStoryEvent = {
         id: `p2s_yt_rel_cm_${now}`,
         kind: 'social',
-        summary: `${cleanName} (${mc.handle}) bình luận YouTube dưới sản phẩm "${activityRecord.videoTitle}" [ID:${release.id}]: "${text}"`,
+        summary: `${
+          activeSocial.isClone
+            ? `[NICK CLONE ẨN DANH ${activeSocial.displayName} ${activeSocial.handle}]`
+            : `${cleanName} (${commentHandle})`
+        } bình luận YouTube dưới sản phẩm "${activityRecord.videoTitle}" [ID:${release.id}]: "${text}"`,
         storyDateLabel: clockStamp.dateLabel || timeLabel,
         storyClockMinutes: clockStamp.clockMinutes,
         createdAt: now,
@@ -2552,19 +2623,40 @@ export const ShowbizVideoMusicApp: React.FC<ShowbizVideoMusicAppProps> =
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => void handleRefreshTrending()}
-              disabled={refreshingTrending}
-              className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-rose-500/20 px-3 text-xs font-semibold text-rose-100 ring-1 ring-inset ring-rose-400/35 transition-colors hover:bg-rose-500/30 disabled:opacity-50 whitespace-nowrap"
-            >
-              {refreshingTrending ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
+            <div className="flex shrink-0 items-center gap-1.5">
+              {onOpenCelebrityFollowers && (
+                <button
+                  type="button"
+                  onClick={onOpenCelebrityFollowers}
+                  className="relative inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-amber-500/15 px-2.5 text-xs font-semibold text-amber-100 ring-1 ring-inset ring-amber-400/35 transition-colors hover:bg-amber-500/25 whitespace-nowrap"
+                  title="Xem idol K-Pop và người nổi tiếng đang theo dõi kênh của bạn"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                  <span>Sao theo dõi</span>
+                  {celebrityFollowersCount > 0 && (
+                    <span className="rounded-md bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-bold leading-none tabular-nums text-amber-100">
+                      {celebrityFollowersCount}
+                    </span>
+                  )}
+                  {celebrityFollowersUnread > 0 && (
+                    <span className="h-2 w-2 rounded-full bg-amber-400 shrink-0" />
+                  )}
+                </button>
               )}
-              <span>Cập nhật Trending</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => void handleRefreshTrending()}
+                disabled={refreshingTrending}
+                className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-rose-500/20 px-3 text-xs font-semibold text-rose-100 ring-1 ring-inset ring-rose-400/35 transition-colors hover:bg-rose-500/30 disabled:opacity-50 whitespace-nowrap"
+              >
+                {refreshingTrending ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                )}
+                <span>Cập nhật Trending</span>
+              </button>
+            </div>
           </div>
 
           {/* Live Creator Audience Strip: Sub YouTube + Follow Insta + BXH Rank */}
@@ -2947,7 +3039,11 @@ export const ShowbizVideoMusicApp: React.FC<ShowbizVideoMusicAppProps> =
                                 handleAddTrendingVideoComment(item);
                               }
                             }}
-                            placeholder={`Viết bình luận dưới tên ${mc.name}...`}
+                            placeholder={
+                              activeSocial.isClone
+                                ? `Viết bình luận ẩn danh (${activeSocial.displayName})...`
+                                : `Viết bình luận dưới tên ${activeSocial.displayName}...`
+                            }
                             className="min-h-[36px] flex-1 rounded-xl bg-[#111a2d] px-3 text-xs text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none focus:ring-rose-400/50"
                           />
                           <button
@@ -2965,9 +3061,12 @@ export const ShowbizVideoMusicApp: React.FC<ShowbizVideoMusicAppProps> =
                         {/* Video Comments List */}
                         <div className="space-y-2">
                           {videoComments.map((cm) => {
-                            const toneLabel =
-                              cm.isMc
-                                ? 'Bạn'
+                            const isCloneCm = Boolean(cm.isCloneAccount);
+                            const isOfficialMcCm = Boolean(cm.isMc && !isCloneCm);
+                            const toneLabel = isOfficialMcCm
+                              ? 'Bạn'
+                              : isCloneCm
+                                ? 'Khán giả'
                                 : cm.tone === 'fan' || cm.tone === 'stan'
                                   ? 'Fan'
                                   : cm.tone === 'critic'
@@ -2981,14 +3080,20 @@ export const ShowbizVideoMusicApp: React.FC<ShowbizVideoMusicAppProps> =
                               <div
                                 key={cm.id}
                                 className={`rounded-xl px-2.5 py-2 text-[11.5px] ${
-                                  cm.isMc
+                                  isOfficialMcCm
                                     ? 'bg-sky-500/12 ring-1 ring-inset ring-sky-400/25'
-                                    : 'bg-white/[0.03] ring-1 ring-inset ring-white/[0.05]'
+                                    : isCloneCm
+                                      ? 'bg-violet-500/12 ring-1 ring-inset ring-violet-400/25'
+                                      : 'bg-white/[0.03] ring-1 ring-inset ring-white/[0.05]'
                                 }`}
                               >
                                 <div className="flex flex-wrap items-center justify-between gap-1.5">
                                   <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[11px]">
-                                    <span className="font-bold text-slate-100">
+                                    <span
+                                      className={`font-bold ${
+                                        isCloneCm ? 'text-violet-200' : 'text-slate-100'
+                                      }`}
+                                    >
                                       {cm.authorName}
                                     </span>
                                     <span className="text-slate-500">
@@ -2997,16 +3102,18 @@ export const ShowbizVideoMusicApp: React.FC<ShowbizVideoMusicAppProps> =
                                     <span className="text-slate-600">·</span>
                                     <span
                                       className={`font-medium ${
-                                        cm.isMc
+                                        isOfficialMcCm
                                           ? 'text-sky-300'
-                                          : cm.tone === 'hater'
-                                            ? 'text-amber-300'
-                                            : cm.tone === 'critic'
-                                              ? 'text-violet-300'
-                                              : 'text-slate-400'
+                                          : isCloneCm
+                                            ? 'text-violet-300'
+                                            : cm.tone === 'hater'
+                                              ? 'text-amber-300'
+                                              : cm.tone === 'critic'
+                                                ? 'text-violet-300'
+                                                : 'text-slate-400'
                                       }`}
                                     >
-                                      {cm.badgeLabel || toneLabel}
+                                      {isCloneCm ? toneLabel : cm.badgeLabel || toneLabel}
                                     </span>
                                   </div>
                                   <div className="flex items-center gap-2.5">
@@ -3775,6 +3882,23 @@ export const ShowbizVideoMusicApp: React.FC<ShowbizVideoMusicAppProps> =
               )}
             </div>
 
+            {/* Automatic Passive Studio Buff Indicator (No .wav upload required) */}
+            <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/[0.08] px-3 py-2 text-[11px] text-emerald-100">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span className="font-bold text-emerald-200">
+                  Studio Buff Tự Động · {passiveStudioBuff.audioQualityScore}/100 điểm âm thanh
+                </span>
+                <span className="font-semibold text-sky-200 tabular-nums">
+                  x{passiveStudioBuff.streamMultiplier.toFixed(2)} lượt nghe · +{passiveStudioBuff.criticScoreBonus} chuyên môn
+                </span>
+              </div>
+              <p className="mt-0.5 text-[10.5px] leading-snug text-emerald-100/85">
+                {passiveStudioBuff.equippedCount > 0
+                  ? `Tự động áp dụng từ ${passiveStudioBuff.equippedCount} thiết bị Studio đang trang bị (${passiveStudioBuff.equippedNames.slice(0, 3).join(', ')}${passiveStudioBuff.equippedNames.length > 3 ? '...' : ''}) — không cần chọn file âm thanh .wav.`
+                  : 'Mọi thiết bị bạn mua ở Phòng thu Studio sẽ tự động áp dụng vào chất lượng bản phát hành mà không cần chọn file .wav.'}
+              </p>
+            </div>
+
             <button
               type="button"
               onClick={() => void handleUploadMusicRelease()}
@@ -4421,7 +4545,11 @@ export const ShowbizVideoMusicApp: React.FC<ShowbizVideoMusicAppProps> =
                                   <div className="flex flex-wrap items-center gap-x-1.5 text-[11px]">
                                     <span
                                       className={`font-bold ${
-                                        cm.isMc ? 'text-sky-300' : 'text-slate-100'
+                                        cm.isMc && !cm.isCloneAccount
+                                          ? 'text-sky-300'
+                                          : cm.isCloneAccount
+                                            ? 'text-violet-200'
+                                            : 'text-slate-100'
                                       }`}
                                     >
                                       {cm.authorName}
@@ -4433,9 +4561,15 @@ export const ShowbizVideoMusicApp: React.FC<ShowbizVideoMusicAppProps> =
                                       ·
                                     </span>
                                     <span
-                                      className={`font-medium ${getToneTextColor(cm.tone)}`}
+                                      className={`font-medium ${
+                                        cm.isCloneAccount
+                                          ? 'text-violet-300'
+                                          : getToneTextColor(cm.tone)
+                                      }`}
                                     >
-                                      {getToneLabel(cm.tone, cm.badgeLabel)}
+                                      {cm.isCloneAccount
+                                        ? 'Khán giả'
+                                        : getToneLabel(cm.tone, cm.badgeLabel)}
                                     </span>
                                     {cm.storyTimeLabel && (
                                       <>

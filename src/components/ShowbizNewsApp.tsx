@@ -17,11 +17,13 @@ import {
 } from 'lucide-react';
 import type {
   ArkState,
+  ShowbizEconomyState,
   ShowbizMusicComment,
   ShowbizNewsArticle,
   ShowbizNewsCategory,
   ShowbizPhoneState,
 } from '../types/ark';
+import { ShowbizFashionWeekPanel } from './ShowbizFashionWeekPanel';
 import { hasImageGeneratorConfigured } from '../types/ark';
 import { useResolvedMediaUrl } from '../hooks/useResolvedMediaUrl';
 import {
@@ -34,7 +36,7 @@ import {
   refreshNewsArticleCommentsPreservingMc,
   refreshShowbizNewsWithAi,
 } from '../utils/showbizMediaEngine';
-import { getShowbizMcProfile } from '../utils/showbizPhone';
+import { getActiveSocialIdentity, getShowbizMcProfile } from '../utils/showbizPhone';
 import {
   computeNaturalMcCommentLikesBoost,
   generateNewsArticleCommentsWithAi,
@@ -47,13 +49,17 @@ import {
 import { useHorizontalDragScroll } from '../utils/useHorizontalDragScroll';
 import { useScrollActiveTabIntoView } from '../utils/useScrollActiveTabIntoView';
 
-type NewsFilter = 'all' | ShowbizNewsCategory;
+type NewsFilter = 'all' | 'fashion_week' | ShowbizNewsCategory;
 
 interface ShowbizNewsAppProps {
   state: ArkState;
   phone: ShowbizPhoneState;
+  economy?: ShowbizEconomyState;
   onUpdatePhone: (
     updater: (prev: ShowbizPhoneState) => ShowbizPhoneState,
+  ) => void;
+  onUpdateEconomy?: (
+    updater: (prev: ShowbizEconomyState) => ShowbizEconomyState,
   ) => void;
   onBridgeToStory: (
     storyPrompt: string,
@@ -67,6 +73,12 @@ interface ShowbizNewsAppProps {
     kind: 'news' | 'video' | 'post';
   }) => void;
   onAdvancePhoneClock?: (deltaMinutes: number, reason: string) => void;
+  onAdvanceStoryClock?: (
+    deltaMinutes: number,
+    reason: string,
+  ) => { prevLabel: string; nextLabel: string } | null;
+  requestedFilter?: 'fashion_week' | null;
+  onClearRequestedFilter?: () => void;
 }
 
 const NEWS_CATEGORY_LABELS: Record<ShowbizNewsCategory, string> = {
@@ -147,12 +159,17 @@ export const ShowbizNewsApp: React.FC<ShowbizNewsAppProps> = React.memo(
   ({
     state,
     phone,
+    economy,
     onUpdatePhone,
+    onUpdateEconomy,
     onBridgeToStory,
     onShowBanner,
     onOpenSocialTab,
     onShareToDm,
     onAdvancePhoneClock,
+    onAdvanceStoryClock,
+    requestedFilter,
+    onClearRequestedFilter,
   }) => {
     const mc = useMemo(
       () => getShowbizMcProfile(state),
@@ -165,19 +182,32 @@ export const ShowbizNewsApp: React.FC<ShowbizNewsAppProps> = React.memo(
         state.portraitBank?.portraits,
         state.showbizPhone?.customDisplayName,
         state.showbizPhone?.customHandle,
+        state.showbizPhone?.activeSocialAccountId,
+        state.showbizPhone?.cloneAccounts,
       ],
     );
+    const activeSocial = useMemo(() => getActiveSocialIdentity(state), [state]);
 
     const storyClockLabel = getStoryClockCompactLabel(state);
     const articles = phone.newsArticles || [];
     const canGenImages = hasImageGeneratorConfigured(state.config);
 
-    const [filter, setFilter] = useState<NewsFilter>('all');
+    const [filter, setFilter] = useState<NewsFilter>(
+      requestedFilter === 'fashion_week' ? 'fashion_week' : 'all',
+    );
     const filterTabsRef = useScrollActiveTabIntoView(filter);
     const filterDragProps = useHorizontalDragScroll(filterTabsRef);
     const [selectedArticleId, setSelectedArticleId] = useState<string | null>(
       null,
     );
+
+    useEffect(() => {
+      if (requestedFilter === 'fashion_week') {
+        setFilter('fashion_week');
+        setSelectedArticleId(null);
+        onClearRequestedFilter?.();
+      }
+    }, [requestedFilter, onClearRequestedFilter]);
     const [refreshing, setRefreshing] = useState(false);
     const [generatingThumbId, setGeneratingThumbId] = useState<string | null>(
       null,
@@ -189,6 +219,7 @@ export const ShowbizNewsApp: React.FC<ShowbizNewsAppProps> = React.memo(
       Record<string, boolean>
     >({});
     const [newsCommentDraft, setNewsCommentDraft] = useState('');
+    const [visibleCount, setVisibleCount] = useState(12);
     const [reloadingNewsCommentsId, setReloadingNewsCommentsId] = useState<
       string | null
     >(null);
@@ -197,7 +228,7 @@ export const ShowbizNewsApp: React.FC<ShowbizNewsAppProps> = React.memo(
     >({});
 
     const filteredArticles = useMemo(() => {
-      if (filter === 'all') return articles;
+      if (filter === 'all' || filter === 'fashion_week') return articles;
       return articles.filter((a) => a.category === filter);
     }, [articles, filter]);
 
@@ -384,16 +415,17 @@ export const ShowbizNewsApp: React.FC<ShowbizNewsAppProps> = React.memo(
       const now = Date.now();
       const mcComment: ShowbizMusicComment = {
         id: `sb_news_mc_${now}`,
-        authorName: mc.name,
-        authorHandle: mc.handle,
-        tone: 'npc',
-        badgeLabel: 'Bạn',
+        authorName: activeSocial.displayName,
+        authorHandle: activeSocial.handle,
+        tone: activeSocial.isClone ? 'netizen' : 'npc',
+        badgeLabel: activeSocial.isClone ? 'Độc giả' : 'Bạn',
         text,
         likes: 1,
         likedByMc: true,
         createdAt: now,
         storyTimeLabel: getStoryClockCompactLabel(state),
         isMc: true,
+        ...(activeSocial.isClone ? { isCloneAccount: true } : {}),
       };
       onUpdatePhone((prev) => ({
         ...prev,
@@ -460,7 +492,11 @@ export const ShowbizNewsApp: React.FC<ShowbizNewsAppProps> = React.memo(
               {
                 id: `ev_news_mc_${Date.now()}`,
                 kind: 'social' as const,
-                summary: `Tin tức (${article.sourceOutlet}) "${article.headline.slice(0, 75)}" — ${mc.name} bình luận thật: "${text}" → Phản hồi: ${replyPreview}`,
+                summary: `Tin tức (${article.sourceOutlet}) "${article.headline.slice(0, 75)}" — ${
+                  activeSocial.isClone
+                    ? `[NICK CLONE ẨN DANH ${activeSocial.displayName} ${activeSocial.handle}]`
+                    : mc.name
+                } bình luận thật: "${text}" → Phản hồi: ${replyPreview}`,
                 storyDateLabel: liveClockStr,
                 createdAt: Date.now(),
               },
@@ -849,7 +885,11 @@ export const ShowbizNewsApp: React.FC<ShowbizNewsAppProps> = React.memo(
                       handleAddArticleComment(selectedArticle);
                     }
                   }}
-                  placeholder={`Viết bình luận bài báo dưới tên ${mc.name}...`}
+                  placeholder={
+                    activeSocial.isClone
+                      ? `Viết bình luận ẩn danh bằng Nick Clone ${activeSocial.displayName}...`
+                      : `Viết bình luận bài báo dưới tên ${activeSocial.displayName}...`
+                  }
                   className="min-h-[36px] flex-1 rounded-xl bg-[#0a101d] px-3 text-xs text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none focus:ring-amber-400/50"
                 />
                 <button
@@ -865,38 +905,49 @@ export const ShowbizNewsApp: React.FC<ShowbizNewsAppProps> = React.memo(
               </div>
 
               <div className="space-y-1.5">
-                {selectedArticleComments.map((cm) => (
-                  <div
-                    key={cm.id}
-                    className={`rounded-xl px-2.5 py-2 text-[11.5px] ${
-                      cm.isMc
-                        ? 'bg-sky-500/12 ring-1 ring-inset ring-sky-400/30'
-                        : 'bg-[#0a101d] ring-1 ring-inset ring-white/[0.05]'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-x-1.5 text-[11px]">
-                          <span
-                            className={`font-bold ${
-                              cm.isMc ? 'text-sky-200' : 'text-slate-100'
-                            }`}
-                          >
-                            {cm.authorName}
-                          </span>
-                          <span className="text-slate-500">{cm.authorHandle}</span>
-                          {cm.badgeLabel && (
+                {selectedArticleComments.map((cm) => {
+                  const isCloneCm = Boolean(cm.isCloneAccount);
+                  const isOfficialMcCm = Boolean(cm.isMc && !isCloneCm);
+                  return (
+                    <div
+                      key={cm.id}
+                      className={`rounded-xl px-2.5 py-2 text-[11.5px] ${
+                        isOfficialMcCm
+                          ? 'bg-sky-500/12 ring-1 ring-inset ring-sky-400/30'
+                          : isCloneCm
+                            ? 'bg-violet-500/12 ring-1 ring-inset ring-violet-400/30'
+                            : 'bg-[#0a101d] ring-1 ring-inset ring-white/[0.05]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-1.5 text-[11px]">
                             <span
-                              className={`rounded px-1.5 py-0.5 text-[9.5px] font-semibold ${
-                                cm.isMc
-                                  ? 'bg-sky-500/22 text-sky-200'
-                                  : 'bg-white/[0.07] text-slate-300'
+                              className={`font-bold ${
+                                isOfficialMcCm
+                                  ? 'text-sky-200'
+                                  : isCloneCm
+                                    ? 'text-violet-200'
+                                    : 'text-slate-100'
                               }`}
                             >
-                              {cm.badgeLabel}
+                              {cm.authorName}
                             </span>
-                          )}
-                        </div>
+                            <span className="text-slate-500">{cm.authorHandle}</span>
+                            {(isCloneCm ? 'Độc giả' : cm.badgeLabel) && (
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[9.5px] font-semibold ${
+                                  isOfficialMcCm
+                                    ? 'bg-sky-500/22 text-sky-200'
+                                    : isCloneCm
+                                      ? 'bg-violet-500/22 text-violet-200'
+                                      : 'bg-white/[0.07] text-slate-300'
+                                }`}
+                              >
+                                {isCloneCm ? 'Độc giả' : cm.badgeLabel}
+                              </span>
+                            )}
+                          </div>
                         <p className="mt-1 leading-snug text-slate-200">
                           {cm.text}
                         </p>
@@ -919,7 +970,8 @@ export const ShowbizNewsApp: React.FC<ShowbizNewsAppProps> = React.memo(
                       </button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </article>
@@ -971,6 +1023,7 @@ export const ShowbizNewsApp: React.FC<ShowbizNewsAppProps> = React.memo(
             {(
               [
                 { id: 'all' as const, label: 'Tất cả' },
+                { id: 'fashion_week' as const, label: '✦ Fashion Week' },
                 { id: 'drama' as const, label: 'Drama' },
                 { id: 'interview' as const, label: 'Phỏng vấn' },
                 { id: 'music' as const, label: 'Âm nhạc' },
@@ -985,8 +1038,12 @@ export const ShowbizNewsApp: React.FC<ShowbizNewsAppProps> = React.memo(
                 onClick={() => setFilter(cat.id)}
                 className={`min-h-[34px] shrink-0 rounded-lg px-2.5 text-[11.5px] font-semibold transition-colors whitespace-nowrap ${
                   filter === cat.id
-                    ? 'bg-amber-500/22 text-amber-100 ring-1 ring-inset ring-amber-400/40'
-                    : 'bg-white/[0.04] text-slate-400 hover:bg-white/[0.09] hover:text-slate-200'
+                    ? cat.id === 'fashion_week'
+                      ? 'bg-gradient-to-r from-amber-500/30 to-rose-500/28 text-amber-100 ring-1 ring-inset ring-amber-400/55'
+                      : 'bg-amber-500/22 text-amber-100 ring-1 ring-inset ring-amber-400/40'
+                    : cat.id === 'fashion_week'
+                      ? 'bg-amber-500/10 text-amber-200 ring-1 ring-inset ring-amber-400/25 hover:bg-amber-500/20'
+                      : 'bg-white/[0.04] text-slate-400 hover:bg-white/[0.09] hover:text-slate-200'
                 }`}
               >
                 {cat.label}
@@ -995,8 +1052,20 @@ export const ShowbizNewsApp: React.FC<ShowbizNewsAppProps> = React.memo(
           </div>
         </div>
 
-        {/* Articles List */}
-        {articles.length === 0 ? (
+        {/* Fashion Week Sub-Tab or Articles List */}
+        {filter === 'fashion_week' ? (
+          <ShowbizFashionWeekPanel
+            state={state}
+            phone={phone}
+            economy={economy}
+            onUpdatePhone={onUpdatePhone}
+            onUpdateEconomy={onUpdateEconomy}
+            onBridgeToStory={onBridgeToStory}
+            onShowBanner={onShowBanner}
+            onAdvancePhoneClock={onAdvancePhoneClock}
+            onAdvanceStoryClock={onAdvanceStoryClock}
+          />
+        ) : articles.length === 0 ? (
           <div className="rounded-2xl border border-white/[0.08] bg-[#101829] p-5 text-center">
             <Newspaper className="mx-auto h-7 w-7 text-amber-400" />
             <p className="mt-2 text-xs font-semibold text-slate-100">
@@ -1025,7 +1094,7 @@ export const ShowbizNewsApp: React.FC<ShowbizNewsAppProps> = React.memo(
           </div>
         ) : (
           <div className="space-y-2.5">
-            {filteredArticles.map((article) => (
+            {filteredArticles.slice(0, visibleCount).map((article) => (
               <article
                 key={article.id}
                 className="rounded-2xl border border-white/[0.08] bg-[#101829] p-3 transition-colors hover:border-white/[0.15]"
@@ -1132,6 +1201,15 @@ export const ShowbizNewsApp: React.FC<ShowbizNewsAppProps> = React.memo(
                 </div>
               </article>
             ))}
+            {filteredArticles.length > visibleCount && (
+              <button
+                type="button"
+                onClick={() => setVisibleCount((c) => c + 12)}
+                className="w-full rounded-xl border border-white/[0.08] bg-[#101829] py-2.5 text-xs font-semibold text-amber-200 transition-colors hover:bg-[#16223a]"
+              >
+                Xem thêm tin tức ({filteredArticles.length - visibleCount} bài còn lại)
+              </button>
+            )}
           </div>
         )}
       </div>

@@ -17,7 +17,11 @@ import type {
   ShowbizRedditPost,
 } from '../types/ark';
 import { formatCompactMediaCount } from '../utils/showbizMediaEngine';
-import { getShowbizMcProfile, makeShowbizHandle } from '../utils/showbizPhone';
+import {
+  getActiveSocialIdentity,
+  getShowbizMcProfile,
+  makeShowbizHandle,
+} from '../utils/showbizPhone';
 import {
   buildRedditPostStoryBridgePrompt,
   buildSeedOrScanRedditPosts,
@@ -67,8 +71,11 @@ export const ShowbizRedditApp: React.FC<ShowbizRedditAppProps> = React.memo(
         state.activeStoryCompanionId,
         state.showbizPhone?.customDisplayName,
         state.showbizPhone?.customHandle,
+        state.showbizPhone?.activeSocialAccountId,
+        state.showbizPhone?.cloneAccounts,
       ],
     );
+    const activeSocial = useMemo(() => getActiveSocialIdentity(state), [state]);
 
     const stamp = useMemo(
       () => getStoryClockStamp(state.memory?.storyClock),
@@ -93,6 +100,7 @@ export const ShowbizRedditApp: React.FC<ShowbizRedditAppProps> = React.memo(
     const [reloadingPostId, setReloadingPostId] = useState<string | null>(null);
     const [commentLoadingPostId, setCommentLoadingPostId] = useState<string | null>(null);
     const [scanningReddit, setScanningReddit] = useState(false);
+    const [visibleCount, setVisibleCount] = useState(12);
 
     // Auto-seed / auto-scan Reddit communities on mount or day rollover / story updates
     const initKeyRef = useRef<string>('');
@@ -199,24 +207,32 @@ export const ShowbizRedditApp: React.FC<ShowbizRedditAppProps> = React.memo(
       const cleanBody = newBody.trim();
       if (!cleanTitle || !cleanBody) return;
       const now = Date.now();
-      const mcName = getCleanMcStageName(state);
-      const mcRedditUser = `u/${(mc.handle || makeShowbizHandle(mcName)).replace(/^@/, '')}`;
+      const mcName = activeSocial.isClone
+        ? activeSocial.displayName
+        : getCleanMcStageName(state);
+      const mcRedditUser = activeSocial.isClone
+        ? activeSocial.redditHandle
+        : `u/${(mc.officialHandle || mc.handle || makeShowbizHandle(mcName)).replace(/^@/, '')}`;
 
       const post: ShowbizRedditPost = {
         id: `rd_mc_${now}_${Math.random().toString(36).slice(2, 6)}`,
         subreddit: newSubreddit,
-        flair: newFlair,
+        flair:
+          activeSocial.isClone && /ama|official/i.test(newFlair)
+            ? 'Discussion'
+            : newFlair,
         title: cleanTitle.slice(0, 220),
         authorHandle: mcRedditUser,
         body: cleanBody.slice(0, 1200),
-        upvotes: 18 + (now % 90),
-        upvoteRatio: 94,
+        upvotes: activeSocial.isClone ? 3 + (now % 14) : 18 + (now % 90),
+        upvoteRatio: activeSocial.isClone ? 88 : 94,
         userVote: 1,
         comments: [],
         storyDateLabel: stamp.dateLabel,
         storyDayKey: stamp.dayKey,
         createdAt: now,
         isMc: true,
+        ...(activeSocial.isClone ? { isCloneAccount: true } : {}),
       };
 
       onUpdatePhone((prev) => ({
@@ -338,15 +354,20 @@ export const ShowbizRedditApp: React.FC<ShowbizRedditAppProps> = React.memo(
       const text = (commentDrafts[post.id] || '').trim();
       if (!text) return;
       const now = Date.now();
-      const mcName = getCleanMcStageName(state);
-      const mcRedditUser = `u/${(mc.handle || makeShowbizHandle(mcName)).replace(/^@/, '')}`;
+      const mcName = activeSocial.isClone
+        ? activeSocial.displayName
+        : getCleanMcStageName(state);
+      const mcRedditUser = activeSocial.isClone
+        ? activeSocial.redditHandle
+        : `u/${(mc.officialHandle || mc.handle || makeShowbizHandle(mcName)).replace(/^@/, '')}`;
       const cm: ShowbizRedditComment = {
         id: `rd_mc_c_${now}_${Math.random().toString(36).slice(2, 6)}`,
         authorHandle: mcRedditUser,
-        flair: 'Verified Artist',
+        ...(activeSocial.isClone ? {} : { flair: 'Verified Artist' }),
         text: text.slice(0, 520),
-        upvotes: 16 + (now % 64),
+        upvotes: activeSocial.isClone ? 2 + (now % 8) : 16 + (now % 64),
         isMc: true,
+        ...(activeSocial.isClone ? { isCloneAccount: true } : {}),
         createdAt: now,
         storyDateLabel: stamp.dateLabel,
       };
@@ -404,7 +425,11 @@ export const ShowbizRedditApp: React.FC<ShowbizRedditAppProps> = React.memo(
               {
                 id: `ev_rd_mc_${Date.now()}`,
                 kind: 'social' as const,
-                summary: `Reddit (${post.subreddit} "${String(post.title || '').slice(0, 75)}") — ${mcName} bình luận thật: "${text}" → Phản hồi: ${replyPreview}`,
+                summary: `Reddit (${post.subreddit} "${String(post.title || '').slice(0, 75)}") — ${
+                  activeSocial.isClone
+                    ? `[NICK CLONE ẨN DANH ${activeSocial.redditHandle}]`
+                    : mcName
+                } bình luận thật: "${text}" → Phản hồi: ${replyPreview}`,
                 storyDateLabel: liveClockStr,
                 createdAt: Date.now(),
               },
@@ -580,7 +605,7 @@ export const ShowbizRedditApp: React.FC<ShowbizRedditAppProps> = React.memo(
           </div>
         ) : (
           <div className="space-y-2.5">
-            {filteredPosts.map((post) => {
+            {filteredPosts.slice(0, visibleCount).map((post) => {
               const isOpen = Boolean(openThreads[post.id]);
               return (
                 <article
@@ -722,9 +747,11 @@ export const ShowbizRedditApp: React.FC<ShowbizRedditAppProps> = React.memo(
                           <div
                             key={cm.id}
                             className={`rounded-lg border-l-2 px-2.5 py-2 text-xs ${
-                              cm.isMc
+                              cm.isMc && !cm.isCloneAccount
                                 ? 'border-orange-400 bg-orange-500/10'
-                                : 'border-slate-700 bg-[#101829]'
+                                : cm.isCloneAccount
+                                  ? 'border-violet-400 bg-violet-500/10'
+                                  : 'border-slate-700 bg-[#101829]'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
@@ -766,7 +793,11 @@ export const ShowbizRedditApp: React.FC<ShowbizRedditAppProps> = React.memo(
                               handleSubmitComment(post);
                             }
                           }}
-                          placeholder={`Viết bình luận vào ${post.subreddit}...`}
+                          placeholder={
+                            activeSocial.isClone
+                              ? `Viết bình luận ẩn danh (${activeSocial.redditHandle}) vào ${post.subreddit}...`
+                              : `Viết bình luận vào ${post.subreddit}...`
+                          }
                           className="min-h-[36px] min-w-0 flex-1 rounded-xl bg-[#101829] px-3 text-xs text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none focus:ring-orange-400/50"
                         />
                         <button
@@ -784,6 +815,15 @@ export const ShowbizRedditApp: React.FC<ShowbizRedditAppProps> = React.memo(
                 </article>
               );
             })}
+            {filteredPosts.length > visibleCount && (
+              <button
+                type="button"
+                onClick={() => setVisibleCount((c) => c + 12)}
+                className="w-full rounded-xl border border-white/[0.08] bg-[#101829] py-2.5 text-xs font-semibold text-orange-200 transition-colors hover:bg-[#16223a]"
+              >
+                Xem thêm bài Reddit ({filteredPosts.length - visibleCount} còn lại)
+              </button>
+            )}
           </div>
         )}
       </div>

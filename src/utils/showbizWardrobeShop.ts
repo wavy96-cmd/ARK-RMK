@@ -10,7 +10,8 @@ import type {
 } from '../types/ark';
 
 export const WARDROBE_SLOT_LABELS: Record<ShowbizWardrobeSlot, string> = {
-  clothing: 'Quần áo',
+  tops: 'Áo',
+  bottoms: 'Quần',
   footwear: 'Giày dép',
   eyewear: 'Kính mắt',
   necklace: 'Dây chuyền',
@@ -20,7 +21,8 @@ export const WARDROBE_SLOT_LABELS: Record<ShowbizWardrobeSlot, string> = {
 };
 
 export const WARDROBE_SLOT_ORDER: ShowbizWardrobeSlot[] = [
-  'clothing',
+  'tops',
+  'bottoms',
   'footwear',
   'eyewear',
   'necklace',
@@ -31,14 +33,42 @@ export const WARDROBE_SLOT_ORDER: ShowbizWardrobeSlot[] = [
 
 /** Số lượng món tối đa có thể đeo/mặc cùng lúc ở mỗi slot */
 export const WARDROBE_SLOT_MAX_EQUIPPED: Record<ShowbizWardrobeSlot, number> = {
-  clothing: 4, // Áo khoác + áo trong + quần / set
-  footwear: 1,
-  eyewear: 1,
-  necklace: 2,
-  watch: 1,
-  jewelry: 4, // Nhẫn + vòng tay + khuyên tai + cài áo
-  accessory: 3, // Túi xách + mũ + thắt lưng / khăn
+  tops: 2, // Áo trong + áo khoác ngoài (layering)
+  bottoms: 1, // 1 quần
+  footwear: 1, // 1 đôi giày/dép
+  eyewear: 1, // 1 kính mắt
+  necklace: 2, // Tối đa 2 dây chuyền
+  watch: 1, // 1 đồng hồ
+  jewelry: 2, // Tối đa 2 món trang sức
+  accessory: 2, // Tối đa 2 món phụ kiện
 };
+
+const BOTTOMS_KEYWORD_RE =
+  /(?:quần|jeans|denim\s*pant|trouser|pants|cargo|shorts|jogger|chinos|slacks|legging|váy|skirt|bottoms)/i;
+
+export function normalizeWardrobeSlot(
+  rawSlot: unknown,
+  name?: string,
+  categoryLabel?: string,
+): ShowbizWardrobeSlot {
+  if (
+    rawSlot === 'tops' ||
+    rawSlot === 'bottoms' ||
+    rawSlot === 'footwear' ||
+    rawSlot === 'eyewear' ||
+    rawSlot === 'necklace' ||
+    rawSlot === 'watch' ||
+    rawSlot === 'jewelry' ||
+    rawSlot === 'accessory'
+  ) {
+    return rawSlot;
+  }
+  const hay = `${name || ''} ${categoryLabel || ''}`;
+  if (BOTTOMS_KEYWORD_RE.test(hay) && !/(?:áo\s*khoác|jacket|hoodie|shirt|blazer|coat|cardigan|varsity|vest)/i.test(hay)) {
+    return 'bottoms';
+  }
+  return 'tops';
+}
 
 export type FashionHouseGroupId =
   | 'couture_luxury'
@@ -137,8 +167,9 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'Haute Maroquinerie · Street-Couture · Trunk & Sneaker',
     '$850 – $58.000',
     [
-      ['LV Monogram Leather Blouson', 'clothing', 'Áo khoác da', 'Da cừu dập Monogram chìm', 'Đen Obsidian', 'Luxury Runway', 'FW26 Showpiece', 6800],
-      ['LV Damier Heritage Wool Varsity', 'clothing', 'Áo khoác Varsity', 'Dạ Wool + tay da bê', 'Nâu Damier / Kem', 'Pharrell Era', 'Runway Drop', 5400],
+      ['LV Monogram Leather Blouson', 'tops', 'Áo khoác da', 'Da cừu dập Monogram chìm', 'Đen Obsidian', 'Luxury Runway', 'FW26 Showpiece', 6800],
+      ['LV Damier Heritage Wool Varsity', 'tops', 'Áo khoác Varsity', 'Dạ Wool + tay da bê', 'Nâu Damier / Kem', 'Pharrell Era', 'Runway Drop', 5400],
+      ['LV Carpenter Damier Denim Jeans', 'bottoms', 'Quần Jeans Carpenter', 'Denim Nhật dệt họa tiết Damier', 'Xanh Indigo Wash', 'Pharrell Street', 'Runway Drop', 2150],
       ['LV Trainer Sneaker Crystal', 'footwear', 'Sneaker Low-Top', 'Da bê Ý nạm đá pha lê', 'Trắng / Bạc ánh kim', 'Hype Luxury', 'Limited Edition', 2350],
       ['LV 1.1 Millionaires Sunglasses', 'eyewear', 'Kính râm', 'Acetate cắt vát + bản lề vàng', 'Đen / Khóa Vàng', 'Hip-Hop Icon', 'Signature', 960],
       ['LV Cuban Chain Links Necklace', 'necklace', 'Dây chuyền bản lớn', 'Kim loại mạ Palladium khắc Monogram', 'Bạc Chrome', 'Stage Flex', 'Atelier', 1650],
@@ -155,8 +186,8 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'Tweed Couture · Classic Flap · Fine Jewelry & J12',
     '$1.100 – $42.000',
     [
-      ['Chanel Lesage Bouclé Tweed Jacket', 'clothing', 'Áo khoác Tweed', 'Vải Tweed Lesage dệt sợi kim tuyến', 'Đen / Trắng Ngà', 'Parisian Couture', 'Métiers d’Art', 11200],
-      ['Chanel Cashmere CC Cardigan', 'clothing', 'Áo len Cardigan', 'Cashmere Scotland 100%', 'Kem / Cúc ngọc trai', 'Quiet Luxury', 'Cruise', 4850],
+      ['Chanel Lesage Bouclé Tweed Jacket', 'tops', 'Áo khoác Tweed', 'Vải Tweed Lesage dệt sợi kim tuyến', 'Đen / Trắng Ngà', 'Parisian Couture', 'Métiers d’Art', 11200],
+      ['Chanel Cashmere CC Cardigan', 'tops', 'Áo len Cardigan', 'Cashmere Scotland 100%', 'Kem / Cúc ngọc trai', 'Quiet Luxury', 'Cruise', 4850],
       ['Chanel Combat Lambskin Boots', 'footwear', 'Boots cổ cao', 'Da cừu mềm chần trám', 'Đen tuyền', 'Chic Edge', 'Autumn-Winter', 2150],
       ['Chanel Shield Runway Sunglasses', 'eyewear', 'Kính râm bản rộng', 'Acetate đen + càng xích vàng', 'Đen / Vàng cổ điển', 'Red Carpet', 'Runway', 890],
       ['Chanel Coco Crush Quilted Ring', 'jewelry', 'Nhẫn vàng 18K', 'Vàng trắng 18K nạm kim cương', 'Bạch kim / Kim cương', 'Fine Jewelry', 'Signature', 4200],
@@ -172,8 +203,9 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'Tailoring · Oblique Street · Saddle & B30',
     '$780 – $28.000',
     [
-      ['Dior Tailleur Oblique Wrap Blazer', 'clothing', 'Áo Blazer may đo', 'Len Virgin Wool cao cấp', 'Đen Tuyền / Xám Charcoal', 'Modern Tailoring', 'Men’s Couture', 3900],
-      ['Dior Oblique Silk Bowling Shirt', 'clothing', 'Áo sơ mi lụa', 'Lụa Twill Ý họa tiết Oblique', 'Xanh Navy / Kem', 'Resort Luxury', 'Capsule', 2100],
+      ['Dior Tailleur Oblique Wrap Blazer', 'tops', 'Áo Blazer may đo', 'Len Virgin Wool cao cấp', 'Đen Tuyền / Xám Charcoal', 'Modern Tailoring', 'Men’s Couture', 3900],
+      ['Dior Oblique Silk Bowling Shirt', 'tops', 'Áo sơ mi lụa', 'Lụa Twill Ý họa tiết Oblique', 'Xanh Navy / Kem', 'Resort Luxury', 'Capsule', 2100],
+      ['Dior Virgin Wool Pleated Trousers', 'bottoms', 'Quần âu xếp ly', 'Len Virgin Wool Pháp đứng phom', 'Đen Noir / Xám Đá', 'Paris Tailoring', 'Men’s Couture', 1450],
       ['Dior B30 Technical Mesh Runner', 'footwear', 'Sneaker Runner', 'Lưới kỹ thuật + Da bê phản quang', 'Bạc / Trắng Kem', 'Sport-Luxury', 'Bestseller', 1190],
       ['DiorBlackSuit S10I Sunglasses', 'eyewear', 'Kính râm vuông', 'Acetate đen bóng + khớp CD', 'Đen Khói', 'Parisian Chic', 'Classic', 620],
       ['Dior CD Icon Chain Link Necklace', 'necklace', 'Dây chuyền mắt xích', 'Đồng thau mạ bạc Palladium', 'Bạc sáng', 'Street-Couture', 'Icon', 980],
@@ -189,8 +221,8 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'Ultra-Luxury Leather · Cashmere · Birkin & Kelly',
     '$1.250 – $95.000',
     [
-      ['Hermès Double-Face Cashmere Overcoat', 'clothing', 'Áo măng tô dài', 'Cashmere hai mặt khâu tay', 'Nâu Camel / Etoupe', 'Ultimate Old Money', 'Atelier Paris', 12800],
-      ['Hermès Lambskin Blouson Jacket', 'clothing', 'Áo khoác da', 'Da cừu non Plongé cực mềm', 'Nâu Espresso', 'Quiet Luxury', 'Ready-to-Wear', 10500],
+      ['Hermès Double-Face Cashmere Overcoat', 'tops', 'Áo măng tô dài', 'Cashmere hai mặt khâu tay', 'Nâu Camel / Etoupe', 'Ultimate Old Money', 'Atelier Paris', 12800],
+      ['Hermès Lambskin Blouson Jacket', 'tops', 'Áo khoác da', 'Da cừu non Plongé cực mềm', 'Nâu Espresso', 'Quiet Luxury', 'Ready-to-Wear', 10500],
       ['Hermès Bouncing Suede Sneaker', 'footwear', 'Sneaker da lộn', 'Da dê lộn + đế tương phản chữ H', 'Kem / Cam Hermès', 'Refined Casual', 'Signature', 1120],
       ['Hermès Chaîne d’Ancre GM Bracelet', 'jewelry', 'Vòng tay bạc 925', 'Bạc Sterling 925 đúc thủ công', 'Bạc sáng', 'Collector', 'Paris Iconic', 1850],
       ['Hermès H08 Titanium Automatic', 'watch', 'Đồng hồ cơ Titanium', 'Vỏ Titanium phun cát + dây cao su', 'Xám Titan / Cam', 'Sport Haute', 'Calibre H1837', 7450],
@@ -207,8 +239,9 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'Italian Maximalism · Horsebit · GG Monogram',
     '$580 – $14.500',
     [
-      ['Gucci GG Jacquard Wool Bomber', 'clothing', 'Áo khoác Bomber', 'Len Jacquard dệt monogram GG', 'Nâu Be / Sọc Web', 'Italian Retro', 'Archive', 3200],
-      ['Gucci Ancora Tailored Suit Set', 'clothing', 'Bộ Suit 2 mảnh', 'Len Ý Super 140s đứng phom', 'Đỏ Ancora / Đen', 'Red Carpet', 'Runway', 4950],
+      ['Gucci GG Jacquard Wool Bomber', 'tops', 'Áo khoác Bomber', 'Len Jacquard dệt monogram GG', 'Nâu Be / Sọc Web', 'Italian Retro', 'Archive', 3200],
+      ['Gucci Ancora Tailored Suit Jacket', 'tops', 'Áo Suit Jacket may đo', 'Len Ý Super 140s đứng phom', 'Đỏ Ancora / Đen', 'Red Carpet', 'Runway', 3650],
+      ['Gucci Web-Stripe Tailored Wool Pants', 'bottoms', 'Quần âu sọc Web', 'Len Ý dệt mịn viền sọc xanh đỏ', 'Đen / Xanh Đỏ Web', 'Italian Heritage', 'Runway', 1390],
       ['Gucci 1953 Horsebit Leather Loafer', 'footwear', 'Giày Loafer da', 'Da bê Ý bóng + khóa hàm thiếc vàng', 'Đen / Khóa Vàng', 'Heritage Classic', '1953 Icon', 990],
       ['Gucci Rectangular Acetate Shades', 'eyewear', 'Kính râm bản ngang', 'Acetate dày + logo vàng càng kính', 'Đen / Tròng Đen', 'Milan Street', 'Core', 560],
       ['Gucci Interlocking G Silver Necklace', 'necklace', 'Dây chuyền bạc 925', 'Bạc 925 hoàn thiện cổ điển', 'Bạc Vintage', 'Italian Rock', 'Signature', 740],
@@ -223,8 +256,9 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'Re-Nylon Tech · Monolith Boots · Minimalist Milan',
     '$620 – $11.000',
     [
-      ['Prada Re-Nylon Cropped Blouson', 'clothing', 'Áo khoác Re-Nylon', 'Vải Re-Nylon tái chế cao cấp + tam giác tráng men', 'Đen Tuyền', 'Tech-Minimal', 'Signature', 2650],
-      ['Prada Brushed Leather Trench Coat', 'clothing', 'Áo Trench da bóng', 'Da bê Spazzolato bóng gương', 'Đen Obsidian', 'Avant-Minimal', 'Runway', 8400],
+      ['Prada Re-Nylon Cropped Blouson', 'tops', 'Áo khoác Re-Nylon', 'Vải Re-Nylon tái chế cao cấp + tam giác tráng men', 'Đen Tuyền', 'Tech-Minimal', 'Signature', 2650],
+      ['Prada Brushed Leather Trench Coat', 'tops', 'Áo Trench da bóng', 'Da bê Spazzolato bóng gương', 'Đen Obsidian', 'Avant-Minimal', 'Runway', 8400],
+      ['Prada Re-Nylon Technical Cargo Pants', 'bottoms', 'Quần Cargo Re-Nylon', 'Vải Re-Nylon chống thấm túi hộp logo tam giác', 'Đen Tuyền', 'Tech-Luxury', 'Signature', 1650],
       ['Prada Monolith Brushed Leather Boots', 'footwear', 'Boots đế hầm hố', 'Da bê đánh bóng + đế cao su 5.5cm', 'Đen + Túi mini cổ chân', 'Milan Street', 'Viral Icon', 1650],
       ['Prada Symbole Geometric Sunglasses', 'eyewear', 'Kính râm góc cạnh', 'Acetate điêu khắc hình học', 'Đen / Tròng xám đậm', 'Celebrity Favorite', 'Icon', 540],
       ['Prada Symbole Silver Triangle Pendant', 'necklace', 'Dây chuyền tam giác', 'Bạc 925 + men đen thủ công', 'Bạc / Đen', 'Minimalist', 'Signature', 920],
@@ -239,8 +273,9 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'Rockstar Tailoring · Leather Biker · Sleek Noir',
     '$490 – $12.500',
     [
-      ['Saint Laurent L01 Lambskin Motorcycle Jacket', 'clothing', 'Áo khoác da Biker', 'Da cừu Ý 100% siêu mịn', 'Đen Noir / Khóa Bạc', 'Rockstar Iconic', 'Permanent Icon', 5950],
-      ['Saint Laurent Le Smoking Tuxedo Set', 'clothing', 'Bộ Tuxedo thảm đỏ', 'Len grain de poudre + ve lụa satin', 'Đen Tuyền', 'Red Carpet', 'Paris Atelier', 4800],
+      ['Saint Laurent L01 Lambskin Motorcycle Jacket', 'tops', 'Áo khoác da Biker', 'Da cừu Ý 100% siêu mịn', 'Đen Noir / Khóa Bạc', 'Rockstar Iconic', 'Permanent Icon', 5950],
+      ['Saint Laurent Le Smoking Tuxedo Jacket', 'tops', 'Áo Tuxedo thảm đỏ', 'Len grain de poudre + ve lụa satin', 'Đen Tuyền', 'Red Carpet', 'Paris Atelier', 3800],
+      ['Saint Laurent D02 Waxed Skinny Jeans', 'bottoms', 'Quần Jeans phủ sáp', 'Denim Nhật co giãn phủ sáp bóng nhẹ', 'Đen Tuyền', 'Rockstar Staple', 'Permanent Icon', 990],
       ['Saint Laurent Wyatt 40 Harness Boots', 'footwear', 'Boots gót 4cm', 'Da bê trơn + đai khóa cổ chân', 'Đen / Nâu Da lộn', 'Rock & Roll', 'House Classic', 1390],
       ['Saint Laurent SL 276 Mica Shades', 'eyewear', 'Kính râm mắt mèo mảnh', 'Acetate đen sắc sảo', 'Đen Tuyền', 'Paparazzi Favorite', 'Bestseller', 485],
       ['Saint Laurent Cassandre Chain Necklace', 'necklace', 'Dây chuyền mảnh', 'Kim loại mạ vàng cổ + charm YSL', 'Vàng Antiqued', 'Parisian Night', 'Core', 650],
@@ -256,8 +291,9 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'Oversized Silhouette · Chunky Footwear · Dystopian Luxe',
     '$650 – $13.000',
     [
-      ['Balenciaga Taxi Oversized Leather Jacket', 'clothing', 'Áo khoác da quá khổ', 'Da bê xử lý bạc màu thủ công', 'Đen Distressed', 'Dystopian Street', 'Runway', 6900],
-      ['Balenciaga Tape Type Distressed Hoodie', 'clothing', 'Hoodie Oversized', 'Cotton Fleece dày 540gsm rách nghệ thuật', 'Xám Wash / Đen', 'Hype Street', 'Drop', 1350],
+      ['Balenciaga Taxi Oversized Leather Jacket', 'tops', 'Áo khoác da quá khổ', 'Da bê xử lý bạc màu thủ công', 'Đen Distressed', 'Dystopian Street', 'Runway', 6900],
+      ['Balenciaga Tape Type Distressed Hoodie', 'tops', 'Hoodie Oversized', 'Cotton Fleece dày 540gsm rách nghệ thuật', 'Xám Wash / Đen', 'Hype Street', 'Drop', 1350],
+      ['Balenciaga Large Baggy Washed Jeans', 'bottoms', 'Quần Jeans ống rộng', 'Denim Nhật 14oz dáng siêu rộng rách gấu', 'Xanh Bạc / Đen Wash', 'Hype Runway', 'Viral Hit', 1490],
       ['Balenciaga 3XL Extreme Runner', 'footwear', 'Sneaker quá khổ', 'Lưới kỹ thuật + hiệu ứng mài bụi', 'Trắng Xám / Đỏ', 'Viral Footwear', 'Collector', 1190],
       ['Balenciaga Swift Oval Sunglasses', 'eyewear', 'Kính râm thể thao ôm mặt', 'Nylon sinh học + tròng tráng gương', 'Đen Bóng', 'Futuristic', 'Runway', 540],
       ['Balenciaga Rodeo Medium Leather Bag', 'accessory', 'Túi xách phom mềm', 'Da bê mịn + khóa xoay bạc cổ', 'Đen / Bạc', 'New Icon', 'Atelier', 4200],
@@ -271,8 +307,9 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'Intrecciato Craft · Quiet Luxury · Sculptural Leather',
     '$720 – $16.000',
     [
-      ['Bottega Veneta Intrecciato Leather Blouson', 'clothing', 'Áo khoác da đan', 'Da cừu đan Intrecciato thủ công', 'Nâu Fondant', 'Ultra Quiet Luxury', 'Atelier', 9600],
-      ['Bottega Veneta Relaxed Wool Trench', 'clothing', 'Áo măng tô len', 'Len Gabardine Ý rủ nhẹ', 'Xanh Rêu / Đen', 'Editorial', 'Milan Runway', 4400],
+      ['Bottega Veneta Intrecciato Leather Blouson', 'tops', 'Áo khoác da đan', 'Da cừu đan Intrecciato thủ công', 'Nâu Fondant', 'Ultra Quiet Luxury', 'Atelier', 9600],
+      ['Bottega Veneta Relaxed Wool Trench', 'tops', 'Áo măng tô len', 'Len Gabardine Ý rủ nhẹ', 'Xanh Rêu / Đen', 'Editorial', 'Milan Runway', 4400],
+      ['Bottega Veneta Printed Leather Denim Pants', 'bottoms', 'Quần da in vân Denim', 'Da bê Ý xử lý hiệu ứng vải Jeans', 'Xanh Indigo', 'Runway Illusion', 'Milan Showpiece', 6800],
       ['Bottega Veneta Tire Lug Chelsea Boots', 'footwear', 'Boots đế cao su', 'Da bê + đế lốp tương phản', 'Đen / Đế Đen', 'Modern Icon', 'Signature', 1450],
       ['Bottega Veneta Drop Silver Earrings', 'jewelry', 'Khuyên tai giọt nước', 'Bạc Sterling mạ vàng 18K', 'Vàng Gương', 'Sculptural', 'Viral Piece', 890],
       ['Bottega Veneta Andiamo Medium Bag', 'accessory', 'Túi xách đan da', 'Da cừu đan Intrecciato + nút thắt đồng', 'Nâu Đậm / Đen', 'Quiet Luxury Icon', 'Flagship', 5100],
@@ -287,8 +324,9 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'Indie Sleaze · Triomphe · Parisian Youth',
     '$520 – $9.800',
     [
-      ['Celine Teddy Wool & Leather Varsity', 'clothing', 'Áo khoác Teddy', 'Len dạ Pháp phối tay da cừu', 'Đen / Trắng Kem', 'Paris Rock', 'House Icon', 3250],
-      ['Celine Chasseur Tweed Jacket', 'clothing', 'Áo khoác dáng ngắn', 'Tweed dệt nút vàng Triomphe', 'Đen / Kem', 'Chic Luxury', 'Runway', 4100],
+      ['Celine Teddy Wool & Leather Varsity', 'tops', 'Áo khoác Teddy', 'Len dạ Pháp phối tay da cừu', 'Đen / Trắng Kem', 'Paris Rock', 'House Icon', 3250],
+      ['Celine Chasseur Tweed Jacket', 'tops', 'Áo khoác dáng ngắn', 'Tweed dệt nút vàng Triomphe', 'Đen / Kem', 'Chic Luxury', 'Runway', 4100],
+      ['Celine Wesley Vintage Wash Jeans', 'bottoms', 'Quần Jeans ống đứng', 'Denim Nhật wash nhẹ cạp chuẩn Pháp', 'Xanh Cổ Điển', 'Parisian Indie', 'Core Icon', 1050],
       ['Celine CT-02 Mid-Top Sneaker', 'footwear', 'Sneaker cổ lửng', 'Da bê mịn + quai dán chữ Celine', 'Trắng / Đen', 'Street Chic', 'Core', 980],
       ['Celine Triomphe 01 Oval Sunglasses', 'eyewear', 'Kính râm Oval', 'Acetate đen + logo Triomphe vàng', 'Đen / Vàng', 'Global It-Item', 'Bestseller', 550],
       ['Celine Maillon Triomphe Ring', 'jewelry', 'Nhẫn vàng ánh đồng', 'Đồng thau mạ vàng 18K', 'Vàng Bóng', 'Minimalist', 'Signature', 490],
@@ -303,7 +341,7 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'Roman Craft · FF Jacquard · Baguette & Peekaboo',
     '$640 – $12.800',
     [
-      ['Fendi FF Jacquard Silk & Wool Knit', 'clothing', 'Áo len dệt monogram', 'Len pha lụa họa tiết FF Tobacco', 'Nâu Tobacco / Đen', 'Roman Luxury', 'Signature', 1850],
+      ['Fendi FF Jacquard Silk & Wool Knit', 'tops', 'Áo len dệt monogram', 'Len pha lụa họa tiết FF Tobacco', 'Nâu Tobacco / Đen', 'Roman Luxury', 'Signature', 1850],
       ['Fendi Match Suede Low Sneaker', 'footwear', 'Sneaker cổ thấp', 'Da lộn mềm + sọc chữ F nổi', 'Trắng / Xám Kem', 'Retro Luxury', 'Core', 1050],
       ['Fendi First Crystal Sunglasses', 'eyewear', 'Kính không gọng pha lê', 'Tròng cắt chữ F + càng vàng mảnh', 'Hổ Phách / Vàng', 'Glamour', 'Runway', 640],
       ['Fendi Fendigraphy Chain Necklace', 'necklace', 'Dây chuyền chữ Fendi', 'Kim loại mạ vàng Palladium', 'Vàng / Bạc', 'Statement', 'Icon', 890],
@@ -318,7 +356,7 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'Roman Haute Couture · Rockstud · VLogo',
     '$680 – $14.000',
     [
-      ['Valentino Double-Breasted Couture Coat', 'clothing', 'Áo khoác dạ dài', 'Len Virgin Wool pha Cashmere', 'Đen / Đỏ Valentino', 'Red Carpet', 'Atelier Rome', 5600],
+      ['Valentino Double-Breasted Couture Coat', 'tops', 'Áo khoác dạ dài', 'Len Virgin Wool pha Cashmere', 'Đen / Đỏ Valentino', 'Red Carpet', 'Atelier Rome', 5600],
       ['Valentino Rockstud Combat Boots', 'footwear', 'Boots đinh tán', 'Da bê + đinh tán kim tự tháp', 'Đen / Đinh Đen', 'Edgy Couture', 'Signature', 1590],
       ['Valentino VLogo Titanium Eyewear', 'eyewear', 'Kính gọng Titan Nhật', 'Titanium Nhật mạ vàng thật', 'Vàng / Tròng Xanh Khói', 'Haute Eyewear', 'Akoni Craft', 890],
       ['Valentino VLogo Signature Chain', 'necklace', 'Dây chuyền VLogo', 'Kim loại mạ vàng cổ + pha lê Swarovski', 'Vàng Cổ', 'Editorial', 'Core', 780],
@@ -333,8 +371,8 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'Barocco Silk · Medusa Gold · Stage Glamour',
     '$520 – $11.500',
     [
-      ['Versace Barocco Printed Silk Shirt', 'clothing', 'Áo sơ mi lụa', 'Lụa Ý 100% in hoa văn Barocco vàng', 'Đen / Vàng Hoàng Gia', 'Stage Icon', 'House Signature', 1690],
-      ['Versace Medusa Tailored Velvet Blazer', 'clothing', 'Blazer nhung sự kiện', 'Nhung lụa đen + cúc Medusa vàng', 'Đen / Vàng', 'After-Party', 'Runway', 3850],
+      ['Versace Barocco Printed Silk Shirt', 'tops', 'Áo sơ mi lụa', 'Lụa Ý 100% in hoa văn Barocco vàng', 'Đen / Vàng Hoàng Gia', 'Stage Icon', 'House Signature', 1690],
+      ['Versace Medusa Tailored Velvet Blazer', 'tops', 'Blazer nhung sự kiện', 'Nhung lụa đen + cúc Medusa vàng', 'Đen / Vàng', 'After-Party', 'Runway', 3850],
       ['Versace Odissea Chunky Sneaker', 'footwear', 'Sneaker đế khối', 'Da bê + ốp Medusa cao su 3D', 'Đen / Vàng', 'Bold Street', 'Statement', 1050],
       ['Versace Medusa Biggie Sunglasses', 'eyewear', 'Kính râm Biggie', 'Acetate đen + huy hiệu Medusa vàng', 'Đen / Vàng', 'Hip-Hop Legend', 'Iconic', 420],
       ['Versace Greca Medusa Curb Necklace', 'necklace', 'Dây chuyền mắt xích', 'Mạ vàng 18K họa tiết Greca', 'Vàng Gương', 'Rapstar Flex', 'Signature', 1120],
@@ -348,8 +386,8 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'British Heritage · Gabardine Trench · Check Cashmere',
     '$580 – $7.800',
     [
-      ['Burberry Kensington Heritage Trench', 'clothing', 'Áo măng tô Gabardine', 'Cotton Gabardine chống thấm dệt tại Anh', 'Màu Mật Ong / Lót Check', 'British Icon', 'Made in England', 2690],
-      ['Burberry Check Wool Overshirt', 'clothing', 'Áo khoác sơ mi dạ', 'Len Ý kẻ Burberry Check cổ điển', 'Cát Be / Đen Đỏ', 'Smart Street', 'Core', 1350],
+      ['Burberry Kensington Heritage Trench', 'tops', 'Áo măng tô Gabardine', 'Cotton Gabardine chống thấm dệt tại Anh', 'Màu Mật Ong / Lót Check', 'British Icon', 'Made in England', 2690],
+      ['Burberry Check Wool Overshirt', 'tops', 'Áo khoác sơ mi dạ', 'Len Ý kẻ Burberry Check cổ điển', 'Cát Be / Đen Đỏ', 'Smart Street', 'Core', 1350],
       ['Burberry Marsh Rubber & Leather Boots', 'footwear', 'Boots đi mưa thời trang', 'Da bê phối cao su chống nước', 'Đen / Xanh Đêm', 'London Utility', 'Runway', 980],
       ['Burberry Giant Check Cashmere Scarf', 'accessory', 'Khăn choàng Cashmere', 'Cashmere Scotland chải tay 100%', 'Archive Beige Check', 'Timeless', 'Heritage', 620],
       ['Burberry Knight Medium Leather Bag', 'accessory', 'Túi da kẹp khóa ngựa', 'Da bê mềm + móc kẹp hình kỵ sĩ', 'Đen / Xám Bạc', 'New Era', 'Runway', 3250],
@@ -363,7 +401,7 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'Dark Parisian Street · 4G Hardware · Shark Lock',
     '$590 – $9.200',
     [
-      ['Givenchy 4G Heavy Denim Jacket', 'clothing', 'Áo khoác Denim', 'Denim Nhật dệt nổi logo 4G', 'Đen Wash / Xám', 'Dark Street', 'Atelier', 2150],
+      ['Givenchy 4G Heavy Denim Jacket', 'tops', 'Áo khoác Denim', 'Denim Nhật dệt nổi logo 4G', 'Đen Wash / Xám', 'Dark Street', 'Atelier', 2150],
       ['Givenchy Shark Lock Leather Boots', 'footwear', 'Boots khóa hàm cá mập', 'Da bê nguyên tấm + đai khóa 4G', 'Đen Matte', 'Editorial Icon', 'Signature', 2295],
       ['Givenchy GV Day Sunglasses', 'eyewear', 'Kính râm khung dày', 'Acetate đen sắc cạnh', 'Đen / Bạc', 'Dark Luxe', 'Core', 490],
       ['Givenchy G-Chain Lock Necklace', 'necklace', 'Dây chuyền khóa G', 'Kim loại mạ bạc sáng nặng tay', 'Bạc Chrome', 'Street-Couture', 'Bestseller', 1150],
@@ -380,9 +418,9 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'LA Gothic Silver · Cross Patch Leather & Denim · Eyewear',
     '$950 – $32.000',
     [
-      ['Chrome Hearts Cemetery Cross Patch Jeans', 'clothing', 'Quần Denim vá da thập giá', 'Levi’s Vintage + 18 miếng da cừu Cross khâu tay', 'Xanh Wash / Da Đen', 'LA Rockstar Grail', 'Ultra-Rare VIP', 9800],
-      ['Chrome Hearts Floral Cross Zip Hoodie', 'clothing', 'Hoodie khóa bạc 925', 'Cotton Heavyweight Mỹ + đầu kéo dao găm bạc 925', 'Đen / In chữ Gothic', 'West Coast Cult', 'Boutique Only', 1450],
-      ['Chrome Hearts JJ Dean Leather Biker', 'clothing', 'Áo khoác da bạc 925', 'Da bò Mỹ nguyên tấm + toàn bộ khóa bạc 925', 'Đen / Bạc Sterling', 'Collector Grail', 'Custom Order', 14500],
+      ['Chrome Hearts Cemetery Cross Patch Jeans', 'bottoms', 'Quần Denim vá da thập giá', 'Levi’s Vintage + 18 miếng da cừu Cross khâu tay', 'Xanh Wash / Da Đen', 'LA Rockstar Grail', 'Ultra-Rare VIP', 9800],
+      ['Chrome Hearts Floral Cross Zip Hoodie', 'tops', 'Hoodie khóa bạc 925', 'Cotton Heavyweight Mỹ + đầu kéo dao găm bạc 925', 'Đen / In chữ Gothic', 'West Coast Cult', 'Boutique Only', 1450],
+      ['Chrome Hearts JJ Dean Leather Biker', 'tops', 'Áo khoác da bạc 925', 'Da bò Mỹ nguyên tấm + toàn bộ khóa bạc 925', 'Đen / Bạc Sterling', 'Collector Grail', 'Custom Order', 14500],
       ['Chrome Hearts Cox Ucker Optical/Shades', 'eyewear', 'Kính gọng bạc 925', 'Acetate Nhật + khớp chữ thập bạc 925 thủ công', 'Đen / Bạc 925', 'Celebrity Grail', 'Made in Japan', 1850],
       ['Chrome Hearts Paper Chain + Tiny Cross', 'necklace', 'Dây chuyền bạc 925', 'Bạc Sterling 925 khắc chữ từng mắt xích', 'Bạc Oxidized', 'Rockstar Essential', 'Signature', 2450],
       ['Chrome Hearts Forever Spacer + Cemetery Ring', 'jewelry', 'Set nhẫn bạc 925', 'Bạc 925 đúc đặc khắc Gothic', 'Bạc Cổ Điển', 'LA Icon', 'Core Silver', 1680],
@@ -398,8 +436,8 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'Dark Avant-Garde · Geobasket · Ramones · Drkshdw',
     '$680 – $8.500',
     [
-      ['Rick Owens Stooges Calf Leather Jacket', 'clothing', 'Áo khoác da bất đối xứng', 'Da bê Ý cắt dáng ôm vai sắc', 'Đen Dust', 'Dark Avant-Garde', 'Mainline', 3450],
-      ['Rick Owens Bauhaus Cargo Pants', 'clothing', 'Quần Cargo khóa kéo', 'Cotton Twill co giãn + khóa kéo kim loại lớn', 'Đen / Xám Pearl', 'Runway Utility', 'Icon', 1390],
+      ['Rick Owens Stooges Calf Leather Jacket', 'tops', 'Áo khoác da bất đối xứng', 'Da bê Ý cắt dáng ôm vai sắc', 'Đen Dust', 'Dark Avant-Garde', 'Mainline', 3450],
+      ['Rick Owens Bauhaus Cargo Pants', 'bottoms', 'Quần Cargo khóa kéo', 'Cotton Twill co giãn + khóa kéo kim loại lớn', 'Đen / Xám Pearl', 'Runway Utility', 'Icon', 1390],
       ['Rick Owens Geobasket High-Top', 'footwear', 'Sneaker cổ cao lưỡi dài', 'Da bê Ý + đế răng cưa màu sữa', 'Đen / Milk White', 'Avant-Garde Grail', 'Mainline Icon', 1290],
       ['Rick Owens DRKSHDW Abstract Ramones', 'footwear', 'Giày cổ cao đế khối', 'Canvas dày + mũi cao su đặc trưng', 'Đen / Đế Kem', 'Dark Street', 'DRKSHDW', 880],
       ['Rick Owens Kriester Shield Shades', 'eyewear', 'Kính che mặt kiến trúc', 'Nylon đen nguyên khối góc cạnh', 'Đen Matte', 'Futuristic', 'Runway', 690],
@@ -414,8 +452,8 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'Graphic Street-Luxury · Arrows · Zip-Tie',
     '$420 – $4.800',
     [
-      ['Off-White Leather Patch Varsity Jacket', 'clothing', 'Áo khoác Varsity', 'Len Melton + tay da + huy hiệu thêu nổi', 'Đen / Trắng / Xanh', 'Hype Archive', 'Collector', 2850],
-      ['Off-White Caravaggio Oversized Hoodie', 'clothing', 'Hoodie đồ họa', 'Cotton Fleece 480gsm in tranh cổ điển', 'Đen / In màu', 'Street Art', 'Classic', 780],
+      ['Off-White Leather Patch Varsity Jacket', 'tops', 'Áo khoác Varsity', 'Len Melton + tay da + huy hiệu thêu nổi', 'Đen / Trắng / Xanh', 'Hype Archive', 'Collector', 2850],
+      ['Off-White Caravaggio Oversized Hoodie', 'tops', 'Hoodie đồ họa', 'Cotton Fleece 480gsm in tranh cổ điển', 'Đen / In màu', 'Street Art', 'Classic', 780],
       ['Off-White Out of Office Calf Sneaker', 'footwear', 'Sneaker cổ thấp', 'Da bê + mũi tên Arrows + tag Zip-Tie', 'Trắng / Xanh Lá', 'Daily Hype', 'Bestseller', 635],
       ['Off-White Catalina Rectangular Shades', 'eyewear', 'Kính râm dày bản', 'Acetate đen bóng + logo mũi tên', 'Đen Tuyền', 'Streetwear', 'Core', 385],
       ['Off-White Industrial Yellow/Black Belt', 'accessory', 'Thắt lưng vải bản dài', 'Nylon dệt công nghiệp + khóa sắt', 'Đen / Vàng', 'Iconic Accent', 'Archive', 265],
@@ -430,9 +468,9 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'LA Elevated Tailoring · Eternal Collection · Minimalist',
     '$490 – $6.500',
     [
-      ['Fear of God Eternal Wool Overcoat', 'clothing', 'Áo khoác dạ dáng rộng', 'Len Virgin Wool Ý vai rớt thanh lịch', 'Đen / Cát Warm Sand', 'LA Quiet Luxury', 'Eternal Line', 3650],
-      ['Fear of God Heavy Fleece Hoodie', 'clothing', 'Hoodie phom boxy', 'Cotton Fleece Mỹ 580gsm siêu đứng phom', 'Xám Heather / Kem', 'Studio Uniform', 'Mainline', 895],
-      ['Fear of God Double-Pleated Wool Trouser', 'clothing', 'Quần âu ống suông', 'Len Ý dệt chéo mềm rủ', 'Nâu Taupe / Đen', 'Modern Tailoring', 'Collection 8', 1150],
+      ['Fear of God Eternal Wool Overcoat', 'tops', 'Áo khoác dạ dáng rộng', 'Len Virgin Wool Ý vai rớt thanh lịch', 'Đen / Cát Warm Sand', 'LA Quiet Luxury', 'Eternal Line', 3650],
+      ['Fear of God Heavy Fleece Hoodie', 'tops', 'Hoodie phom boxy', 'Cotton Fleece Mỹ 580gsm siêu đứng phom', 'Xám Heather / Kem', 'Studio Uniform', 'Mainline', 895],
+      ['Fear of God Double-Pleated Wool Trouser', 'bottoms', 'Quần âu ống suông', 'Len Ý dệt chéo mềm rủ', 'Nâu Taupe / Đen', 'Modern Tailoring', 'Collection 8', 1150],
       ['Fear of God The Loafer Suede', 'footwear', 'Giày Loafer da lộn', 'Da lộn Ý nguyên tấm đế da mỏng', 'Kem / Đen', 'Minimalist Luxe', 'Made in Italy', 850],
     ],
     ['fog', 'essentials'],
@@ -445,8 +483,8 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'Hollywood Rock · Distressed MX1 · Bones Varsity',
     '$590 – $5.900',
     [
-      ['Amiri Bones Leather Varsity Jacket', 'clothing', 'Áo khoác xương da', 'Dạ len + mảng xương da khâu nổi 2 tay', 'Đen / Kem / Đỏ', 'LA Hip-Hop Star', 'Signature', 2650],
-      ['Amiri MX1 Pleated Leather Denim', 'clothing', 'Quần Jeans MX1', 'Denim Nhật co giãn + lót da cừu xếp ly', 'Đen Wash / Indigo', 'Rockstar Staple', 'House Icon', 1290],
+      ['Amiri Bones Leather Varsity Jacket', 'tops', 'Áo khoác xương da', 'Dạ len + mảng xương da khâu nổi 2 tay', 'Đen / Kem / Đỏ', 'LA Hip-Hop Star', 'Signature', 2650],
+      ['Amiri MX1 Pleated Leather Denim', 'bottoms', 'Quần Jeans MX1', 'Denim Nhật co giãn + lót da cừu xếp ly', 'Đen Wash / Indigo', 'Rockstar Staple', 'House Icon', 1290],
       ['Amiri Skel Top Low Leather Sneaker', 'footwear', 'Sneaker họa tiết xương', 'Da bê cắt lớp hình xương bàn chân', 'Trắng / Đen', 'West Coast Hype', 'Bestseller', 790],
       ['Amiri Bandana Buckle Boots', 'footwear', 'Boots da khóa khăn', 'Da lộn + chi tiết họa tiết Paisley', 'Nâu Cát / Đen', 'Sunset Strip', 'Archive', 1450],
       ['Amiri MA-1 Acetate Sunglasses', 'eyewear', 'Kính râm LA', 'Acetate dày + logo MA vàng bên càng', 'Đen / Hổ Phách', 'Hollywood', 'Core', 540],
@@ -460,7 +498,7 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'Deconstruction · Tabi · Replica GAT · Number Ring',
     '$460 – $6.200',
     [
-      ['Maison Margiela Four-Stitch Wool Blazer', 'clothing', 'Blazer 4 mũi chỉ trắng', 'Len Ý cấu trúc giải tỏa phom dáng', 'Đen / Xám Than', 'Conceptual Luxe', 'Artisanal', 2890],
+      ['Maison Margiela Four-Stitch Wool Blazer', 'tops', 'Blazer 4 mũi chỉ trắng', 'Len Ý cấu trúc giải tỏa phom dáng', 'Đen / Xám Than', 'Conceptual Luxe', 'Artisanal', 2890],
       ['Maison Margiela Tabi Split-Toe Boots', 'footwear', 'Boots mũi chẻ Tabi', 'Da bê mềm cực êm + gót trụ 6cm', 'Đen Tuyền', 'Fashion Insider', 'House Icon', 1450],
       ['Maison Margiela Replica GAT Sneaker', 'footwear', 'Sneaker cổ điển Đức', 'Da bê + da lộn đế Gum kinh điển', 'Trắng / Xám / Đế Gum', 'Clean Archive', 'Permanent', 690],
       ['Maison Margiela Numbers Silver Ring', 'jewelry', 'Nhẫn khắc dãy số 0-23', 'Bạc Sterling 925 hoàn thiện mờ', 'Bạc Brushed', 'Minimalist Cult', 'Signature', 460],
@@ -476,8 +514,8 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'Stockholm Cool · Shearling Jacket · Super Baggy Denim',
     '$380 – $4.200',
     [
-      ['Acne Studios Velocite Shearling Jacket', 'clothing', 'Áo khoác lông cừu', 'Da cừu lộn lót lông Shearling dày ấm', 'Đen / Nâu Cacao', 'Nordic Luxe', 'Winter Grail', 3600],
-      ['Acne Studios 2023M Super Baggy Jeans', 'clothing', 'Quần Jeans siêu rộng', 'Denim Ý 13oz wash hiệu ứng sơn cổ', 'Xanh Mài / Xám Bùn', 'Gen-Z Editorial', 'Viral Hit', 690],
+      ['Acne Studios Velocite Shearling Jacket', 'tops', 'Áo khoác lông cừu', 'Da cừu lộn lót lông Shearling dày ấm', 'Đen / Nâu Cacao', 'Nordic Luxe', 'Winter Grail', 3600],
+      ['Acne Studios 2023M Super Baggy Jeans', 'bottoms', 'Quần Jeans siêu rộng', 'Denim Ý 13oz wash hiệu ứng sơn cổ', 'Xanh Mài / Xám Bùn', 'Gen-Z Editorial', 'Viral Hit', 690],
       ['Acne Studios Mohair Check Scarf', 'accessory', 'Khăn len Mohair bản to', 'Len Mohair pha Alpaca siêu nhẹ', 'Kẻ Pastel / Xám Đen', 'Scandi Icon', 'Bestseller', 360],
       ['Acne Studios Musubi Midi Leather Bag', 'accessory', 'Túi nút thắt Obi', 'Da bê mềm Ý nút thắt lấy cảm hứng Nhật', 'Đen / Nâu Cam', 'Minimalist', 'Signature', 1650],
     ],
@@ -491,8 +529,8 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
     'Preppy Subversive · Matelassé · Bayonetta Eyewear',
     '$490 – $6.800',
     [
-      ['Miu Miu Cropped Cashmere Cardigan', 'clothing', 'Áo len dáng lửng', 'Cashmere Ý + logo thêu ngực trái', 'Xám Tro / Xanh Navy', 'Editorial Trend', 'Runway', 2250],
-      ['Miu Miu Distressed Leather Blouson', 'clothing', 'Áo khoác da cổ điển', 'Da Nappa xử lý màu vintage', 'Nâu Đậm / Đen', 'It-Girl / Boy', 'Showpiece', 5900],
+      ['Miu Miu Cropped Cashmere Cardigan', 'tops', 'Áo len dáng lửng', 'Cashmere Ý + logo thêu ngực trái', 'Xám Tro / Xanh Navy', 'Editorial Trend', 'Runway', 2250],
+      ['Miu Miu Distressed Leather Blouson', 'tops', 'Áo khoác da cổ điển', 'Da Nappa xử lý màu vintage', 'Nâu Đậm / Đen', 'It-Girl / Boy', 'Showpiece', 5900],
       ['Miu Miu × New Balance 530 SL Suede', 'footwear', 'Sneaker da lộn đế siêu mỏng', 'Da lộn wash + dây giày kép', 'Nâu Cát / Trắng', 'Collab Grail', 'Sold-Out Edition', 1290],
       ['Miu Miu Regard Oval Optical/Shades', 'eyewear', 'Kính mắt Oval mỏng', 'Acetate đồi mồi + chữ Miu Miu vàng', 'Đồi Mồi / Đen', 'Viral Eyewear', 'Trend Icon', 515],
       ['Miu Miu Wander Matelassé Hobo Bag', 'accessory', 'Túi chần phồng Matelassé', 'Da Nappa chần sóng đặc trưng', 'Đen / Kem / Đỏ', 'It-Bag', 'Signature', 2750],
@@ -513,7 +551,7 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
       ['Air Jordan 1 High × Dior Limited', 'footwear', 'Sneaker Siêu Hiếm', 'Da bê Ý + dấu Swoosh dệt Dior Oblique', 'Xám Wolf / Trắng', 'Museum Grail', 'Numbered /8500', 11500],
       ['Travis Scott × Air Jordan 1 Low Reverse Mocha', 'footwear', 'Sneaker Low Collab', 'Da lộn Nubuck + dấu Swoosh ngược', 'Nâu Mocha / Kem', 'Hip-Hop Grail', 'Hype Collab', 1750],
       ['Nike Air Force 1 Low Craft “Triple White”', 'footwear', 'Sneaker Cổ thấp', 'Da hạt mềm nâng cấp', 'Trắng Tuyền', 'Everyday Staple', 'Core', 180],
-      ['Jordan × Off-White Embroidered Track Set', 'clothing', 'Set thể thao collab', 'Vải dù dày + chi tiết thêu nổi', 'Xanh Rêu / Đen', 'Street Stage', 'Limited', 890],
+      ['Jordan × Off-White Embroidered Track Jacket', 'tops', 'Áo khoác thể thao collab', 'Vải dù dày + chi tiết thêu nổi', 'Xanh Rêu / Đen', 'Street Stage', 'Limited', 890],
     ],
     ['nike', 'jordan', 'air jordan'],
   ),
@@ -528,7 +566,7 @@ export const REAL_FASHION_HOUSES: RealFashionHouse[] = [
       ['Adidas Samba OG × Wales Bonner Pony', 'footwear', 'Sneaker lưỡi gập', 'Da lộn + lông ngựa nhân tạo + mũi khâu tay', 'Báo Đốm / Nâu Kem', 'Fashion Week Staple', 'Collab Grail', 620],
       ['Adidas Gazelle Indoor Suede', 'footwear', 'Sneaker đế Gum trong', 'Da lộn mềm + 3 sọc da trơn', 'Đỏ Đô / Xanh Lá', 'Retro Clean', 'Core', 150],
       ['Adidas Y-3 Kaiwa Yohji Yamamoto', 'footwear', 'Sneaker Avant-Garde', 'Da Neoprene + đệm khối điêu khắc', 'Đen / Trắng', 'Japanese Tech', 'Y-3 Atelier', 450],
-      ['Adidas Originals Firebird Leather Track Jacket', 'clothing', 'Áo khoác thể thao da', 'Da mềm 3 sọc trắng cổ điển', 'Đen / Trắng', 'Retro Hip-Hop', 'Archive', 580],
+      ['Adidas Originals Firebird Leather Track Jacket', 'tops', 'Áo khoác thể thao da', 'Da mềm 3 sọc trắng cổ điển', 'Đen / Trắng', 'Retro Hip-Hop', 'Archive', 580],
     ],
     ['adidas', 'y3', 'y-3'],
   ),
@@ -742,7 +780,14 @@ export function inferWardrobeSlotFromProductItem(
   ) {
     return 'accessory';
   }
-  return 'clothing';
+  if (
+    item.productType === 'bottoms_set' ||
+    (BOTTOMS_KEYWORD_RE.test(hay) &&
+      !/(?:áo|jacket|hoodie|shirt|blazer|coat|cardigan|varsity|sweater|vest|tee)/i.test(hay))
+  ) {
+    return 'bottoms';
+  }
+  return 'tops';
 }
 
 export function resolveFashionHouseTarget(

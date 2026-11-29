@@ -12,7 +12,6 @@ import {
   ChevronUp,
   Disc3,
   DollarSign,
-  FileAudio,
   FileText,
   Globe2,
   Headphones,
@@ -41,16 +40,15 @@ import type {
   ShowbizPhonePost,
   ShowbizPhoneState,
   ShowbizReleaseTrackItem,
-  ShowbizStudioWavFile,
   ShowbizVisualImageMeta,
 } from '../types/ark';
 import { hasImageGeneratorConfigured } from '../types/ark';
 import { formatCompactCountDot, formatUsdStandard } from '../utils/currencyFormat';
 import {
+  computePassiveStudioBuff,
   ensureShowbizEconomyState,
   formatVisualImageMetaSummary,
   refreshShowbizChartsAndMarket,
-  updateShowbizStudioWavFile,
 } from '../utils/showbizEconomy';
 import {
   composeAndGenerateMusicCoverWithAi,
@@ -66,11 +64,13 @@ import {
   ensureReleasePerTrackStats,
   getMusicReleaseProjectLabel,
   getShowbizRegionMeta,
+  parseBatchEpTracksFromText,
   resolveActiveFourBarFocus,
   resolveShowbizRegion,
   SHOWBIZ_LYRIC_BAR_PRESETS,
   sliceLyricsIntoFourBarBlocks,
 } from '../utils/showbizRegionEngine';
+import { splitBatchEpTracksWithAi } from '../utils/showbizSocialAi';
 import {
   resolveMusicGenreProfile,
   SHOWBIZ_MUSIC_GENRE_LABELS,
@@ -323,69 +323,92 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
       const [generatingCover, setGeneratingCover] = useState(false);
       const [distributing, setDistributing] = useState(false);
       const [syncingEco, setSyncingEco] = useState(false);
-      const [selectedWavId, setSelectedWavId] = useState<string>('');
 
-      const studioWavFiles = useMemo(
-        () => phone.economy?.studioWavFiles || [],
-        [phone.economy?.studioWavFiles],
-      );
-      const selectedWav: ShowbizStudioWavFile | undefined = useMemo(
-        () => studioWavFiles.find((w) => w.id === selectedWavId),
-        [studioWavFiles, selectedWavId],
+      // Batch Track & Lyric Parser state (EP / Mixtape / Album)
+      const [showBatchParser, setShowBatchParser] = useState(false);
+      const [batchTrackRawText, setBatchTrackRawText] = useState('');
+      const [aiBatchTracks, setAiBatchTracks] = useState<
+        Array<{ trackNumber: number; title: string; featuredArtist: string; lyrics: string }> | null
+      >(null);
+      const [aiSplittingBatch, setAiSplittingBatch] = useState(false);
+
+      // Passive Studio Buff: tự động tính từ toàn bộ thiết bị phòng thu đã mua & trang bị
+      const passiveStudioBuff = useMemo(
+        () => computePassiveStudioBuff(phone.economy),
+        [phone.economy],
       );
 
-      const handleSelectStudioWav = (wavId: string) => {
-        setSelectedWavId(wavId);
-        const wav = studioWavFiles.find((w) => w.id === wavId);
-        if (!wav) return;
-        setTitle(wav.title);
-        if (wav.genre) setGenre(wav.genre);
-        if (wav.lyrics) {
-          setLyrics(wav.lyrics);
-          setLyricBarFocusText('');
-        }
-        if (wav.coverAvatarData || wav.coverThumbData) {
-          setCoverAvatarData(wav.coverAvatarData || wav.coverThumbData);
-          setCoverThumbData(wav.coverThumbData || wav.coverAvatarData);
-        }
-        if (wav.coverDescription) {
-          setCoverDescription(wav.coverDescription);
-        }
-        if (wav.featuringArtist) {
-          setFeaturingArtist(wav.featuringArtist);
-          setFeaturingRole(wav.featuringRole || '');
-        }
-        if (wav.arrangementNote && !description.trim()) {
-          setDescription(
-            `File master ${wav.fileName} (${wav.audioQualityScore}/100 điểm âm thanh · ${wav.arrangementNote})`,
+      const batchParsedPreview = useMemo(() => {
+        if (aiBatchTracks && aiBatchTracks.length > 0) return aiBatchTracks;
+        return parseBatchEpTracksFromText(batchTrackRawText);
+      }, [aiBatchTracks, batchTrackRawText]);
+
+      const handleApplyBatchTracksToTracklist = () => {
+        if (batchParsedPreview.length === 0) {
+          onShowBanner?.(
+            'Chưa nhận diện được bài hát nào. Hãy dán theo dạng "Track 1: Tên bài" hoặc bấm "AI tự chia bài".',
+            'err',
           );
-        } else if (!description.trim()) {
-          setDescription(
-            `Bản thu ${wav.fileName} từ ${wav.studioNameSnapshot || 'Phòng thu Studio'} (${wav.audioQualityScore}/100 điểm âm thanh · ${wav.durationLabel}).`,
-          );
+          return;
         }
-        if (
-          releaseType === 'ep' ||
-          releaseType === 'mixtape' ||
-          releaseType === 'album'
-        ) {
-          setReleaseType('single');
-        }
+        const nowTs = Date.now();
+        const mapped: DraftEpTrack[] = batchParsedPreview.slice(0, 20).map((t, idx) => ({
+          id: `ep_batch_${nowTs}_${idx + 1}_${Math.random().toString(36).slice(2, 5)}`,
+          title: t.title,
+          featuredArtist: t.featuredArtist || '',
+          description: '',
+          lyrics: t.lyrics || '',
+          lyricBarPresetId: 'hook_4',
+          lyricBarFocusText: '',
+        }));
+        setEpTracks(mapped);
+        setExpandedTrackId(mapped[0]?.id || '');
+        setShowBatchParser(false);
+        setAiBatchTracks(null);
         onShowBanner?.(
-          `Đã gán file ${wav.fileName} (${wav.audioQualityScore}/100 điểm) kèm full lyric${wav.coverAvatarData || wav.coverThumbData ? ' & ảnh bìa' : ''}${wav.featuringArtist ? ` · ft. ${wav.featuringArtist}` : ''} từ Phòng thu Studio.`,
+          `Đã tự động chia & nạp ${mapped.length} ca khúc vào Tracklist ${RELEASE_TYPE_LABELS[releaseType]}. Bạn có thể bấm Phát hành ngay!`,
           'info',
         );
       };
 
-      useEffect(() => {
-        if (!preselectedWavId) return;
-        const wav = studioWavFiles.find((w) => w.id === preselectedWavId);
-        if (wav) {
-          handleSelectStudioWav(wav.id);
+      const handleAiSmartSplitBatchTracks = async () => {
+        if (aiSplittingBatch) return;
+        if (!batchTrackRawText.trim()) {
+          onShowBanner?.('Hãy dán văn bản chứa các bài hát & lyric trước khi gọi AI chia bài.', 'err');
+          return;
         }
-        onClearPreselectedWav?.();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-      }, [preselectedWavId]);
+        setAiSplittingBatch(true);
+        try {
+          const res = await splitBatchEpTracksWithAi(state, batchTrackRawText);
+          if (!res.ok || res.tracks.length === 0) {
+            onShowBanner?.(
+              res.errorMessage || 'AI chưa chia được bài từ đoạn văn bản này.',
+              'err',
+            );
+            return;
+          }
+          setAiBatchTracks(
+            res.tracks.map((tr, i) => ({
+              trackNumber: i + 1,
+              title: tr.title,
+              featuredArtist: tr.featuredArtist,
+              lyrics: tr.lyrics,
+            })),
+          );
+          onShowBanner?.(
+            `AI đã phân tách thành công ${res.tracks.length} bài hát kèm lyric! Bấm "Áp dụng vào Tracklist" để xác nhận.`,
+            'info',
+          );
+        } finally {
+          setAiSplittingBatch(false);
+        }
+      };
+
+      useEffect(() => {
+        if (preselectedWavId) {
+          onClearPreselectedWav?.();
+        }
+      }, [preselectedWavId, onClearPreselectedWav]);
 
       const handleSyncEcosystem = () => {
         if (syncingEco) return;
@@ -710,20 +733,16 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
             ? Math.max(12, Math.round(spotifyInitialStreams * 0.18))
             : 0;
 
-          const wavQualityMult = selectedWav
-            ? selectedWav.audioQualityScore >= 88
-              ? 1.28
-              : selectedWav.audioQualityScore >= 76
-                ? 1.15
-                : 1.05
-            : 1;
+          // Passive Studio Buff: tự động áp dụng chất lượng âm thanh, mix/master & điểm chuyên môn từ thiết bị Studio đã sở hữu
+          const studioBuff = computePassiveStudioBuff(phone.economy);
+          const studioQualityMult = studioBuff.streamMultiplier;
           const boostedSpotifyStreams = Math.round(
-            spotifyInitialStreams * wavQualityMult,
+            spotifyInitialStreams * studioQualityMult,
           );
           const boostedDailyStreams = Math.round(
-            spotifyDailyStreams * wavQualityMult,
+            spotifyDailyStreams * studioQualityMult,
           );
-          const boostedViews = Math.round(reactRes.deltaViews * wavQualityMult);
+          const boostedViews = Math.round(reactRes.deltaViews * studioQualityMult);
 
           // Doanh thu royalty ước tính thực tế (~$0.0042 / stream Spotify + ~$0.0024 / view YouTube)
           const estRoyaltyUsd = Math.max(
@@ -738,22 +757,19 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
             viewsCount: selectedPlatforms.includes('youtube')
               ? boostedViews
               : Math.round(boostedViews * 0.35),
-            likesCount: reactRes.deltaLikes,
-            sharesCount: reactRes.deltaShares,
+            likesCount: Math.round(reactRes.deltaLikes * studioQualityMult),
+            sharesCount: Math.round(reactRes.deltaShares * studioQualityMult),
             trendingRank: reactRes.trendingRank,
-            fanBuzzSummary: reactRes.fanBuzzSummary,
+            fanBuzzSummary:
+              studioBuff.equippedCount > 0
+                ? `${reactRes.fanBuzzSummary} [Studio Buff: ${studioBuff.tierLabel} · Âm thanh ${studioBuff.audioQualityScore}/100]`
+                : reactRes.fanBuzzSummary,
             comments: reactRes.newComments,
             spotifyStreams: boostedSpotifyStreams,
             spotifyDailyStreams: boostedDailyStreams,
             royaltyEarnedUsd: estRoyaltyUsd,
             royaltyPaidUsd: estRoyaltyUsd,
-            ...(selectedWav
-              ? {
-                  sourceWavId: selectedWav.id,
-                  sourceWavFileName: selectedWav.fileName,
-                  audioQualityScore: selectedWav.audioQualityScore,
-                }
-              : {}),
+            audioQualityScore: studioBuff.audioQualityScore,
             lastRefreshedAt: Date.now(),
           };
           const finalizedRelease: ShowbizMusicRelease =
@@ -790,12 +806,6 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
             ...(cleanLyrics ? { lyrics: cleanLyrics } : {}),
             ...(normalizedTracks && normalizedTracks.length > 0
               ? { trackCount: normalizedTracks.length }
-              : {}),
-            ...(selectedWav
-              ? {
-                  sourceWavId: selectedWav.id,
-                  sourceWavFileName: selectedWav.fileName,
-                }
               : {}),
           };
 
@@ -939,20 +949,6 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
               ].slice(0, 60),
             };
 
-            if (selectedWav) {
-              nextEconomy = updateShowbizStudioWavFile(nextEconomy, selectedWav.id, {
-                releasedToDistro: true,
-                releaseId: finalizedRelease.id,
-                lyrics: cleanLyrics || selectedWav.lyrics,
-                ...(coverAvatarData ? { coverAvatarData } : {}),
-                ...(coverThumbData ? { coverThumbData } : {}),
-                ...(fullCoverDesc ? { coverDescription: fullCoverDesc.slice(0, 420) } : {}),
-                ...(composedCoverMeta ? { coverMeta: composedCoverMeta } : {}),
-                ...(featuringArtist.trim() ? { featuringArtist: featuringArtist.trim() } : {}),
-                ...(featuringRole.trim() ? { featuringRole: featuringRole.trim() } : {}),
-              });
-            }
-
             if (selectedPlatforms.includes('billboard')) {
               nextEconomy = refreshShowbizChartsAndMarket(
                 state,
@@ -986,7 +982,9 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
           setFeaturingArtist('');
           setFeaturingRole('');
           setCoverPrompt('');
-          setSelectedWavId('');
+          setBatchTrackRawText('');
+          setAiBatchTracks(null);
+          setShowBatchParser(false);
           if (isEpMode) {
             const freshTracks = createInitialEpTrackDrafts();
             setEpTracks(freshTracks);
@@ -995,7 +993,7 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
 
           const projLabel = getMusicReleaseProjectLabel(releaseType);
           onShowBanner?.(
-            `Đã phân phối ${normalizedTracks && normalizedTracks.length > 0 ? `${projLabel} "${cleanTitle}" (${normalizedTracks.length} track tách chỉ số & BXH riêng)` : `"${cleanTitle}"`}${featuringArtist.trim() ? ` ft. ${featuringArtist.trim()}` : ''}${selectedWav ? ` (từ ${selectedWav.fileName})` : ''} lên ${selectedPlatforms.length} nền tảng · +${formatCompactCountDot(boostedSpotifyStreams)} stream Spotify · Royalty đầu kỳ ${formatUsdStandard(estRoyaltyUsd)}.`,
+            `Đã phân phối ${normalizedTracks && normalizedTracks.length > 0 ? `${projLabel} "${cleanTitle}" (${normalizedTracks.length} track tách chỉ số & BXH riêng)` : `"${cleanTitle}"`}${featuringArtist.trim() ? ` ft. ${featuringArtist.trim()}` : ''} lên ${selectedPlatforms.length} nền tảng · Studio Buff ${studioBuff.audioQualityScore}/100 (${studioBuff.streamMultiplier}x) · +${formatCompactCountDot(boostedSpotifyStreams)} stream Spotify · Royalty đầu kỳ ${formatUsdStandard(estRoyaltyUsd)}.`,
             'info',
           );
         } finally {
@@ -1460,57 +1458,40 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
           {/* Release Builder Form */}
           {distroTab === 'publish' && (
           <div className="space-y-3 rounded-2xl border border-white/[0.08] bg-[#101829] p-3.5">
-            {/* STUDIO .WAV FILE PICKER */}
-            <div className="space-y-1.5 rounded-xl border border-sky-400/25 bg-[#0b1426] p-2.5">
+            {/* PASSIVE STUDIO BUFF (TỰ ĐỘNG ÁP DỤNG THIẾT BỊ PHÒNG THU — KHÔNG CẦN CHỌN FILE .WAV) */}
+            <div className="space-y-1.5 rounded-xl border border-emerald-400/25 bg-gradient-to-r from-[#091821] via-[#0c1a27] to-[#0d1729] p-2.5">
               <div className="flex flex-wrap items-center justify-between gap-1.5">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-sky-200">
-                  <FileAudio className="h-3.5 w-3.5 text-sky-400" />
-                  <span>Chọn file .wav từ Phòng thu Studio (đính kèm full lyric)</span>
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-200">
+                  <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>Passive Studio Buff — Tự động áp dụng thiết bị phòng thu</span>
                 </span>
-                <span className="text-[10px] text-slate-400">
-                  {studioWavFiles.length > 0
-                    ? `${studioWavFiles.length} file .wav sẵn sàng`
-                    : 'Thu âm ở mục Ngân hàng → Tài sản → Studio'}
+                <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-100 ring-1 ring-inset ring-emerald-400/35 tabular-nums">
+                  Âm thanh {passiveStudioBuff.audioQualityScore}/100 · {passiveStudioBuff.streamMultiplier}x Stream
                 </span>
               </div>
-              {studioWavFiles.length > 0 ? (
-                <div className="space-y-1.5">
-                  <select
-                    value={selectedWavId}
-                    onChange={(e) => handleSelectStudioWav(e.target.value)}
-                    className="min-h-[36px] w-full rounded-lg bg-[#070d1b] px-2.5 text-xs text-slate-100 ring-1 ring-inset ring-sky-400/30 focus:outline-none focus:ring-sky-400/60"
-                  >
-                    <option value="">— Tự nhập thủ công hoặc chọn file .wav từ Studio —</option>
-                    {studioWavFiles.map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {w.fileName} — “{w.title}” ({w.audioQualityScore}/100 · {w.mixStatus === 'mixed' ? 'Mix ✓' : 'Thô'}/{w.masterStatus === 'mastered' ? 'Master ✓' : 'Chưa'}{w.releasedToDistro ? ' · Đã phát hành' : ''})
-                      </option>
-                    ))}
-                  </select>
-                  {selectedWav && (
-                    <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-emerald-500/12 px-2.5 py-1.5 text-[10.5px] text-emerald-100 ring-1 ring-inset ring-emerald-400/30">
-                      <span>
-                        Đã gán <strong>{selectedWav.fileName}</strong> · Chất lượng{' '}
-                        <strong>{selectedWav.audioQualityScore}/100</strong> ·{' '}
-                        {selectedWav.arrangementStatus === 'arranged' ? 'Phối khí ✓' : 'Nháp'} ·{' '}
-                        {selectedWav.mixStatus === 'mixed' ? 'Mix ✓' : 'Chưa mix'} ·{' '}
-                        {selectedWav.masterStatus === 'mastered' ? 'Master ✓' : 'Chưa master'}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedWavId('')}
-                        className="text-[10px] text-rose-200 underline"
-                      >
-                        Bỏ gán
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <p className="text-[10.5px] text-slate-400">
-                  Chưa có file .wav trong Phòng thu Studio. Bạn vẫn có thể nhập thủ công bên dưới hoặc sang Phòng thu Studio bấm <strong>Thu âm</strong> để xuất file .wav kèm lyric.
-                </p>
-              )}
+              <p className="text-[10.5px] leading-relaxed text-slate-300">
+                {passiveStudioBuff.effectSummary}
+              </p>
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px] tabular-nums">
+                <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-sky-200">
+                  Vocal {passiveStudioBuff.vocalClarityScore}
+                </span>
+                <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-indigo-200">
+                  Mix {passiveStudioBuff.mixScore}
+                </span>
+                <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-fuchsia-200">
+                  Master {passiveStudioBuff.masterScore}
+                </span>
+                <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-amber-200">
+                  Chuyên môn +{passiveStudioBuff.criticScoreBonus}
+                </span>
+                {passiveStudioBuff.equippedCount > 0 && (
+                  <span className="truncate text-slate-400">
+                    · Đang bật {passiveStudioBuff.equippedCount} thiết bị ({passiveStudioBuff.equippedNames.slice(0, 3).join(', ')}
+                    {passiveStudioBuff.equippedNames.length > 3 ? ` +${passiveStudioBuff.equippedNames.length - 3}` : ''})
+                  </span>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -1858,15 +1839,135 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
                       Bản {getMusicReleaseProjectLabel(releaseType)} sẽ xếp hạng riêng ở BXH Album / Mixtape; từng bài bên trong có chỉ số stream &amp; thứ hạng ca khúc độc lập (không bị gom cục).
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleAddEpTrack}
-                    className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg bg-indigo-500/25 px-2.5 text-[11px] font-bold text-indigo-100 ring-1 ring-inset ring-indigo-400/40 hover:bg-indigo-500/35 whitespace-nowrap"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>Thêm bài</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowBatchParser((v) => !v)}
+                      className={`inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold ring-1 ring-inset whitespace-nowrap transition-colors ${
+                        showBatchParser
+                          ? 'bg-fuchsia-500/30 text-fuchsia-100 ring-fuchsia-400/50'
+                          : 'bg-fuchsia-500/15 text-fuchsia-200 ring-fuchsia-400/35 hover:bg-fuchsia-500/25'
+                      }`}
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>Dán gộp Track &amp; Lyric (AI tự chia bài)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAddEpTrack}
+                      className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg bg-indigo-500/25 px-2.5 text-[11px] font-bold text-indigo-100 ring-1 ring-inset ring-indigo-400/40 hover:bg-indigo-500/35 whitespace-nowrap"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Thêm bài</span>
+                    </button>
+                  </div>
                 </div>
+
+                {/* BATCH TRACK & LYRIC PARSER DRAWER */}
+                {showBatchParser && (
+                  <div className="space-y-2.5 rounded-xl border border-fuchsia-400/30 bg-[#120d22] p-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-bold text-fuchsia-100">
+                          Nhập nhanh danh sách bài &amp; Lyric gộp (Batch Track Parser)
+                        </div>
+                        <p className="mt-0.5 text-[10.5px] leading-relaxed text-slate-300">
+                          Dán toàn bộ các bài hát + lời bài hát vào 1 ô duy nhất (dùng <code className="rounded bg-white/10 px-1 text-fuchsia-200">Track 1: Tên bài</code>, <code className="rounded bg-white/10 px-1 text-fuchsia-200">1. Tên bài</code>, <code className="rounded bg-white/10 px-1 text-fuchsia-200">[Tên bài]</code> hoặc dòng <code className="rounded bg-white/10 px-1 text-fuchsia-200">---</code>). Tự giữ nguyên <code className="text-sky-200">[Verse] / [Chorus]</code> &amp; tự tách <code className="text-emerald-200">(ft. X)</code>.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowBatchParser(false)}
+                        className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    <textarea
+                      value={batchTrackRawText}
+                      onChange={(e) => {
+                        setBatchTrackRawText(e.target.value);
+                        if (aiBatchTracks) setAiBatchTracks(null);
+                      }}
+                      rows={7}
+                      placeholder={`Track 1: Midnight Sunset (ft. SZA)\n[Verse 1]\nÁnh đèn đại lộ lướt qua cửa kính...\n[Chorus]\nĐêm nay chẳng cần ai nhắc tên...\n\nTrack 2: Pacific Gold\n[Intro]\nGió biển thổi qua phòng thu 2 giờ sáng...`}
+                      className="w-full rounded-xl bg-[#080612] px-3 py-2 text-xs leading-relaxed text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-fuchsia-400/25 focus:outline-none focus:ring-fuchsia-400/60"
+                    />
+
+                    {/* Live Preview of Parsed Tracks */}
+                    {batchParsedPreview.length > 0 && (
+                      <div className="space-y-1.5 rounded-xl bg-[#090d1b] p-2.5 ring-1 ring-inset ring-white/[0.08]">
+                        <div className="flex items-center justify-between text-[10.5px] font-bold text-emerald-200">
+                          <span>
+                            Xem trước: nhận diện được {batchParsedPreview.length} bài hát
+                            {aiBatchTracks ? ' (đã chia bằng AI)' : ' (tự động nhận diện)'}
+                          </span>
+                          <span className="text-slate-400">
+                            {batchParsedPreview.filter((t) => t.lyrics.trim()).length} bài có lyric
+                          </span>
+                        </div>
+                        <div className="max-h-44 space-y-1 overflow-y-auto pr-1">
+                          {batchParsedPreview.map((pt) => {
+                            const lineCount = pt.lyrics
+                              ? pt.lyrics.split(/\r?\n/).filter((l) => l.trim()).length
+                              : 0;
+                            return (
+                              <div
+                                key={`${pt.trackNumber}_${pt.title}`}
+                                className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-[11px]"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <span className="mr-1.5 font-extrabold text-fuchsia-300 tabular-nums">
+                                    #{String(pt.trackNumber).padStart(2, '0')}
+                                  </span>
+                                  <span className="font-semibold text-slate-100">
+                                    {pt.title}
+                                  </span>
+                                  {pt.featuredArtist && (
+                                    <span className="ml-1.5 text-[10px] text-sky-300">
+                                      (feat. {pt.featuredArtist})
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="shrink-0 text-[10px] text-emerald-300 tabular-nums">
+                                  {lineCount > 0 ? `${lineCount} dòng lyric` : 'Không lyric'}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={aiSplittingBatch || !batchTrackRawText.trim()}
+                        onClick={handleAiSmartSplitBatchTracks}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-sky-500/20 px-3 text-[11px] font-bold text-sky-100 ring-1 ring-inset ring-sky-400/40 hover:bg-sky-500/30 disabled:opacity-45"
+                      >
+                        {aiSplittingBatch ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5" />
+                        )}
+                        <span>{aiSplittingBatch ? 'AI đang chia bài...' : 'AI tự chia bài'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={batchParsedPreview.length === 0}
+                        onClick={handleApplyBatchTracksToTracklist}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-gradient-to-r from-fuchsia-500 to-indigo-500 px-3.5 text-[11px] font-extrabold text-white shadow hover:brightness-110 disabled:opacity-45"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>
+                          Áp dụng {batchParsedPreview.length > 0 ? `${batchParsedPreview.length} bài ` : ''}vào Tracklist
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <div className="space-y-2">
                   {epTracks.map((tr, idx) => {

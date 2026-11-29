@@ -81,6 +81,7 @@ export const ShowbizNpcFinderView: React.FC<ShowbizNpcFinderViewProps> = React.m
     const [category, setCategory] = useState<'all' | ShowbizNpcCategory>('all');
     const [market, setMarket] = useState<'all' | ShowbizNpcMarket>('all');
     const [onlyFollowed, setOnlyFollowed] = useState(false);
+    const [visibleCount, setVisibleCount] = useState(14);
 
     const mc = useMemo(() => getShowbizMcProfile(state), [state]);
 
@@ -313,7 +314,7 @@ export const ShowbizNpcFinderView: React.FC<ShowbizNpcFinderViewProps> = React.m
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-            {filteredNpcs.map((npc) => {
+            {filteredNpcs.slice(0, visibleCount).map((npc) => {
               const key = normalizeCharacterKey(npc.name);
               const existingContact = contactsByKey.get(key);
               const isFollowed = followedSet.has(key);
@@ -355,6 +356,7 @@ export const ShowbizNpcFinderView: React.FC<ShowbizNpcFinderViewProps> = React.m
                           src={avatarSrc}
                           alt={npc.name}
                           loading="lazy"
+                          decoding="async"
                           className="h-full w-full object-cover object-[50%_20%]"
                         />
                       ) : (
@@ -482,6 +484,17 @@ export const ShowbizNpcFinderView: React.FC<ShowbizNpcFinderViewProps> = React.m
                 </div>
               );
             })}
+            {filteredNpcs.length > visibleCount && (
+              <div className="md:col-span-2">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((c) => c + 14)}
+                  className="w-full rounded-xl bg-[#131d2f]/90 py-2.5 text-xs font-semibold text-cyan-200 ring-1 ring-inset ring-white/[0.08] transition-colors hover:bg-[#1a2842]"
+                >
+                  Xem thêm nhân vật ({filteredNpcs.length - visibleCount} còn lại)
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

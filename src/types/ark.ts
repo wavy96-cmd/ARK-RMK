@@ -320,6 +320,7 @@ export interface ShowbizPhoneComment {
   text: string;
   createdAt: number;
   isMc?: boolean;
+  isCloneAccount?: boolean;
 }
 
 export interface ShowbizPostSharedNews {
@@ -376,6 +377,7 @@ export interface ShowbizPhonePost {
   authorFollowers?: number;
   authorFollowerDelta?: number;
   isMc?: boolean;
+  isCloneAccount?: boolean;
   content: string;
   imageData?: string;
   /** Ảnh bìa thumbnail nén siêu nhẹ (~6-14KB) để hiển thị tức thì và giữ nguyên sau khi reload trên mobile */
@@ -489,12 +491,19 @@ export interface ShowbizMusicChartEntry {
 
 export type ShowbizMarketAssetKind = 'stock' | 'crypto';
 
+export type ShowbizCryptoSector =
+  | 'ai_depin'
+  | 'layer1'
+  | 'defi_rwa'
+  | 'meme_ent';
+
 export interface ShowbizMarketAsset {
   id: string;
   symbol: string;
   name: string;
   kind: ShowbizMarketAssetKind;
   sector: string;
+  cryptoSector?: ShowbizCryptoSector;
   priceUsd: number;
   prevPriceUsd: number;
   changePct: number;
@@ -565,16 +574,23 @@ export interface ShowbizFashionExpertReview {
   reviewedAt: number;
 }
 
+export type ShowbizFashionEditionTier = 'gr' | 'limited' | 'collab';
+
 export interface ShowbizVentureProductItem {
   id: string;
   name: string;
   productType: ShowbizFashionProductType;
   /** Dòng phụ cụ thể (VD: Sneaker, Boots, Loafer, Hoodie, Tee, Jacket, Set...) */
   subStyle?: string;
+  /** Phân hạng phát hành của sản phẩm con trong BST: Bản Thương Mại (GR), Bản Giới Hạn (Limited) hoặc Collab */
+  editionTier?: ShowbizFashionEditionTier;
   unitPriceUsd: number;
   unitCostUsd: number;
   batchQty: number;
   soldQty: number;
+  /** Đánh dấu sản phẩm đã cháy hàng 100% (SOLD OUT) */
+  soldOut?: boolean;
+  soldOutAt?: number;
   imageData?: string;
   thumbData?: string;
   imageMeta?: ShowbizVisualImageMeta;
@@ -601,6 +617,13 @@ export interface ShowbizBusinessVenture {
   id: string;
   name: string;
   category: ShowbizBusinessCategory;
+  /** Cấu trúc 2 tầng Bộ sưu tập lớn (BST) chứa các sản phẩm con */
+  isCollection?: boolean;
+  /** Toàn bộ BST/Dự án đã cháy hàng 100% (SOLD OUT) */
+  soldOut?: boolean;
+  soldOutAt?: number;
+  /** Mốc thời gian đã bấm Mở bán toàn bộ BST để kích hoạt truyền thông đồng loạt */
+  launchedBatchAt?: number;
   account: ShowbizBankAccountMode;
   /** Mã đợt phát hành / mã BST (VD: BST-FW26-01) */
   dropCode?: string;
@@ -941,6 +964,24 @@ export interface ShowbizContractItem {
   autoCapturedFromStory?: boolean;
 }
 
+export type ShowbizCompanyIndustry =
+  | 'record_label'
+  | 'fashion_streetwear'
+  | 'media'
+  | 'multi_industry';
+
+export interface ShowbizPrivateFundingRound {
+  id: string;
+  stage: 'seed' | 'series_a' | 'series_b';
+  stageLabel: string;
+  investorName: string;
+  raisedUsd: number;
+  equitySoldPct: number;
+  postMoneyValuationUsd: number;
+  storyDateLabel?: string;
+  createdAt: number;
+}
+
 export interface ShowbizEconomyState {
   billboard: ShowbizMusicChartEntry[];
   /** BXH Billboard Ngày — cập nhật biến động tăng/giảm stream theo từng chu kỳ của truyện */
@@ -959,12 +1000,29 @@ export interface ShowbizEconomyState {
   personalBalanceUsd: number;
   companyBalanceUsd: number;
   companyName: string;
-  /** Chỉ mở niêm yết cổ phiếu thương hiệu của Main sau khi đã thành lập công ty trong truyện hoặc đăng ký */
+  /** Công ty đã được thành lập (mặc định là Công ty Tư nhân / Private Company, chưa lên sàn chứng khoán) */
   companyFounded?: boolean;
   companyFoundedAt?: number;
   companyTicker?: string;
   companyInitialSharePriceUsd?: number;
-  companyFoundedSource?: 'story' | 'manual';
+  companyFoundedSource?: 'story' | 'manual' | 'starting_profile';
+  /** Lĩnh vực hoạt động chính của công ty riêng */
+  companyIndustry?: ShowbizCompanyIndustry;
+  /** Vốn điều lệ khởi đầu */
+  companyCharterCapitalUsd?: number;
+  /** Chỉ true khi người chơi chủ động hoàn tất Đăng ký IPO lên sàn chứng khoán */
+  companyIsPublicListed?: boolean;
+  companyIpoListedAt?: number;
+  /** Định giá nội bộ của Công ty Tư nhân (tách biệt với tiền mặt quỹ công ty) */
+  companyPrivateValuationUsd?: number;
+  /** Tỷ lệ cổ phần Main nắm giữ (mặc định 100%, giảm dần khi gọi vốn tư nhân Seed / Series A / B) */
+  companyFounderEquityPct?: number;
+  /** Lịch sử các vòng gọi vốn tư nhân (Seed / Series A / Series B) */
+  companyFundingRounds?: ShowbizPrivateFundingRound[];
+  /** Ngày trong game gần nhất đã chia cổ tức / lợi nhuận kinh doanh tư nhân */
+  lastPrivateDividendDayKey?: string;
+  /** Khóa chống cộng trùng khi đồng bộ trạng thái SOLD OUT từ mạch truyện chính */
+  settledStorySoldOutKeys?: string[];
   bankCardLast4: string;
   transactions: ShowbizBankTransaction[];
   ventures: ShowbizBusinessVenture[];
@@ -1062,7 +1120,8 @@ export type ShowbizFanCommentTone =
   | 'npc';
 
 export type ShowbizWardrobeSlot =
-  | 'clothing'
+  | 'tops'
+  | 'bottoms'
   | 'footwear'
   | 'eyewear'
   | 'necklace'
@@ -1146,6 +1205,7 @@ export interface ShowbizMusicComment {
   createdAt: number;
   storyTimeLabel?: string;
   isMc?: boolean;
+  isCloneAccount?: boolean;
   artistHeartedBy?: string;
   replies?: ShowbizMusicCommentReply[];
 }
@@ -1472,6 +1532,32 @@ export interface ShowbizFixChatMessage {
   createdAt: number;
 }
 
+export type ShowbizCelebrityFollowerCategory =
+  | 'kpop'
+  | 'us_uk'
+  | 'vpop'
+  | 'actor_model'
+  | 'producer_mogul';
+
+export type ShowbizCelebrityFollowerPlatform = 'social' | 'youtube' | 'spotify';
+
+export interface ShowbizCelebrityFollower {
+  id: string;
+  name: string;
+  handle: string;
+  category: ShowbizCelebrityFollowerCategory;
+  groupOrLabel?: string;
+  regionTag?: string;
+  platforms: ShowbizCelebrityFollowerPlatform[];
+  reason: string;
+  storyDateLabel: string;
+  followedAt: number;
+  followedBackByMc?: boolean;
+  unread?: boolean;
+  avatarSeedColor?: string;
+  avatarData?: string;
+}
+
 export interface ShowbizPhoneState {
   contacts: ShowbizPhoneContact[];
   dmThreads: Record<string, ShowbizPhoneMessage[]>;
@@ -1488,6 +1574,10 @@ export interface ShowbizPhoneState {
   customDisplayName?: string;
   /** Tag / handle MXH tùy chỉnh dạng "@..." riêng trong Điện thoại Showbiz */
   customHandle?: string;
+  /** Danh sách tài khoản phụ / Nick Clone ẩn danh dùng để dạo MXH, bình luận hoặc tung tin mà cộng đồng không biết là Main */
+  cloneAccounts?: ShowbizSocialCloneAccount[];
+  /** ID nick clone đang bật cho mọi ứng dụng MXH (null/undefined = đang dùng tài khoản chính thức của Main) */
+  activeSocialAccountId?: string | null;
   /** Khu vực / thị trường địa lý chủ đạo của Showbiz Phone (đồng bộ theo nhân vật/thế giới hoặc chỉnh tay) */
   activeRegion?: ShowbizRegionId;
   /** Cấu hình ảnh nền iPhone tự đổi theo giờ/bối cảnh truyện hoặc ảnh tùy chọn */
@@ -1551,6 +1641,8 @@ export interface ShowbizPhoneState {
   storyChartAchievements?: ShowbizStoryChartMilestone[];
   /** Danh sách NPC/nghệ sĩ đang theo dõi từ mục Tìm NPC (lưu bằng normalized key) */
   followedNpcKeys?: string[];
+  /** Danh sách Idol K-Pop & Người nổi tiếng đang theo dõi Main trên MXH / YouTube / Spotify */
+  celebrityFollowers?: ShowbizCelebrityFollower[];
   /** Ghi nhận sự kiện thả tim liên tục lên bài/trang cá nhân idol để kích hoạt bàn tán Threads sau reload hoặc trôi thời gian */
   rapidLikeEvents?: ShowbizRapidLikeEvent[];
   /** Các bài bàn tán fan & tin đồn nhẹ trên mục Threads (tách khỏi MXH chính để mượt trên mobile) */
@@ -1595,8 +1687,27 @@ export interface ShowbizPhoneState {
   phoneClockLastTurnCount?: number;
   /** Timestamp thực cập nhật đồng hồ điện thoại gần nhất */
   phoneClockUpdatedAt?: number;
+  /** Danh sách các show Fashion Week (Paris/Milan/Seoul/New York) mà Main đã nhận lời mời Front Row & tham dự */
+  attendedFashionWeekShows?: ShowbizFashionWeekAttendance[];
   /** Số phiên bản state tăng dần để chống ghi đè ngược khi reload trên mobile */
   stateRevision?: number;
+}
+
+export type ShowbizFashionWeekCity = 'paris' | 'milan' | 'seoul' | 'new_york';
+
+export interface ShowbizFashionWeekAttendance {
+  showId: string;
+  city: ShowbizFashionWeekCity;
+  houseName: string;
+  seasonKey?: string;
+  seasonLabel: string;
+  seatLabel: string;
+  showDateTimeLabel?: string;
+  storyDateLabel?: string;
+  mediaHeatGain: number;
+  followerGain: number;
+  brandValueGainUsd: number;
+  attendedAt: number;
 }
 
 export interface ShowbizYoutubeMcCommentActivity {
@@ -1651,6 +1762,8 @@ export interface ShowbizThreadsReply {
   likes: number;
   createdAt: number;
   storyDateLabel?: string;
+  isMc?: boolean;
+  isCloneAccount?: boolean;
 }
 
 export type ShowbizThreadsMarketTag =
@@ -1683,6 +1796,8 @@ export interface ShowbizThreadsPost {
   storyDateLabel?: string;
   storyDayKey?: string;
   sourceEventId?: string;
+  isMc?: boolean;
+  isCloneAccount?: boolean;
 }
 
 export type ShowbizReactionCreatorStyle =
@@ -1781,6 +1896,7 @@ export interface ShowbizXReply {
   text: string;
   likes: number;
   isMc?: boolean;
+  isCloneAccount?: boolean;
   createdAt: number;
   storyDateLabel?: string;
 }
@@ -1818,6 +1934,7 @@ export interface ShowbizXPost {
   createdAt: number;
   sourceTurnId?: string;
   isMc?: boolean;
+  isCloneAccount?: boolean;
 }
 
 export interface ShowbizRedditComment {
@@ -1827,6 +1944,7 @@ export interface ShowbizRedditComment {
   text: string;
   upvotes: number;
   isMc?: boolean;
+  isCloneAccount?: boolean;
   createdAt: number;
   storyDateLabel?: string;
 }
@@ -1847,6 +1965,7 @@ export interface ShowbizRedditPost {
   createdAt: number;
   sourceTurnId?: string;
   isMc?: boolean;
+  isCloneAccount?: boolean;
 }
 
 export interface ShowbizDailyUpdateModuleStatus {
@@ -1995,6 +2114,12 @@ export type ShowbizCelebrityRelationshipStatus =
   | 'married_engaged'
   | 'single_private';
 
+export type ShowbizCelebrityDramaType =
+  | 'dating_hint'
+  | 'affair_cheating'
+  | 'breakup_rift'
+  | 'other_scandal';
+
 export interface ShowbizCelebrityRelationshipRecord {
   id: string;
   artistName: string;
@@ -2015,6 +2140,36 @@ export interface ShowbizCelebrityRelationshipRecord {
   isBreakingToday?: boolean;
   /** Bình luận MXH & bình luận của Main dưới bản tin đời tư / hẹn hò sao */
   comments?: ShowbizMusicComment[];
+  /** Đánh dấu thẻ tình trạng đời tư của chính nhân vật chính (Wavy / Main) */
+  isMcRecord?: boolean;
+  /** Đánh dấu tin đồn do người chơi chủ động tạo / tung tin trên điện thoại */
+  isManualRumor?: boolean;
+  /** Nhãn khu vực / ngành giải trí (US/UK, K-Pop, V-Pop, C-Pop, J-Pop, Hollywood, Sports...) */
+  marketRegion?: string;
+  /** Phân loại tin đồn / drama đời tư (hẹn hò, ngoại tình/tiểu tam, rạn nứt/chia tay, scandal khác) */
+  dramaType?: ShowbizCelebrityDramaType;
+  /** Nhãn cảnh báo scandal đính kèm lên hồ sơ (giữ nguyên bạn đời/người yêu hiện tại nếu sao đã có đôi) */
+  scandalBadgeLabel?: string;
+  /** Tên nhân vật thứ ba / đối tượng liên đới trong nghi vấn ngoại tình hoặc scandal */
+  scandalThirdPartyName?: string;
+  /** Tiêu đề & diễn biến scandal đang bùng nổ (tách bạch với trạng thái quan hệ nền) */
+  scandalHeadline?: string;
+  scandalDetail?: string;
+  /** Đánh dấu tin đồn / bài bóc phốt này được tung bằng Nick Clone ẩn danh */
+  createdByClone?: boolean;
+  createdByCloneName?: string;
+  createdByCloneHandle?: string;
+  createdByCloneAvatarData?: string;
+}
+
+export interface ShowbizSocialCloneAccount {
+  id: string;
+  displayName: string;
+  handle: string;
+  bio?: string;
+  avatarData?: string;
+  avatarColor?: string;
+  createdAt: number;
 }
 
 export interface ShowbizPhoneToStoryEvent {
@@ -2252,6 +2407,14 @@ export function getTurnAttachedImages(
   return single ? [single] : [];
 }
 
+export interface CharacterStartingCompany {
+  enabled: boolean;
+  name: string;
+  ticker: string;
+  industry: ShowbizCompanyIndustry;
+  charterCapitalUsd: number;
+}
+
 export interface PlayerInfo {
   name: string;
   pronoun: string;
@@ -2261,6 +2424,7 @@ export interface PlayerInfo {
   personalRules?: string;
   avatarData?: string;
   assets?: CharacterPersonalAssets;
+  startingCompany?: CharacterStartingCompany;
   region?: ShowbizRegionId;
   startingStats?: CharacterStartingStats;
   absentAtStart?: boolean;
@@ -2281,6 +2445,7 @@ export interface CharacterPresetFileV1 {
     avatarData?: string;
     region?: ShowbizRegionId;
     startingStats?: CharacterStartingStats;
+    startingCompany?: CharacterStartingCompany;
     assets: CharacterPersonalAssets;
   };
   startingNpcs?: WorldSetupNpcDraft[];
@@ -2344,6 +2509,7 @@ export interface WorldSetupPayload {
     avatarData?: string;
     region?: ShowbizRegionId;
     startingStats?: CharacterStartingStats;
+    startingCompany?: CharacterStartingCompany;
     assets?: CharacterPersonalAssets;
     absentAtStart: boolean;
   };

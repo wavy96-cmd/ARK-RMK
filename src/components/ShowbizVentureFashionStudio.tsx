@@ -19,6 +19,7 @@ import {
 import type {
   ArkState,
   ShowbizBusinessVenture,
+  ShowbizFashionEditionTier,
   ShowbizFashionProductType,
   ShowbizPhoneState,
   ShowbizVentureProductItem,
@@ -36,7 +37,11 @@ import {
   type ExpertEvaluationResult,
   type QuickFashionPreset,
 } from '../utils/showbizFashionStudio';
-import { SHOWBIZ_FASHION_LINE_LABELS, formatUsd } from '../utils/showbizEconomy';
+import {
+  FASHION_EDITION_TIER_LABELS,
+  SHOWBIZ_FASHION_LINE_LABELS,
+  formatUsd,
+} from '../utils/showbizEconomy';
 import { compressMusicCoverBundle } from '../utils/showbizMediaEngine';
 import {
   REAL_FASHION_HOUSES,
@@ -115,6 +120,7 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
     const [quickGroup, setQuickGroup] = useState<'all' | QuickFashionPreset['categoryGroup']>('all');
     const [quickQtyById, setQuickQtyById] = useState<Record<string, number>>({});
     const [quickBridgeToStory, setQuickBridgeToStory] = useState(false);
+    const [editionTier, setEditionTier] = useState<ShowbizFashionEditionTier>('gr');
 
     // Tab 2: Custom design form + expert evaluation states
     const defaultSil = CUSTOM_FASHION_SILHOUETTES[0];
@@ -191,6 +197,7 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
         name: finalName.slice(0, 90),
         productType: preset.productType,
         subStyle: preset.subStyle,
+        editionTier,
         unitPriceUsd: preset.unitPriceUsd,
         unitCostUsd: preset.unitCostUsd,
         batchQty: qty,
@@ -322,6 +329,7 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
         name: draft.name.trim().slice(0, 90),
         productType: draft.productType as ShowbizFashionProductType,
         subStyle: draft.subStyle.trim() || sil.subStyle,
+        editionTier,
         unitPriceUsd: Math.max(1, Number(draft.unitPriceUsd) || 100),
         unitCostUsd: Math.max(0, Number(draft.unitCostUsd) || 35),
         batchQty: Math.max(1, Math.round(Number(draft.batchQty) || 100)),
@@ -886,6 +894,35 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
                       }`}
                     />
                   </label>
+                </div>
+
+                {/* Edition Tier Picker: GR / Limited / Collab */}
+                <div className="space-y-1">
+                  <div className="text-[10px] font-semibold text-slate-300">
+                    Phân hạng phiên bản mẫu sản phẩm
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(['gr', 'limited', 'collab'] as ShowbizFashionEditionTier[]).map(
+                      (tier) => (
+                        <button
+                          key={tier}
+                          type="button"
+                          onClick={() => setEditionTier(tier)}
+                          className={`min-h-[30px] rounded-lg px-2 text-[10px] font-bold border transition-colors ${
+                            editionTier === tier
+                              ? tier === 'limited'
+                                ? 'bg-amber-500/25 border-amber-400/55 text-amber-100'
+                                : tier === 'collab'
+                                  ? 'bg-fuchsia-500/25 border-fuchsia-400/55 text-fuchsia-100'
+                                  : 'bg-sky-500/25 border-sky-400/55 text-sky-100'
+                              : 'bg-[#131d31] border-white/[0.08] text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          {FASHION_EDITION_TIER_LABELS[tier]}
+                        </button>
+                      ),
+                    )}
+                  </div>
                 </div>
 
                 {/* Live Margin / Cap / Budget feedback strip */}

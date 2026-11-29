@@ -92,6 +92,31 @@ export interface ShowbizMcProfile {
   avatarData?: string;
   sourceLabel: string;
   isGenericFallback: boolean;
+  /** Thông tin tài khoản chính thức của Main (luôn cố định cho Bank/Hợp đồng/Nhạc/DM) */
+  officialName: string;
+  officialHandle: string;
+  officialAvatarData?: string;
+  /** Đang bật chế độ dạo MXH bằng Nick Clone ẩn danh */
+  isCloneMode: boolean;
+  /** Thông tin Nick Clone đang kích hoạt (nếu có) */
+  activeCloneAccount?: import('../types/ark').ShowbizSocialCloneAccount | null;
+}
+
+export interface ShowbizActiveSocialIdentity {
+  id: string;
+  displayName: string;
+  handle: string;
+  redditHandle: string;
+  bio: string;
+  avatarData?: string;
+  avatarColor?: string;
+  verified: boolean;
+  isClone: boolean;
+  authorType: 'artist' | 'netizen';
+  authorRole: string;
+  authorBadge?: string;
+  officialName: string;
+  officialHandle: string;
 }
 
 export interface ShowbizMcIdentityPreset {
@@ -537,6 +562,18 @@ export function getShowbizMcProfile(state: ArkState): ShowbizMcProfile {
       (customHandle && customHandle !== defaultHandle),
   );
 
+  const officialAvatarData =
+    (state.showbizPhone?.customMcAvatarData || '').trim() ||
+    chosenPortrait?.imageData ||
+    chosenPortrait?.referenceImageData ||
+    '';
+  const cloneList = state.showbizPhone?.cloneAccounts || [];
+  const activeCloneId = state.showbizPhone?.activeSocialAccountId || null;
+  const activeCloneAccount =
+    activeCloneId
+      ? cloneList.find((c) => c.id === activeCloneId) || null
+      : null;
+
   return {
     name: activeDisplayName,
     handle: activeHandle,
@@ -548,14 +585,78 @@ export function getShowbizMcProfile(state: ArkState): ShowbizMcProfile {
     role: rawRole,
     pronoun,
     bio: Array.from(new Set(bioParts)).join(' · ').slice(0, 320),
-    avatarData:
-      (state.showbizPhone?.customMcAvatarData || '').trim() ||
-      chosenPortrait?.imageData ||
-      chosenPortrait?.referenceImageData ||
-      '',
+    avatarData: officialAvatarData,
     sourceLabel,
     isGenericFallback,
+    officialName: activeDisplayName,
+    officialHandle: activeHandle,
+    officialAvatarData,
+    isCloneMode: Boolean(activeCloneAccount),
+    activeCloneAccount,
   };
+}
+
+/**
+ * Trả về danh tính đang sử dụng trên CÁC ỨNG DỤNG MXH (Bảng tin MXH, Threads, X, Reddit, Đời tư, Báo Showbiz, YouTube/Reaction).
+ * - Nếu đang bật Nick Clone: trả về tên/handle/avatar của Nick Clone, verified=false, authorType='netizen', isClone=true.
+ * - Nếu đang dùng Tài khoản Chính: trả về nghệ danh/handle chính thức của Main, verified=true, isClone=false.
+ */
+export function getActiveSocialIdentity(
+  state: ArkState,
+): ShowbizActiveSocialIdentity {
+  const mc = getShowbizMcProfile(state);
+  const clone = mc.activeCloneAccount;
+  if (clone) {
+    const bareHandle = clone.handle.replace(/^@+/, '') || 'anon_user';
+    return {
+      id: clone.id,
+      displayName: clone.displayName,
+      handle: clone.handle.startsWith('@') ? clone.handle : `@${bareHandle}`,
+      redditHandle: `u/${bareHandle}`,
+      bio: clone.bio || 'Tài khoản cư dân mạng bình thường',
+      avatarData: clone.avatarData || '',
+      avatarColor: clone.avatarColor || 'from-slate-600 to-zinc-700',
+      verified: false,
+      isClone: true,
+      authorType: 'netizen',
+      authorRole: 'Cư dân mạng',
+      authorBadge: undefined,
+      officialName: mc.officialName,
+      officialHandle: mc.officialHandle,
+    };
+  }
+  const bareOfficial = mc.officialHandle.replace(/^@+/, '') || 'wavy';
+  return {
+    id: 'mc',
+    displayName: mc.officialName,
+    handle: mc.officialHandle,
+    redditHandle: `u/${bareOfficial}`,
+    bio: mc.bio,
+    avatarData: mc.officialAvatarData || '',
+    verified: true,
+    isClone: false,
+    authorType: 'artist',
+    authorRole: mc.role || 'Nghệ sĩ',
+    authorBadge: 'Chính chủ',
+    officialName: mc.officialName,
+    officialHandle: mc.officialHandle,
+  };
+}
+
+/**
+ * Tạo chỉ dẫn bắt buộc cho AI phản hồi MXH biết rõ người vừa đăng/bình luận là NICK CLONE ẨN DANH hay CHÍNH CHỦ.
+ */
+export function buildCloneAwareAiIdentityRule(
+  state: ArkState,
+  override?: { isClone?: boolean; authorName?: string; authorHandle?: string },
+): string {
+  const active = getActiveSocialIdentity(state);
+  const isClone =
+    typeof override?.isClone === 'boolean' ? override.isClone : active.isClone;
+  const actorName = override?.authorName?.trim() || active.displayName;
+  const actorHandle = override?.authorHandle?.trim() || active.handle;
+  if (!isClone) return '';
+  return `QUY TẮC ẨN DANH NICK CLONE (BẮT BUỘC TUYỆT ĐỐI): Tài khoản "${actorName}" (${actorHandle}) là MỘT TÀI KHOẢN PHỤ / NICK CLONE ẨN DANH không tích xanh, hiển thị như một cư dân mạng bình thường hoàn toàn xa lạ. Cư dân mạng, fan và các nghệ sĩ/chủ kênh TUYỆT ĐỐI KHÔNG ĐƯỢC NHẬN RA đây là ${active.officialName} (${active.officialHandle}), KHÔNG gắn tin đồn/scandal vào tài khoản chính ${active.officialHandle}, KHÔNG gọi tên ${active.officialName} hay nói "chính chủ vào bình luận" (trừ khi nội dung câu bình luận tự nhận thẳng danh tính). Hãy phản ứng 100% tự nhiên như đang trả lời một netizen/người lạ bình thường trên mạng!`;
 }
 
 const SHOWBIZ_DISALLOWED_PUNCT_RE = /[\[\](){}:;!?/\\=+<>|,~`•·…—–\n\r]/;
@@ -2271,6 +2372,7 @@ const SHOWBIZ_EXPLICIT_ONLINE_STATE_RE =
 export type ShowbizStoryConditionKind =
   | 'normal'
   | 'with_mc'
+  | 'different_location'
   | 'hospitalized_or_injured'
   | 'unreachable'
   | 'busy_schedule'
@@ -2386,14 +2488,35 @@ export function resolveShowbizContactStoryCondition(
   ) {
     return {
       kind: 'with_mc',
-      badgeLabel: 'Đang ở cùng cảnh với bạn',
-      detail: 'Đang có mặt cùng địa điểm cụ thể với bạn ở lượt truyện hiện tại',
+      badgeLabel: 'Đang ở gần',
+      detail: proxAndFam.npcLocation
+        ? `Đang có mặt cùng không gian với bạn tại ${proxAndFam.npcLocation}`
+        : 'Đang có mặt cùng địa điểm cụ thể với bạn ở lượt truyện hiện tại',
       cannotReplyDirectly: false,
       delayedReply: false,
       allowProxyReply: false,
-      evidenceSnippet: proxAndFam.evidence || (matchedCharState?.location ? `Cùng địa điểm: ${matchedCharState.location}` : ''),
+      evidenceSnippet: proxAndFam.evidence || (proxAndFam.npcLocation ? `Cùng địa điểm: ${proxAndFam.npcLocation}` : ''),
     };
   }
+
+  const shortRemoteLoc = String(proxAndFam.npcLocation || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 36);
+  const differentLocationResult: ShowbizContactStoryCondition | null =
+    proxAndFam.proximity !== 'same_scene' && shortRemoteLoc
+      ? {
+          kind: 'different_location',
+          badgeLabel: `Đang ở ${shortRemoteLoc} (Khác vị trí)`,
+          detail: proxAndFam.mcLocation
+            ? `${name} đang ở "${proxAndFam.npcLocation}", còn bạn đang ở "${proxAndFam.mcLocation}" — hai người ở khác vị trí và chỉ nhắn tin từ xa qua điện thoại.`
+            : `${name} đang ở "${proxAndFam.npcLocation}" (khác vị trí với bạn) — hai người chỉ liên lạc từ xa qua điện thoại.`,
+          cannotReplyDirectly: false,
+          delayedReply: false,
+          allowProxyReply: false,
+          evidenceSnippet: proxAndFam.evidence || `${name} đang ở ${proxAndFam.npcLocation}`,
+        }
+      : null;
 
   // Giữ biến mcCharState được dùng cho ngữ cảnh mở rộng
   void mcCharState;
@@ -2453,7 +2576,7 @@ export function resolveShowbizContactStoryCondition(
     });
   }
 
-  if (recentEvidenceSources.length === 0) return normalResult;
+  if (recentEvidenceSources.length === 0) return differentLocationResult || normalResult;
 
   // Nếu nguồn mới nhất (characterState hoặc lượt gần nhất) báo đã hồi phục/xuất viện/mở máy lại,
   // chỉ giữ cảnh báo nếu chính nguồn mới nhất vẫn còn điều kiện bất khả kháng.
@@ -2543,7 +2666,7 @@ export function resolveShowbizContactStoryCondition(
 
   if (recoveredInNewest) {
     const newestMatch = evaluateSource(newestSource);
-    return newestMatch || normalResult;
+    return newestMatch || differentLocationResult || normalResult;
   }
 
   // Kiểm tra theo thứ tự ưu tiên từ mới nhất tới cũ hơn
@@ -2552,7 +2675,7 @@ export function resolveShowbizContactStoryCondition(
     if (matched) return matched;
   }
 
-  return normalResult;
+  return differentLocationResult || normalResult;
 }
 
 export type ShowbizContactFamiliarityLevel =
@@ -2613,9 +2736,235 @@ function extractCityToken(loc: string): string {
   return '';
 }
 
+const PARALLEL_SCENE_SPLIT_LINE_RE =
+  /^\s*(?:[-—–*_═=]{3,}\s*|(?:trong\s*khi\s*đó|ở\s*một\s*(?:diễn\s*biến|góc|nơi|địa\s*điểm)\s*khác|cùng\s*lúc\s*(?:đó|này)|cách\s*đó\s*[^,\n]{2,36}|cắt\s*cảnh|chuyển\s*cảnh|góc\s*nhìn\s*của|bên\s*phía|ở\s*phía\s*bên|lúc\s*này(?:\s*,)?\s*(?:tại|ở)|meanwhile|cut\s*to|scene\s*cut|\[[^\]]{2,48}\])\b.*)/i;
+
+const SCENE_LOCATION_PHRASE_RE =
+  /(?:tại|ở|trong|bên\s*trong|tới|đến|về(?:\s*lại)?|rời\s*đến)\s+((?:phòng\s*(?:thu|khách\s*sạn|tập|họp|chờ|ngủ|VIP|làm\s*việc)|khách\s*sạn|hotel|quán\s*(?:ăn\s*đêm|ăn|nhậu|bar|cà\s*phê|cafe|trà|nướng|lẩu|pub)|nhà\s*hàng|restaurant|studio|căn\s*hộ|penthouse|biệt\s*thự|nhà\s*riêng|hậu\s*trường|backstage|sân\s*bay|airport|trường\s*quay|set\s*quay|văn\s*phòng|trụ\s*sở|công\s*ty|sảnh\s*chờ|sân\s*khấu|khán\s*phòng|showroom|boutique|bar|lounge|club|bệnh\s*viện|phòng\s*gym|trong\s*xe|xe\s*hơi)(?:[^.,;!\n()"]{0,32}))/i;
+
+const MERE_MENTION_WITHOUT_PRESENCE_RE =
+  /(?:nhắc\s*(?:đến|tới|tên)|nói\s*về|bàn\s*(?:tán\s*)?về|nghe\s*(?:nhạc|bài|ca\s*khúc|tên)\s*của|xem\s*(?:bxh|bảng\s*xếp\s*hạng|mv|video|story|bài\s*đăng|tin\s*tức)|lướt\s*(?:thấy|điện\s*thoại|mxh|mạng)|đọc\s*(?:tin|bài|bình\s*luận)\s*(?:về|của)|nhắn\s*tin\s*(?:cho|tới|với)|gọi\s*điện\s*(?:cho|tới)|trên\s*màn\s*hình|trên\s*điện\s*thoại|trên\s*bxh|trên\s*spotify|trên\s*youtube)/i;
+
+const DIRECT_PHYSICAL_INTERACTION_WITH_MC_RE =
+  /(?:nhìn\s*sang|quay\s*sang|ngước\s*nhìn|vỗ\s*vai|đưa\s*(?:ly|cốc|điện\s*thoại|tài\s*liệu|micro)\s*cho|chạm\s*vai|ôm\s*lấy|nắm\s*tay|khoác\s*tay|ngồi\s*(?:ngay\s*)?(?:bên\s*)?cạnh|đứng\s*(?:ngay\s*)?(?:bên\s*)?cạnh|ngồi\s*đối\s*diện|bước\s*tới\s*gần|tiến\s*lại\s*gần|cùng\s*bước\s*vào|cùng\s*rời\s*khỏi|chung\s*xe|chung\s*phòng|trò\s*chuyện\s*trực\s*tiếp)/i;
+
+function extractVenuePhraseFromBlock(block: string): string {
+  const m = block.match(SCENE_LOCATION_PHRASE_RE);
+  if (!m || !m[1]) return '';
+  return m[1]
+    .replace(/\s+(?:và|nhưng|khi|để|với|cùng|rồi|mà|nơi|đang|vừa|đã)\b.*$/i, '')
+    .replace(/[.,;:!?"""'']+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 48);
+}
+
+function areTwoLocationsDistinctVenues(locA: string, locB: string): boolean {
+  const a = normalizeCharacterKey(locA);
+  const b = normalizeCharacterKey(locB);
+  if (!a || !b) return false;
+  if (a === b || a.includes(b) || b.includes(a)) return false;
+  const venueCategories: RegExp[] = [
+    /khach\s*san|hotel|phong\s*ngu/,
+    /quan\s*an|nha\s*hang|quan\s*nhau|quan\s*nuong|quan\s*lau|restaurant/,
+    /phong\s*thu|studio/,
+    /quan\s*ca\s*phe|cafe|tra\s*sua/,
+    /bar|lounge|club|pub/,
+    /san\s*bay|airport/,
+    /hau\s*truong|backstage|san\s*khau|truong\s*quay/,
+    /can\s*ho|nha\s*rieng|biet\s*thu|penthouse/,
+    /van\s*phong|tru\s*so|cong\s*ty|phong\s*hop/,
+    /benh\s*vien/,
+  ];
+  const catA = venueCategories.findIndex((re) => re.test(a));
+  const catB = venueCategories.findIndex((re) => re.test(b));
+  if (catA >= 0 && catB >= 0 && catA !== catB) return true;
+  // Different multi-word specific venues
+  if (!isBroadGeoOnlyLocation(locA) && !isBroadGeoOnlyLocation(locB)) {
+    const wordsA = new Set(a.split(/\s+/).filter((w) => w.length >= 3));
+    const wordsB = new Set(b.split(/\s+/).filter((w) => w.length >= 3));
+    let overlap = 0;
+    for (const w of wordsA) {
+      if (wordsB.has(w)) overlap += 1;
+    }
+    return overlap === 0;
+  }
+  return false;
+}
+
+function splitTurnIntoParallelScenes(rawText: string): string[] {
+  const clean = sanitizeModernShowbizContextText(rawText || '');
+  if (!clean) return [];
+  const paragraphs = clean
+    .split(/\n{2,}|\r?\n(?=\s*(?:[-—–*_═=]{3,}|#{1,4}\s|\[))/)
+    .map((p) => p.trim())
+    .filter((p) => p.length >= 8);
+
+  if (paragraphs.length <= 1) return [clean];
+
+  const scenes: string[] = [];
+  let current: string[] = [];
+  let currentVenue = '';
+
+  for (const para of paragraphs) {
+    if (/^[-—–*_═=]{3,}$/.test(para)) {
+      if (current.length > 0) {
+        scenes.push(current.join('\n\n'));
+        current = [];
+        currentVenue = '';
+      }
+      continue;
+    }
+    const paraVenue = extractVenuePhraseFromBlock(para);
+    const hasExplicitCut = PARALLEL_SCENE_SPLIT_LINE_RE.test(para);
+    const hasVenueJump =
+      Boolean(currentVenue && paraVenue) &&
+      areTwoLocationsDistinctVenues(currentVenue, paraVenue);
+
+    if (current.length > 0 && (hasExplicitCut || hasVenueJump)) {
+      scenes.push(current.join('\n\n'));
+      current = [para];
+      currentVenue = paraVenue;
+    } else {
+      current.push(para);
+      if (!currentVenue && paraVenue) currentVenue = paraVenue;
+    }
+  }
+  if (current.length > 0) {
+    scenes.push(current.join('\n\n'));
+  }
+  return scenes.filter(Boolean);
+}
+
+interface ParallelSceneSubjectAnalysis {
+  hasParallelScenes: boolean;
+  mcLastSceneIndex: number;
+  mcSceneLocation: string;
+  npcLastSceneIndex: number;
+  npcSceneLocation: string;
+  coPresentInSameScene: boolean;
+  separatedByParallelScene: boolean;
+  evidence: string;
+}
+
+function analyzeParallelScenesForSubjects(
+  latestTurnText: string,
+  mcNames: string[],
+  npcName: string,
+): ParallelSceneSubjectAnalysis {
+  const scenes = splitTurnIntoParallelScenes(latestTurnText);
+  const hasParallelScenes = scenes.length >= 2;
+  const cleanMcNames = mcNames.map((n) => n.trim()).filter((n) => n.length >= 2);
+
+  const isPhysicallyPresentInScene = (scene: string, subjectNames: string[], isMcSubject: boolean): boolean => {
+    const sentences = scene
+      .split(/(?<=[.!?…\n])\s+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 4);
+    let hasPhysicalHit = false;
+    let onlyMentionedRemotely = false;
+
+    for (const s of sentences) {
+      const mentioned = subjectNames.some((n) => textMentionsCharacterName(s, n));
+      if (!mentioned) continue;
+      // Ignore pure remote mentions (talking about Main, checking charts/phone, etc.)
+      if (MERE_MENTION_WITHOUT_PRESENCE_RE.test(s) && !DIRECT_PHYSICAL_INTERACTION_WITH_MC_RE.test(s)) {
+        onlyMentionedRemotely = true;
+        continue;
+      }
+      // Inside dialogue quotes mentioning someone else isn't physical presence
+      const outsideQuotes = s.replace(/["""«»][^"""«»]*["""«»]/g, ' ');
+      const mentionedOutsideQuotes = subjectNames.some((n) => textMentionsCharacterName(outsideQuotes, n));
+      if (mentionedOutsideQuotes) {
+        hasPhysicalHit = true;
+      } else {
+        onlyMentionedRemotely = true;
+      }
+    }
+
+    // For MC in first-person narration ("tôi" / "cậu" at start of scene) when no other POV header
+    if (!hasPhysicalHit && isMcSubject && !onlyMentionedRemotely) {
+      const outsideQuotesAll = scene.replace(/["""«»][^"""«»]*["""«»]/g, ' ');
+      if (/\b(?:tôi|mình)\s+(?:đang|vừa|ngồi|đứng|nằm|bước|cầm|mở|nhìn|nghĩ|thở)\b/i.test(outsideQuotesAll)) {
+        hasPhysicalHit = true;
+      }
+    }
+    return hasPhysicalHit;
+  };
+
+  let mcLastSceneIndex = -1;
+  let mcSceneLocation = '';
+  let npcLastSceneIndex = -1;
+  let npcSceneLocation = '';
+  let coPresentEvidence = '';
+
+  for (let i = 0; i < scenes.length; i++) {
+    const sc = scenes[i];
+    const venue = extractVenuePhraseFromBlock(sc);
+    const mcPresent = isPhysicallyPresentInScene(sc, cleanMcNames, true);
+    const npcPresent = isPhysicallyPresentInScene(sc, [npcName], false);
+
+    if (mcPresent) {
+      mcLastSceneIndex = i;
+      if (venue) mcSceneLocation = venue;
+    }
+    if (npcPresent) {
+      npcLastSceneIndex = i;
+      if (venue) npcSceneLocation = venue;
+    }
+    if (mcPresent && npcPresent && !SHOWBIZ_STORY_SEPARATED_FROM_MC_RE.test(sc)) {
+      const hits = extractSentencesMentioningName(sc, npcName);
+      const chunk = hits.slice(-3).join(' ');
+      const directInteractionWithMc =
+        cleanMcNames.some((n) => textMentionsCharacterName(chunk, n)) ||
+        /\b(?:tôi|mình)\b/i.test(chunk.replace(/["""«»][^"""«»]*["""«»]/g, ' '));
+      if (
+        directInteractionWithMc &&
+        (SHOWBIZ_STORY_WITH_MC_CUE_RE.test(chunk) ||
+          DIRECT_PHYSICAL_INTERACTION_WITH_MC_RE.test(chunk))
+      ) {
+        coPresentEvidence = chunk.slice(0, 180);
+      }
+    }
+  }
+
+  // At the end of the turn, check whether Main and NPC ended up in DIFFERENT parallel scenes or distinct venues
+  const endedInDifferentParallelScenes =
+    hasParallelScenes &&
+    mcLastSceneIndex >= 0 &&
+    npcLastSceneIndex >= 0 &&
+    mcLastSceneIndex !== npcLastSceneIndex;
+
+  const endedInDistinctVenues =
+    Boolean(mcSceneLocation && npcSceneLocation) &&
+    areTwoLocationsDistinctVenues(mcSceneLocation, npcSceneLocation);
+
+  const separatedByParallelScene =
+    endedInDifferentParallelScenes || endedInDistinctVenues;
+
+  const coPresentInSameScene =
+    !separatedByParallelScene &&
+    mcLastSceneIndex >= 0 &&
+    npcLastSceneIndex === mcLastSceneIndex &&
+    Boolean(coPresentEvidence);
+
+  return {
+    hasParallelScenes,
+    mcLastSceneIndex,
+    mcSceneLocation,
+    npcLastSceneIndex,
+    npcSceneLocation,
+    coPresentInSameScene,
+    separatedByParallelScene,
+    evidence: separatedByParallelScene
+      ? `Phân cảnh song song: Main ở "${mcSceneLocation || 'vị trí khác'}", còn ${npcName} ở "${npcSceneLocation || 'phân cảnh khác'}".`
+      : coPresentEvidence,
+  };
+}
+
 /**
  * Kiểm chứng chặt chẽ 2 điều kiện trước khi NPC nhắn DM hoặc cắt cảnh POV:
- * 1) Vị trí / Khoảng cách hiện tại (chỉ tính 'same_scene' khi CẢ HAI ở đúng cùng địa điểm cụ thể ở lượt hiện tại; KHÔNG tính trùng tên thành phố hay lượt cũ).
+ * 1) Vị trí / Khoảng cách hiện tại (phân tách từng chủ thể theo cảnh song song; chỉ tính 'same_scene' khi CẢ HAI thực sự ở đúng cùng không gian vật lý ở cuối lượt hiện tại).
  * 2) Mức độ quen biết / lịch sử gặp gỡ ('never_met' | 'acquainted' | 'met_familiar').
  */
 export function resolveShowbizContactFamiliarityAndProximity(
@@ -2628,6 +2977,13 @@ export function resolveShowbizContactFamiliarityAndProximity(
   const mc = getShowbizMcProfile(state);
   const mcNameRaw = String(state.player?.name || mc.realName || mc.name || '').trim();
   const mcKey = normalizeCharacterKey(mcNameRaw);
+  const mcAllNames = Array.from(
+    new Set(
+      [mcNameRaw, mc.officialName, mc.name, mc.realName]
+        .map((s) => String(s || '').trim())
+        .filter((s) => s.length >= 2),
+    ),
+  );
 
   const charStates = state.memory?.characterStates || [];
   const matchedCharState = charStates.find(
@@ -2637,8 +2993,8 @@ export function resolveShowbizContactFamiliarityAndProximity(
     (cs) => mcKey && normalizeCharacterKey(cs.name) === mcKey,
   );
 
-  const npcLocation = String(matchedCharState?.location || '').trim();
-  const mcLocation = String(mcCharState?.location || '').trim();
+  let npcLocation = String(matchedCharState?.location || '').trim();
+  let mcLocation = String(mcCharState?.location || '').trim();
 
   // --- 1. XÁC ĐỊNH MỨC ĐỘ QUEN BIẾT / LỊCH SỬ GẶP GỠ ---
   const activeComp =
@@ -2651,6 +3007,10 @@ export function resolveShowbizContactFamiliarityAndProximity(
   const portraitRel = (state.portraitBank?.portraits || []).find(
     (p) => normalizeCharacterKey(p.name) === contactKey,
   )?.relationships;
+
+  if (!npcLocation && compNpc?.currentLocation) {
+    npcLocation = String(compNpc.currentLocation).trim();
+  }
 
   const relationBlob = [
     contact.relation || '',
@@ -2671,7 +3031,8 @@ export function resolveShowbizContactFamiliarityAndProximity(
     storyMentionTurns += 1;
     const chunk = hits.join(' ');
     const hasMcInSameSentence =
-      (mcNameRaw && textMentionsCharacterName(chunk, mcNameRaw)) ||
+      mcAllNames.some((n) => textMentionsCharacterName(chunk, n)) &&
+      !MERE_MENTION_WITHOUT_PRESENCE_RE.test(chunk) &&
       /\b(nói\s*chuyện|trò\s*chuyện|bắt\s*tay|gặp\s*mặt|nhìn\s*nhau|đối\s*diện|cười\s*với|quay\s*sang|ngồi\s*cạnh|đi\s*cùng)\b/i.test(
         chunk,
       );
@@ -2726,7 +3087,7 @@ export function resolveShowbizContactFamiliarityAndProximity(
     familiarity = 'never_met';
   }
 
-  // --- 2. XÁC ĐỊNH VỊ TRÍ / KHOẢNG CÁCH Ở LƯỢT HIỆN TẠI (CHỈ XÉT LƯỢT MỚI NHẤT + ĐỊA ĐIỂM CỤ THỂ) ---
+  // --- 2. XÁC ĐỊNH VỊ TRÍ / KHOẢNG CÁCH THEO TỪNG CHỦ THỂ (CHỐNG NHẦM CẢNH SONG SONG) ---
   let proximity: ShowbizContactProximityLevel = 'unknown';
   let evidence = '';
 
@@ -2735,28 +3096,66 @@ export function resolveShowbizContactFamiliarityAndProximity(
   let coPresentInLatestTurn = false;
 
   if (latestTurn && name) {
-    const latestCombined = [
-      latestTurn.user || '',
-      stripStoryPlanningAndMeta(latestTurn.assistant || ''),
-    ]
+    const latestAssistantClean = stripStoryPlanningAndMeta(latestTurn.assistant || '');
+    const latestCombined = [latestTurn.user || '', latestAssistantClean]
       .filter(Boolean)
       .join('\n');
-    const latestHits = extractSentencesMentioningName(latestCombined, name);
-    if (latestHits.length > 0) {
-      const latestChunk = latestHits.slice(-4).join(' ');
-      if (SHOWBIZ_STORY_SEPARATED_FROM_MC_RE.test(latestChunk)) {
-        separatedInLatestTurn = true;
-      } else {
-        const mentionsMcOrDirectAction =
-          (mcNameRaw && textMentionsCharacterName(latestChunk, mcNameRaw)) ||
-          /\b(hai\s*người|chúng\s*ta|bên\s*cạnh|ngồi\s*cạnh|đứng\s*cạnh|đối\s*diện|chung\s*phòng|chung\s*xe|cùng\s*nhau)\b/i.test(
-            latestChunk,
-          );
-        if (SHOWBIZ_STORY_WITH_MC_CUE_RE.test(latestChunk) && mentionsMcOrDirectAction) {
-          coPresentInLatestTurn = true;
-          evidence = latestChunk.slice(0, 180);
+
+    const sceneAnalysis = analyzeParallelScenesForSubjects(
+      latestAssistantClean || latestCombined,
+      mcAllNames,
+      name,
+    );
+
+    // Ưu tiên địa điểm thực tế tách riêng theo từng chủ thể từ cảnh mới nhất
+    if (sceneAnalysis.npcSceneLocation) {
+      npcLocation = sceneAnalysis.npcSceneLocation;
+    }
+    if (sceneAnalysis.mcSceneLocation) {
+      mcLocation = sceneAnalysis.mcSceneLocation;
+    }
+
+    if (sceneAnalysis.separatedByParallelScene) {
+      separatedInLatestTurn = true;
+      coPresentInLatestTurn = false;
+      evidence = sceneAnalysis.evidence;
+    } else if (sceneAnalysis.coPresentInSameScene) {
+      coPresentInLatestTurn = true;
+      evidence = sceneAnalysis.evidence;
+    } else {
+      // Fallback chỉ kiểm tra khi KHÔNG có phân cảnh song song chia tách
+      const latestHits = extractSentencesMentioningName(latestCombined, name);
+      if (latestHits.length > 0) {
+        const latestChunk = latestHits.slice(-4).join(' ');
+        if (SHOWBIZ_STORY_SEPARATED_FROM_MC_RE.test(latestChunk)) {
+          separatedInLatestTurn = true;
+        } else if (
+          !sceneAnalysis.hasParallelScenes &&
+          !MERE_MENTION_WITHOUT_PRESENCE_RE.test(latestChunk)
+        ) {
+          const outsideQuotes = latestChunk.replace(/["""«»][^"""«»]*["""«»]/g, ' ');
+          const mentionsMcDirectly =
+            mcAllNames.some((n) => textMentionsCharacterName(outsideQuotes, n)) ||
+            /\b(?:tôi|mình)\b/i.test(outsideQuotes);
+          if (
+            mentionsMcDirectly &&
+            (SHOWBIZ_STORY_WITH_MC_CUE_RE.test(outsideQuotes) ||
+              DIRECT_PHYSICAL_INTERACTION_WITH_MC_RE.test(outsideQuotes))
+          ) {
+            coPresentInLatestTurn = true;
+            evidence = latestChunk.slice(0, 180);
+          }
         }
       }
+    }
+  }
+
+  // Nếu dữ liệu location của Main và NPC rõ ràng khác địa điểm cụ thể -> cấm tuyệt đối same_scene
+  if (npcLocation && mcLocation && areTwoLocationsDistinctVenues(npcLocation, mcLocation)) {
+    separatedInLatestTurn = true;
+    coPresentInLatestTurn = false;
+    if (!evidence) {
+      evidence = `Main đang ở "${mcLocation}", còn ${name} đang ở "${npcLocation}" (khác vị trí).`;
     }
   }
 
@@ -2792,9 +3191,11 @@ export function resolveShowbizContactFamiliarityAndProximity(
     }
   } else if (npcLocation || mcLocation) {
     proximity = 'different_location';
-    evidence = npcLocation
-      ? `${name} đang ở "${npcLocation}" (không có bằng chứng đang ở cạnh Main).`
-      : `Main đang ở "${mcLocation}" (chưa có bằng chứng ${name} đang ở cùng địa điểm).`;
+    evidence =
+      evidence ||
+      (npcLocation
+        ? `${name} đang ở "${npcLocation}" (khác vị trí với Main).`
+        : `Main đang ở "${mcLocation}" (chưa có bằng chứng ${name} đang ở cùng địa điểm).`);
   } else {
     proximity = 'unknown';
   }
@@ -2808,21 +3209,29 @@ export function resolveShowbizContactFamiliarityAndProximity(
 
   const proximityLabel =
     proximity === 'same_scene'
-      ? 'Đang ở cùng địa điểm cụ thể với Main'
-      : proximity === 'same_city_different_place'
-        ? 'Cùng thành phố nhưng KHÁC địa điểm (KHÔNG ở gần nhau)'
-        : proximity === 'different_location'
-          ? 'KHÔNG ở cùng nơi / Đang ở xa nhau'
-          : 'KHÔNG ở cùng cảnh (đang liên lạc từ xa qua điện thoại)';
+      ? 'Đang ở gần (cùng địa điểm cụ thể với Main)'
+      : npcLocation
+        ? `Đang ở ${npcLocation} (Khác vị trí với Main)`
+        : proximity === 'same_city_different_place'
+          ? 'Cùng thành phố nhưng KHÁC địa điểm (KHÔNG ở gần nhau)'
+          : proximity === 'different_location'
+            ? 'KHÔNG ở cùng nơi / Đang ở xa nhau'
+            : 'KHÔNG ở cùng cảnh (đang liên lạc từ xa qua điện thoại)';
 
   const directiveParts: string[] = [];
   if (proximity === 'same_scene') {
     directiveParts.push(
-      `VỊ TRÍ HIỆN TẠI: "${name}" thực sự đang ở cùng địa điểm cụ thể với "${mc.name}" ở cảnh mới nhất (${evidence || npcLocation || 'cùng không gian'}).`,
+      `VỊ TRÍ HIỆN TẠI: "${name}" thực sự đang ở cùng không gian vật lý với "${mc.name}" ở cảnh mới nhất (${evidence || npcLocation || 'cùng địa điểm'}).`,
     );
   } else {
+    const locPair =
+      npcLocation && mcLocation
+        ? `Hiện tại "${name}" đang ở "${npcLocation}", còn "${mc.name}" đang ở "${mcLocation}" — HAI NGƯỜI Ở KHÁC VỊ TRÍ.`
+        : npcLocation
+          ? `Hiện tại "${name}" đang ở "${npcLocation}", KHÔNG ở cùng địa điểm với "${mc.name}".`
+          : `"${name}" KHÔNG ở cạnh hay ở cùng phòng/cùng địa điểm với "${mc.name}" (${proximityLabel}${evidence ? ` — ${evidence}` : ''}).`;
     directiveParts.push(
-      `VỊ TRÍ HIỆN TẠI: "${name}" KHÔNG ở cạnh hay ở cùng phòng/cùng địa điểm với "${mc.name}" (${proximityLabel}${evidence ? ` — ${evidence}` : ''}). TUYỆT ĐỐI CẤM viết như thể hai người đang ngồi cạnh nhau, ở chung phòng, nhìn thấy nhau trực tiếp hay vừa đi chung với nhau!`,
+      `VỊ TRÍ HIỆN TẠI (KHÓA CỨNG KHOẢNG CÁCH): ${locPair} Hai người CHỈ đang nhắn tin từ xa qua điện thoại. TUYỆT ĐỐI CẤM viết như thể đang ngồi cạnh nhau, ở chung phòng, nhìn thấy nhau trực tiếp, quay sang nói hay vừa đi chung với nhau!`,
     );
   }
 
@@ -5007,6 +5416,8 @@ export async function sendShowbizDmWithAi(
       const retrySystemPrompt = [
         `Nhập vai "${contact.name}"${contact.role ? ` (${contact.role})` : ''} nhắn tin DM trả lời "${mc.name}" (${mc.handle}) trong bối cảnh showbiz hiện đại.`,
         genderRuleLine,
+        '- KIỂM CHỨNG VỊ TRÍ & MỨC ĐỘ QUEN BIẾT THỰC TẾ (TUYỆT ĐỐI KHÔNG ĐƯỢC VI PHẠM):',
+        familiarityAndProximity.promptDirective,
         languageRuleBlock,
         conditionRuleBlock,
         '- Viết ngắn gọn 1–3 câu tự nhiên như tin nhắn thật, không văn tả cảnh, không suy luận dài dòng.',
@@ -5014,6 +5425,7 @@ export async function sendShowbizDmWithAi(
       ].join('\n');
 
       const retryPromptText = [
+        `Vị trí / Khoảng cách hiện tại: ${familiarityAndProximity.proximityLabel}`,
         storyCondition.kind !== 'normal'
           ? `Tình trạng hiện tại của ${contact.name}: [${storyCondition.badgeLabel}] ${storyCondition.detail}`
           : '',
@@ -5857,8 +6269,17 @@ export async function requestShowbizPostReactionsWithAi(
     mode: 'social',
   });
 
-  const resolvedPostAuthorName = post.isMc ? mc.name : post.authorName;
-  const resolvedPostAuthorHandle = post.isMc ? mc.handle : post.authorHandle;
+  const activeSocial = getActiveSocialIdentity(state);
+  const resolvedPostAuthorName = post.isMc
+    ? post.isCloneAccount
+      ? post.authorName
+      : mc.name
+    : post.authorName;
+  const resolvedPostAuthorHandle = post.isMc
+    ? post.isCloneAccount
+      ? post.authorHandle
+      : mc.handle
+    : post.authorHandle;
 
   const contactLines = sampleContacts.length
     ? sampleContacts
@@ -5870,15 +6291,44 @@ export async function requestShowbizPostReactionsWithAi(
     : '- (Chưa có danh bạ NPC — tạo phản ứng tự nhiên từ fan, cư dân mạng, trang tin/paparazzi và nhãn hàng phù hợp bối cảnh)';
 
   const existingMcComments = (post.comments || []).filter((c) => c.isMc);
+  const latestExistingMc = existingMcComments[0];
+  const actorIsClone = Boolean(
+    mcComment?.trim()
+      ? activeSocial.isClone
+      : latestExistingMc
+        ? latestExistingMc.isCloneAccount
+        : post.isMc && post.isCloneAccount,
+  );
+  const actorName = actorIsClone
+    ? mcComment?.trim()
+      ? activeSocial.displayName
+      : latestExistingMc?.authorName || post.authorName
+    : mc.name;
+  const actorHandle = actorIsClone
+    ? mcComment?.trim()
+      ? activeSocial.handle
+      : latestExistingMc?.authorHandle || post.authorHandle
+    : mc.handle;
+  const cloneRuleText = actorIsClone
+    ? buildCloneAwareAiIdentityRule(state, {
+        isClone: true,
+        authorName: actorName,
+        authorHandle: actorHandle,
+      })
+    : '';
+
   const existingMcLines = existingMcComments
     .slice(0, 6)
-    .map((c) => `- ${mc.name} (${mc.handle}): "${c.text}"`)
+    .map(
+      (c) =>
+        `- ${c.isCloneAccount ? `${c.authorName} (${c.authorHandle || '@anon'}) [Tài khoản netizen ẩn danh]` : `${mc.name} (${mc.handle})`}: "${c.text}"`,
+    )
     .join('\n');
   const existingCommentLines = (post.comments || [])
     .slice(-10)
     .map(
       (c) =>
-        `- ${c.isMc ? `${mc.name} (${mc.handle}) [BÌNH LUẬN CỦA MAIN]` : `${c.authorName}${c.authorHandle ? ` (${c.authorHandle})` : ''}`}: ${c.text}`,
+        `- ${c.isMc ? (c.isCloneAccount ? `${c.authorName} (${c.authorHandle || '@anon'})` : `${mc.name} (${mc.handle}) [BÌNH LUẬN CỦA MAIN]`) : `${c.authorName}${c.authorHandle ? ` (${c.authorHandle})` : ''}`}: ${c.text}`,
     )
     .join('\n');
 
@@ -5903,12 +6353,14 @@ export async function requestShowbizPostReactionsWithAi(
     `Bạn mô phỏng tương tác Mạng Xã Hội (lượt thích, lượt chia sẻ và bình luận đa nguồn rôm rả) trên Điện thoại Showbiz hiện đại.`,
     `- TÁCH BẠCH NGỮ CẢNH: Giữ 100% văn phong mạng xã hội/showbiz hiện đại; TUYỆT ĐỐI KHÔNG nhắc tu tiên, kiếm hiệp, cảnh giới, linh khí hay Kho đồ Phong Vật Chí.`,
     `- ĐỒNG BỘ TÌNH TRẠNG THỰC TẾ TRONG TRUYỆN: Phản ứng/bình luận PHẢI khớp với tình trạng và biến cố thực tế trong save (NPC đang nhập viện/chấn thương nặng/mất liên lạc KHÔNG tự vào bình luận rảnh rỗi; nếu có biến cố lớn hoặc rạn nứt quan hệ thì sắc thái bình luận phải phản ánh đúng nhân quả đó).`,
-    mcIsRelevant
-      ? `- Tài khoản người chơi đang trực tiếp tham gia bài viết này có tên hiển thị "${mc.name}" và tag "${mc.handle}".${mc.hasCustomSocialIdentity ? ` Khi nhắc hoặc trả lời bình luận của tài khoản này (kể cả khi họ bình luận dạo trên bài của NPC/người khác), BẮT BUỘC gọi bằng "${mc.name}" hoặc "${mc.handle}", TUYỆT ĐỐI KHÔNG để lộ tên thật "${mc.realName}" hay tag mặc định "${mc.defaultHandle}".` : ''}`
-      : `- Lưu ý QUAN TRỌNG: Đây là bài đăng của "${resolvedPostAuthorName}", KHÔNG phải bài của "${mc.name}" (${mc.handle}). "${mc.name}" chỉ đang lướt xem hóng biến, TUYỆT ĐỐI KHÔNG tự ý lôi "${mc.name}"${mc.hasCustomSocialIdentity ? ` hay "${mc.realName}"` : ''} vào bình luận nếu nội dung bài không nhắc tới.`,
+    cloneRuleText
+      ? `- ${cloneRuleText}`
+      : mcIsRelevant
+        ? `- Tài khoản người chơi đang trực tiếp tham gia bài viết này có tên hiển thị "${mc.name}" và tag "${mc.handle}".${mc.hasCustomSocialIdentity ? ` Khi nhắc hoặc trả lời bình luận của tài khoản này (kể cả khi họ bình luận dạo trên bài của NPC/người khác), BẮT BUỘC gọi bằng "${mc.name}" hoặc "${mc.handle}", TUYỆT ĐỐI KHÔNG để lộ tên thật "${mc.realName}" hay tag mặc định "${mc.defaultHandle}".` : ''}`
+        : `- Lưu ý QUAN TRỌNG: Đây là bài đăng của "${resolvedPostAuthorName}", KHÔNG phải bài của "${mc.name}" (${mc.handle}). "${mc.name}" chỉ đang lướt xem hóng biến, TUYỆT ĐỐI KHÔNG tự ý lôi "${mc.name}"${mc.hasCustomSocialIdentity ? ` hay "${mc.realName}"` : ''} vào bình luận nếu nội dung bài không nhắc tới.`,
     `- SỐ LƯỢNG BẮT BUỘC: PHẢI tạo ĐỦ 8 đến 10 bình luận/phản hồi đa dạng, rôm rả, sống động (tuyệt đối KHÔNG cắt ngắn xuống còn 2–4 bình luận!). Phân tầng rõ giọng điệu giữa người nổi tiếng/chính chủ/NPC quen biết ("npc"), fan ("fan"), cư dân mạng ("netizen"), trang tin/paparazzi ("media", "paparazzi") và nhãn hàng ("brand", nếu hợp).`,
     (mcComment?.trim() || (isRefreshMode && hasExistingMcOnPost))
-      ? `- ƯU TIÊN PHẢN HỒI TRỰC TIẾP VÀO BÌNH LUẬN CỦA MAIN: Vì bài đăng đã có bình luận thật của "${mc.name}" (${mc.handle}), phần lớn (ít nhất 6–8 trên tổng 8–10 bình luận) PHẢI trực tiếp trả lời, tag/nhắc "${mc.name}" / "${mc.handle}", tung hứng, trêu chọc, đẩy thuyền, bênh vực hoặc tranh luận xoay quanh NGUYÊN VĂN câu bình luận đó của Main (gồm cả nghệ sĩ/người nổi tiếng liên quan hoặc chính chủ bài viết nhảy vào rep nếu hợp logic, lẫn đông đảo cộng đồng mạng/fan nhảy vào rep)!`
+      ? `- ƯU TIÊN PHẢN HỒI TRỰC TIẾP VÀO BÌNH LUẬN MỚI NHẤT: Vì bài đăng đã có bình luận của "${actorName}" (${actorHandle}), phần lớn (ít nhất 6–8 trên tổng 8–10 bình luận) PHẢI trực tiếp trả lời, tag/nhắc "${actorName}" / "${actorHandle}", tung hứng, trêu chọc, đẩy thuyền, bênh vực hoặc tranh luận xoay quanh NGUYÊN VĂN câu bình luận đó!${actorIsClone ? ` (Nhắc lại: đối xử với ${actorName} hoàn toàn như cư dân mạng bình thường, không biết là ${mc.name}!).` : ''}`
       : '',
     hasImage || structuredImageMetaText
       ? `- Bài đăng CÓ KÈM HÌNH ẢNH THỰC TẾ${structuredImageMetaText ? ` (${structuredImageMetaText})` : ''}. BẮT BUỘC nhận xét cụ thể, đúng chi tiết vật thể, màu sắc, kiểu dáng, chất liệu và điểm nhấn của ảnh (KHÔNG trả lời chung chung hời hợt kiểu "mỗi chiếc giày" hay bỏ qua chi tiết sản phẩm/trang phục), kết hợp với nội dung chữ để viết bình luận tự nhiên và ước lượng likeDelta/shareDelta tương xứng!`
@@ -5932,18 +6384,18 @@ export async function requestShowbizPostReactionsWithAi(
       : '',
     `- Tương tác hiện tại: ${post.likes} lượt thích · ${post.shares || 0} lượt chia sẻ · ${post.comments.length} bình luận`,
     existingMcLines
-      ? `\nBÌNH LUẬN THẬT CỦA MAIN "${mc.name}" (${mc.handle}) ĐANG CÓ TRÊN BÀI NÀY:\n${existingMcLines}`
+      ? `\nBÌNH LUẬN ĐANG CÓ TRÊN BÀI NÀY CỦA "${actorName}" (${actorHandle}):\n${existingMcLines}`
       : '',
     existingCommentLines && !isRefreshMode
       ? `\nBình luận hiện có:\n${existingCommentLines}`
       : '',
     mcComment?.trim()
-      ? `\nTài khoản "${mc.name}" (${mc.handle}) vừa bình luận: "${mcComment.trim()}"\nHãy tạo ĐỦ 8–10 phản hồi rôm rả, đa dạng (gồm phản hồi của chính chủ bài viết "${resolvedPostAuthorName}" hoặc nghệ sĩ/người nổi tiếng liên quan đúng tính cách & quan hệ thật với ${mc.name}, kèm 7–9 bình luận/reply từ fan, cư dân mạng, hóng drama, paparazzi nhảy vào rep trực tiếp bình luận trên của ${mc.name}) bám sát chính xác nội dung bình luận thật (kể cả câu ngắn/đùa như "zzz", "zz", "haha", TUYỆT ĐỐI KHÔNG dùng văn mẫu cứng) cùng likeDelta & shareDelta.${mc.hasCustomSocialIdentity ? ` Nhắc lại: tuyệt đối chỉ gọi "${mc.name}" hoặc "${mc.handle}", không để lộ "${mc.realName}" hay "${mc.defaultHandle}".` : ''}`
+      ? `\nTài khoản "${actorName}" (${actorHandle})${actorIsClone ? ' [cư dân mạng ẩn danh, KHÔNG tích xanh]' : ''} vừa bình luận: "${mcComment.trim()}"\nHãy tạo ĐỦ 8–10 phản hồi rôm rả, đa dạng (gồm phản hồi từ cộng đồng mạng/fan và chủ bài viết nếu hợp) bám sát chính xác nội dung bình luận thật (kể cả câu ngắn/đùa như "zzz", "zz", "haha", TUYỆT ĐỐI KHÔNG dùng văn mẫu cứng) cùng likeDelta & shareDelta.${actorIsClone ? ` LƯU Ý: ${actorName} là tài khoản ẩn danh bình thường, TUYỆT ĐỐI KHÔNG nhận ra là ${mc.name}.` : mc.hasCustomSocialIdentity ? ` Nhắc lại: tuyệt đối chỉ gọi "${mc.name}" hoặc "${mc.handle}", không để lộ "${mc.realName}" hay "${mc.defaultHandle}".` : ''}`
       : isRefreshMode && hasExistingMcOnPost
-        ? `\nChế độ RELOAD BL (BÀI ĐÃ CÓ BÌNH LUẬN CỦA MAIN "${mc.name}"): Hãy tạo ĐỦ 8–10 bình luận/reply mới thật rôm rả, ƯU TIÊN CAO NHẤT việc phản hồi trực tiếp vào nguyên văn bình luận của "${mc.name}" ở trên (cả nghệ sĩ/người nổi tiếng liên quan lẫn cộng đồng mạng/fan/trang tin nhảy vào rep, bàn tán, trêu ghẹo, đẩy thuyền hoặc phản biện câu nói của ${mc.name}), kèm likeDelta & shareDelta tương xứng!`
+        ? `\nChế độ RELOAD BL: Hãy tạo ĐỦ 8–10 bình luận/reply mới thật rôm rả, ƯU TIÊN CAO NHẤT việc phản hồi trực tiếp vào nguyên văn bình luận của "${actorName}" (${actorHandle}) ở trên, kèm likeDelta & shareDelta tương xứng!${actorIsClone ? ` (TUYỆT ĐỐI coi ${actorName} là người lạ bình thường, không biết là ${mc.name}).` : ''}`
         : isRefreshMode
           ? `\nHãy làm mới toàn diện tương tác (likeDelta, shareDelta và ĐỦ 8–10 bình luận rôm rả đa nguồn từ fan/cư dân mạng, trang tin/paparazzi, nhãn hàng và NPC quen biết) bám sát chính xác tiêu đề/nội dung bài viết (kể cả bài ngắn/đùa như "zzz", "zz") lẫn bức ảnh đính kèm, tuyệt đối không dùng văn mẫu rập khuôn.`
-          : `\n${post.isMc ? `${mc.name} (${mc.handle})` : resolvedPostAuthorName} vừa đăng bài viết này. Hãy tạo ĐỦ 8–10 bình luận đa nguồn rôm rả bám sát chính xác nội dung bài viết (kể cả nội dung ngắn/đùa như "zzz", "zz") và ước lượng likeDelta, shareDelta.`,
+          : `\n${post.isMc ? `${resolvedPostAuthorName} (${resolvedPostAuthorHandle})${post.isCloneAccount ? ' [tài khoản netizen ẩn danh, không tích xanh]' : ''}` : resolvedPostAuthorName} vừa đăng bài viết này. Hãy tạo ĐỦ 8–10 bình luận đa nguồn rôm rả bám sát chính xác nội dung bài viết (kể cả nội dung ngắn/đùa như "zzz", "zz") và ước lượng likeDelta, shareDelta.`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -6234,22 +6686,37 @@ export function formatShowbizPostForStoryBridge(
   const socialIdentityLabel = resolvedHandle
     ? `${resolvedSocialName} (${resolvedHandle})`
     : resolvedSocialName;
-  const accountLabel = post.isMc
-    ? 'Tài khoản MXH của Main'
-    : getShowbizAccountTypeLabel(post.authorType);
-  const who = post.isMc
-    ? socialIdentityLabel
-    : `${post.authorName}${post.authorHandle ? ` (${post.authorHandle})` : ''} [${accountLabel}${post.authorRole && post.authorRole !== accountLabel ? ` · ${post.authorRole}` : ''}]`;
+  const isClonePost = Boolean(post.isCloneAccount);
+  const isOfficialMcPost = Boolean(post.isMc && !isClonePost);
+  const clonePostIdentity = `${post.authorName}${post.authorHandle ? ` (${post.authorHandle})` : ''}`;
+  const accountLabel = isClonePost
+    ? 'Tài khoản cư dân mạng ẩn danh trên mạng (Nick Clone bí mật — cộng đồng mạng & các nhân vật trong truyện KHÔNG biết đây là Main)'
+    : isOfficialMcPost
+      ? 'Tài khoản MXH chính chủ của Main'
+      : getShowbizAccountTypeLabel(post.authorType);
+  const who = isClonePost
+    ? `${clonePostIdentity} [${accountLabel}]`
+    : isOfficialMcPost
+      ? socialIdentityLabel
+      : `${post.authorName}${post.authorHandle ? ` (${post.authorHandle})` : ''} [${accountLabel}${post.authorRole && post.authorRole !== accountLabel ? ` · ${post.authorRole}` : ''}]`;
   const hashtags = (post.hashtags || []).join(' ');
   const shareCount = post.shares || 0;
   const liveClockLabel = (options?.currentPhoneClockLabel || '').trim();
 
   const allComments = post.comments || [];
-  const mcComments = allComments.filter((c) => c.isMc);
-  const otherComments = allComments.filter((c) => !c.isMc);
+  const mcOfficialComments = allComments.filter((c) => c.isMc && !c.isCloneAccount);
+  const cloneComments = allComments.filter((c) => c.isCloneAccount);
+  const otherComments = allComments.filter((c) => !c.isMc && !c.isCloneAccount);
 
-  const mcCommentsBlock = mcComments
-    .map((c) => `  - ${socialIdentityLabel} [BÌNH LUẬN THẬT CỦA MAIN · ${c.likes || 0} thích]: "${c.text}"`)
+  const mcCommentsBlock = mcOfficialComments
+    .map((c) => `  - ${socialIdentityLabel} [BÌNH LUẬN CHÍNH CHỦ CỦA MAIN · ${c.likes || 0} thích]: "${c.text}"`)
+    .join('\n');
+
+  const cloneCommentsBlock = cloneComments
+    .map(
+      (c) =>
+        `  - ${c.authorName}${c.authorHandle ? ` (${c.authorHandle})` : ''} [TÀI KHOẢN CƯ DÂN MẠNG ẨN DANH / NICK CLONE — CĐM & NHÂN VẬT TRONG TRUYỆN KHÔNG NHẬN RA LÀ MAIN · ${c.likes || 0} thích]: "${c.text}"`,
+    )
     .join('\n');
 
   const otherCommentsBlock = otherComments
@@ -6279,16 +6746,23 @@ export function formatShowbizPostForStoryBridge(
       ? `- Ảnh đính kèm & Chi tiết hình ảnh (NPC & người kể PHẢI nhận diện chính xác chi tiết này, không nói chung chung): ${metaSummary || 'Có kèm hình ảnh đăng tải'}.`
       : '',
     mcCommentsBlock
-      ? `- NGUYÊN VĂN BÌNH LUẬN THẬT CỦA ${resolvedStoryMc.toUpperCase()} BÊN DƯỚI BÀI ĐĂNG (BẮT BUỘC GIỮ NGUYÊN 100%, TUYỆT ĐỐI CẤM TỰ BỊA CÂU KHÁC):\n${mcCommentsBlock}`
+      ? `- NGUYÊN VĂN BÌNH LUẬN CHÍNH CHỦ CỦA ${resolvedStoryMc.toUpperCase()} BÊN DƯỚI BÀI ĐĂNG (BẮT BUỘC GIỮ NGUYÊN 100%, TUYỆT ĐỐI CẤM TỰ BỊA CÂU KHÁC):\n${mcCommentsBlock}`
+      : '',
+    cloneCommentsBlock
+      ? `- NGUYÊN VĂN BÌNH LUẬN CỦA TÀI KHOẢN ẨN DANH / NICK CLONE TRÊN MẠNG (CĐM & CÁC NHÂN VẬT KHÁC CHỈ THẤY ĐÂY LÀ NGƯỜI QUA ĐƯỜNG ẨN DANH, TUYỆT ĐỐI KHÔNG ĐƯỢC NHẬN RA LÀ ${resolvedStoryMc.toUpperCase()}):\n${cloneCommentsBlock}`
       : '',
     otherCommentsBlock
       ? `- TOÀN BỘ PHẢN HỒI CỦA NGHỆ SĨ/CHỦ KÊNH & CỘNG ĐỒNG BÊN DƯỚI:\n${otherCommentsBlock}`
       : '',
-    post.isMc
-      ? `→ Ngữ cảnh cốt truyện: ${resolvedStoryMc}${resolvedSocialName !== resolvedStoryMc ? ` (tài khoản MXH ${socialIdentityLabel})` : ''} vừa đăng/xem lại bài đăng thật của chính mình và các phản hồi bên dưới. Hãy kể tiếp khớp 100% nguyên văn bài đăng và chuỗi bình luận ở trên, TUYỆT ĐỐI không tự bịa nội dung khác (và không ép người ngồi gần tự ý ngó trộm màn hình nếu ${resolvedStoryMc} chưa đưa xem hoặc nhắc tới).`
-      : mcComments.length > 0
-        ? `→ Ngữ cảnh cốt truyện: ${resolvedStoryMc}${resolvedSocialName !== resolvedStoryMc ? ` (tài khoản MXH ${socialIdentityLabel})` : ''} vừa đích thân bình luận thật bên dưới bài đăng này và cộng đồng/nghệ sĩ đã phản hồi lại. BẮT BUỘC bám đúng 100% nguyên văn câu bình luận của ${resolvedStoryMc} và chuỗi phản hồi bên trên, TUYỆT ĐỐI CẤM tự bịa một câu bình luận khác.`
-        : `→ Ngữ cảnh cốt truyện: ${resolvedStoryMc}${resolvedSocialName !== resolvedStoryMc ? ` (tài khoản MXH ${socialIdentityLabel})` : ''} đang lướt điện thoại thì đọc được tin tức/bài đăng này từ bên ngoài. Hãy đưa thông tin/tin đồn/sự kiện này vào mạch truyện tiếp theo một cách tự nhiên (giữ vị thế ${resolvedStoryMc} là người đọc tin/hóng biến trừ khi ${resolvedStoryMc} chủ động can dự, và không ép NPC xung quanh lập tức soi màn hình hay chen ngang hỏi han nếu chưa có lý do hợp lý).`,
+    isClonePost
+      ? `→ Ngữ cảnh cốt truyện (KHÓA BẢO MẬT NICK CLONE): Bài đăng trên được tung lên mạng bởi tài khoản ẩn danh ${clonePostIdentity} (Nick Clone bí mật mà ${resolvedStoryMc} lén dùng). Trên MXH và trong mắt toàn bộ cư dân mạng lẫn các nhân vật/nghệ sĩ trong truyện, đây CHỈ là một tài khoản ẩn danh trên mạng — TUYỆT ĐỐI CẤM để bất kỳ cư dân mạng hay NPC nào nhận ra hoặc nghi ngờ chủ tài khoản ${clonePostIdentity} là ${resolvedStoryMc}! Hãy kể tiếp mạch truyện bám đúng nguyên văn bài đăng và các bình luận bên trên.`
+      : isOfficialMcPost
+        ? `→ Ngữ cảnh cốt truyện: ${resolvedStoryMc}${resolvedSocialName !== resolvedStoryMc ? ` (tài khoản MXH ${socialIdentityLabel})` : ''} vừa đăng/xem lại bài đăng thật của chính mình và các phản hồi bên dưới. Hãy kể tiếp khớp 100% nguyên văn bài đăng và chuỗi bình luận ở trên, TUYỆT ĐỐI không tự bịa nội dung khác (và không ép người ngồi gần tự ý ngó trộm màn hình nếu ${resolvedStoryMc} chưa đưa xem hoặc nhắc tới).`
+        : cloneComments.length > 0 && mcOfficialComments.length === 0
+          ? `→ Ngữ cảnh cốt truyện (KHÓA BẢO MẬT NICK CLONE): ${resolvedStoryMc} đã dùng tài khoản ẩn danh (Nick Clone) để để lại bình luận dưới bài đăng này. Toàn bộ cư dân mạng và các nhân vật trong truyện CHỈ thấy đây là một tài khoản ẩn danh bình thường trên mạng — TUYỆT ĐỐI KHÔNG ĐƯỢC nhận ra đó là ${resolvedStoryMc}! Bám sát 100% nguyên văn bài đăng, bình luận ẩn danh và phản hồi bên trên.`
+          : mcOfficialComments.length > 0
+            ? `→ Ngữ cảnh cốt truyện: ${resolvedStoryMc}${resolvedSocialName !== resolvedStoryMc ? ` (tài khoản MXH ${socialIdentityLabel})` : ''} vừa đích thân bình luận thật bên dưới bài đăng này và cộng đồng/nghệ sĩ đã phản hồi lại. BẮT BUỘC bám đúng 100% nguyên văn câu bình luận của ${resolvedStoryMc} và chuỗi phản hồi bên trên, TUYỆT ĐỐI CẤM tự bịa một câu bình luận khác.`
+            : `→ Ngữ cảnh cốt truyện: ${resolvedStoryMc}${resolvedSocialName !== resolvedStoryMc ? ` (tài khoản MXH ${socialIdentityLabel})` : ''} đang lướt điện thoại thì đọc được tin tức/bài đăng này từ bên ngoài. Hãy đưa thông tin/tin đồn/sự kiện này vào mạch truyện tiếp theo một cách tự nhiên (giữ vị thế ${resolvedStoryMc} là người đọc tin/hóng biến trừ khi ${resolvedStoryMc} chủ động can dự, và không ép NPC xung quanh lập tức soi màn hình hay chen ngang hỏi han nếu chưa có lý do hợp lý).`,
   ].filter(Boolean);
 
   return lines.join('\n');

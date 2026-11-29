@@ -1,11 +1,13 @@
 import type {
   CharacterPersonalAssets,
   CharacterPresetFileV1,
+  CharacterStartingCompany,
   CharacterStartingStats,
   PersonalGarageVehicle,
   PersonalRealEstateItem,
   PersonalStudioEquipmentItem,
   PlayerInfo,
+  ShowbizCompanyIndustry,
   ShowbizEconomyState,
   ShowbizRegionId,
   WorldGenreId,
@@ -571,6 +573,7 @@ export async function buildCharacterPresetFile(params: {
   avatarData?: string;
   region?: ShowbizRegionId;
   startingStats?: CharacterStartingStats;
+  startingCompany?: CharacterStartingCompany;
   assets?: CharacterPersonalAssets;
   startingNpcs?: WorldSetupNpcDraft[];
   worldName?: string;
@@ -582,6 +585,7 @@ export async function buildCharacterPresetFile(params: {
   const totals = computePersonalAssetsTotals(assets);
   const normalizedNpcs = normalizeNpcDraftsForPreset(params.startingNpcs);
   const normalizedStats = normalizeStartingStats(params.startingStats);
+  const normalizedCompany = normalizeStartingCompany(params.startingCompany);
   const validRegion = isValidShowbizRegion(params.region)
     ? params.region
     : undefined;
@@ -609,6 +613,7 @@ export async function buildCharacterPresetFile(params: {
       ...(safeAvatar ? { avatarData: safeAvatar } : {}),
       ...(validRegion ? { region: validRegion } : {}),
       ...(normalizedStats ? { startingStats: normalizedStats } : {}),
+      ...(normalizedCompany ? { startingCompany: normalizedCompany } : {}),
       assets: {
         ...assets,
         netWorthUsd: totals.displayNetWorthUsd,
@@ -806,6 +811,13 @@ export function parseAndValidateCharacterPresetJson(
       })
     : undefined;
 
+  const parsedStartingCompany =
+    charRaw.startingCompany && typeof charRaw.startingCompany === 'object'
+      ? normalizeStartingCompany(
+          charRaw.startingCompany as Partial<CharacterStartingCompany>,
+        )
+      : undefined;
+
   const preset: CharacterPresetFileV1 = {
     format: 'ark-character-preset',
     version: 1,
@@ -824,6 +836,7 @@ export function parseAndValidateCharacterPresetJson(
       ...(avatarData ? { avatarData } : {}),
       ...(parsedRegion ? { region: parsedRegion } : {}),
       ...(parsedStartingStats ? { startingStats: parsedStartingStats } : {}),
+      ...(parsedStartingCompany ? { startingCompany: parsedStartingCompany } : {}),
       assets,
     },
     ...(startingNpcs.length > 0 ? { startingNpcs } : {}),
@@ -887,6 +900,19 @@ export function formatCharacterPersonalRulesAndAssetsNote(
       lines.push(`Chỉ số mạng xã hội khởi đầu: ${bits.join(' · ')}`);
     }
   }
+  if (player.startingCompany?.enabled && player.startingCompany.name?.trim()) {
+    const co = player.startingCompany;
+    const indLabels: Record<ShowbizCompanyIndustry, string> = {
+      record_label: 'Hãng thu âm / Quản lý nghệ sĩ',
+      fashion_streetwear: 'Thời trang & Streetwear',
+      media: 'Truyền thông',
+      multi_industry: 'Đa ngành',
+    };
+    const indText = indLabels[co.industry] || 'Hãng thu âm / Quản lý nghệ sĩ';
+    lines.push(
+      `Vai trò CEO / Founder khởi đầu: Sở hữu & điều hành công ty tư nhân "${co.name.trim()}" (${co.ticker || 'CO'}) · Lĩnh vực: ${indText} · Vốn điều lệ khởi đầu: ${formatUsdShort(co.charterCapitalUsd || 0)} (Công ty Tư nhân, chưa IPO).`,
+    );
+  }
   if (player.personalRules?.trim()) {
     lines.push(`Quy tắc riêng & ngôn ngữ nhân vật: ${player.personalRules.trim()}`);
   }
@@ -935,4 +961,51 @@ export function formatCharacterPersonalRulesAndAssetsNote(
     }
   }
   return lines.join('\n');
+}
+
+const VALID_COMPANY_INDUSTRIES = new Set<ShowbizCompanyIndustry>([
+  'record_label',
+  'fashion_streetwear',
+  'media',
+  'multi_industry',
+]);
+
+export function normalizeStartingCompany(
+  raw?: Partial<CharacterStartingCompany> | null,
+): CharacterStartingCompany | undefined {
+  if (!raw || !raw.enabled) return undefined;
+  const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 80) : '';
+  if (!name) return undefined;
+  const tickerRaw =
+    typeof raw.ticker === 'string'
+      ? raw.ticker
+          .toUpperCase()
+          .replace(/[^A-Z0-9]/g, '')
+          .slice(0, 5)
+      : '';
+  const fallbackTicker = name
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 4)
+    .padEnd(3, 'X');
+  const industry: ShowbizCompanyIndustry =
+    typeof raw.industry === 'string' &&
+    VALID_COMPANY_INDUSTRIES.has(raw.industry as ShowbizCompanyIndustry)
+      ? (raw.industry as ShowbizCompanyIndustry)
+      : 'record_label';
+  const charterCapitalUsd = Math.max(
+    10_000,
+    Math.round(
+      typeof raw.charterCapitalUsd === 'number' && Number.isFinite(raw.charterCapitalUsd)
+        ? raw.charterCapitalUsd
+        : parseFormattedMoney(raw.charterCapitalUsd, { integerOnly: true }) || 250_000,
+    ),
+  );
+  return {
+    enabled: true,
+    name,
+    ticker: tickerRaw.length >= 2 ? tickerRaw : fallbackTicker,
+    industry,
+    charterCapitalUsd,
+  };
 }

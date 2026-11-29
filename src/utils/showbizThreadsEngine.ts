@@ -1228,11 +1228,20 @@ export function buildThreadsStoryBridgePrompt(
   currentPhoneClockLabel?: string,
 ): string {
   const liveTime = (currentPhoneClockLabel || post.storyDateLabel || '').trim();
+  const isClonePost = Boolean(post.isCloneAccount);
+  const isOfficialMcPost = post.triggerKind === 'mc_post' && !isClonePost;
   const allReplies = post.replies || [];
-  const mcReplies = allReplies.filter((r) => r.tone === 'mc');
-  const otherReplies = allReplies.filter((r) => r.tone !== 'mc');
-  const mcRepliesBlock = mcReplies
-    .map((r) => `  - ${r.authorTag} [BÌNH LUẬN THẬT CỦA MAIN · ${r.likes || 0} thích]: "${r.text}"`)
+  const mcOfficialReplies = allReplies.filter((r) => r.tone === 'mc' && !r.isCloneAccount);
+  const cloneReplies = allReplies.filter((r) => r.isCloneAccount);
+  const otherReplies = allReplies.filter((r) => r.tone !== 'mc' && !r.isCloneAccount);
+  const mcRepliesBlock = mcOfficialReplies
+    .map((r) => `  - ${r.authorTag} [BÌNH LUẬN CHÍNH CHỦ CỦA MAIN · ${r.likes || 0} thích]: "${r.text}"`)
+    .join('\n');
+  const cloneRepliesBlock = cloneReplies
+    .map(
+      (r) =>
+        `  - ${r.authorTag} [TÀI KHOẢN ẨN DANH / NICK CLONE — CĐM & NHÂN VẬT TRONG TRUYỆN KHÔNG BIẾT LÀ MAIN · ${r.likes || 0} thích]: "${r.text}"`,
+    )
     .join('\n');
   const otherRepliesBlock = otherReplies
     .slice(0, 10)
@@ -1240,17 +1249,22 @@ export function buildThreadsStoryBridgePrompt(
     .join('\n');
   const lines = [
     `[Bàn tán & Tin đồn từ Threads${liveTime ? ` · ${liveTime}` : ''}]`,
-    `Bài đăng gốc của ${post.authorTag}${post.targetName ? ` (liên quan đến ${post.targetName})` : ''}${post.triggerKind === 'mc_post' ? ' [BÀI ĐĂNG THẬT CỦA MAIN]' : ''}:`,
+    `Bài đăng gốc của ${post.authorTag}${post.targetName ? ` (liên quan đến ${post.targetName})` : ''}${isClonePost ? ' [TÀI KHOẢN CƯ DÂN MẠNG ẨN DANH / NICK CLONE — CĐM & NHÂN VẬT KHÔNG BIẾT LÀ MAIN]' : isOfficialMcPost ? ' [BÀI ĐĂNG CHÍNH CHỦ CỦA MAIN]' : ''}:`,
     `"${post.content}"${post.photoHint ? `\nẢnh kèm theo: ${post.photoHint}` : ''}`,
     mcRepliesBlock
-      ? `NGUYÊN VĂN BÌNH LUẬN THẬT CỦA ${mcName.toUpperCase()} TRÊN THREADS NÀY (BẮT BUỘC GIỮ NGUYÊN 100%, TUYỆT ĐỐI CẤM TỰ BỊA CÂU KHÁC):\n${mcRepliesBlock}`
+      ? `NGUYÊN VĂN BÌNH LUẬN CHÍNH CHỦ CỦA ${mcName.toUpperCase()} TRÊN THREADS NÀY (BẮT BUỘC GIỮ NGUYÊN 100%, TUYỆT ĐỐI CẤM TỰ BỊA CÂU KHÁC):\n${mcRepliesBlock}`
+      : '',
+    cloneRepliesBlock
+      ? `NGUYÊN VĂN BÌNH LUẬN TỪ TÀI KHOẢN ẨN DANH / NICK CLONE (CĐM & NHÂN VẬT TRONG TRUYỆN CHỈ THẤY LÀ NGƯỜI LẠ ẨN DANH, TUYỆT ĐỐI KHÔNG NHẬN RA LÀ ${mcName.toUpperCase()}):\n${cloneRepliesBlock}`
       : '',
     otherRepliesBlock
       ? `TOÀN BỘ PHẢN HỒI CỦA NGHỆ SĨ/CHỦ THỚT & CỘNG ĐỒNG BÊN DƯỚI (${allReplies.length} bình luận):\n${otherRepliesBlock}`
       : '',
-    mcReplies.length > 0 || post.triggerKind === 'mc_post'
-      ? `Hãy kể tiếp mạch truyện chính khớp 100% nguyên văn bài đăng/bình luận thật của ${mcName} và toàn bộ phản hồi bên dưới trên Threads, TUYỆT ĐỐI CẤM tự bịa nội dung bình luận khác.`
-      : `Hãy đưa làn sóng bàn tán và tin đồn trên Threads này vào mạch truyện hiện tại của ${mcName} (phản ứng của ekip, đồng nghiệp, NPC liên quan hoặc chính ${mcName}).`,
+    isClonePost || (cloneReplies.length > 0 && !isOfficialMcPost && mcOfficialReplies.length === 0)
+      ? `KHÓA BẢO MẬT NICK CLONE: Bài đăng/bình luận trên đến từ tài khoản cư dân mạng ẩn danh (${isClonePost ? post.authorTag : cloneReplies[0]?.authorTag || 'tài khoản ẩn danh'}) mà ${mcName} lén dùng. Cư dân mạng và các nhân vật/nghệ sĩ trong truyện TUYỆT ĐỐI KHÔNG ĐƯỢC nhận ra hay đoán đó là ${mcName}! Hãy kể tiếp mạch truyện bám đúng 100% nguyên văn bài đăng và phản hồi trên Threads.`
+      : mcOfficialReplies.length > 0 || isOfficialMcPost
+        ? `Hãy kể tiếp mạch truyện chính khớp 100% nguyên văn bài đăng/bình luận thật của ${mcName} và toàn bộ phản hồi bên dưới trên Threads, TUYỆT ĐỐI CẤM tự bịa nội dung bình luận khác.`
+        : `Hãy đưa làn sóng bàn tán và tin đồn trên Threads này vào mạch truyện hiện tại của ${mcName} (phản ứng của ekip, đồng nghiệp, NPC liên quan hoặc chính ${mcName}).`,
   ].filter(Boolean);
   return lines.join('\n');
 }

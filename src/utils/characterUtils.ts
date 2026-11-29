@@ -4182,6 +4182,379 @@ export function isGenericProseFragmentJunkName(rawName: string): boolean {
   return false;
 }
 
+const CELEBRITY_MUSIC_GROUP_OR_CHANNEL_KEYS = new Set<string>([
+  'blackpink',
+  'black pink',
+  'bts',
+  'bangtan',
+  'bangtantv',
+  'bangtan boys',
+  'aespa',
+  'newjeans',
+  'new jeans',
+  'njz',
+  'twice',
+  'seventeen',
+  'svt',
+  'exo',
+  'stray kids',
+  'straykids',
+  'ive',
+  'le sserafim',
+  'lesserafim',
+  'nct',
+  'nct 127',
+  'nct dream',
+  'nct wish',
+  'wayv',
+  'itzy',
+  'txt',
+  'tomorrow x together',
+  'enhypen',
+  'babymonster',
+  'baby monster',
+  'bigbang',
+  'big bang',
+  '2ne1',
+  'red velvet',
+  'redvelvet',
+  'got7',
+  'shinee',
+  'snsd',
+  'girls generation',
+  'super junior',
+  'treasure',
+  'ateez',
+  'riize',
+  'illit',
+  'kiss of life',
+  'gidle',
+  'g idle',
+  'mamamoo',
+  'nmixx',
+  'zb1',
+  'zerobaseone',
+  'katseye',
+  'boynextdoor',
+  'tws',
+  'meovv',
+  'plave',
+  'monsta x',
+  'the boyz',
+  'stayc',
+  'fromis 9',
+  'kep1er',
+  'coldplay',
+  'imagine dragons',
+  'maroon 5',
+  'one direction',
+  'linkin park',
+  'radiohead',
+  'daft punk',
+  'queen',
+  'the beatles',
+  'jonas brothers',
+  'twenty one pilots',
+  'arctic monkeys',
+  'the 1975',
+  'paramore',
+  'green day',
+  'metallica',
+  'nirvana',
+  'pink floyd',
+  'fall out boy',
+  'backstreet boys',
+  'westlife',
+  'yoasobi',
+  'one ok rock',
+  'official hige dandism',
+  'king gnu',
+  'babymetal',
+  'ngot',
+  'da lab',
+  'dalab',
+  'chillies',
+  'ca hoi hoang',
+  'spacespeakers',
+  'gerdnang',
+  '365daband',
+  'hybe',
+  'hybe labels',
+  'yg',
+  'yg entertainment',
+  'sm',
+  'smtown',
+  'sm entertainment',
+  'jyp',
+  'jyp entertainment',
+  'starship',
+  'cube entertainment',
+  'ador',
+  'source music',
+  'pledis',
+  'the black label',
+  'theblacklabel',
+  'vevo',
+  '1thek',
+  'mnet',
+  'mnet kpop',
+  'kbs',
+  'mbc',
+  'sbs',
+  'dispatch',
+  'billboard',
+  'spotify',
+  'youtube',
+  'rolling stone',
+  'tmz',
+  'pop crave',
+  'chart data',
+]);
+
+const SINGLE_WORD_FRAGMENT_OR_NATIONALITY_KEYS = new Set<string>([
+  'han',
+  'han quoc',
+  'my',
+  'hoa ky',
+  'viet',
+  'viet nam',
+  'nhat',
+  'nhat ban',
+  'trung',
+  'trung quoc',
+  'anh',
+  'phap',
+  'duc',
+  'uc',
+  'thai',
+  'thai lan',
+  'quoc',
+  'am',
+  'nhac',
+  'am nhac',
+  'sao',
+  'tin',
+  'don',
+  'bao',
+  'nhom',
+  'ban',
+  'ca',
+  'si',
+  'ca si',
+  'nghe',
+  'nghe si',
+  'dien',
+  'vien',
+  'dien vien',
+  'khach',
+  'san',
+  'khach san',
+  'phong',
+  'thu',
+  'phong thu',
+  'quan',
+  'an',
+  'showbiz',
+  'kpop',
+  'vpop',
+  'cpop',
+  'jpop',
+  'usuk',
+  'hollywood',
+  'seoul',
+  'tokyo',
+  'paris',
+  'london',
+  'los angeles',
+  'new york',
+]);
+
+const MUSIC_GROUP_OR_COLLECTIVE_ROLE_RE =
+  /(?:nhóm\s*nhạc|ban\s*nhạc|nhóm\s*nữ|nhóm\s*nam|girl\s*group|boy\s*group|boyband|girlband|kênh\s*(?:tập\s*thể|nhóm|hãng\s*đĩa|tổng\s*hợp)|hãng\s*(?:đĩa|thu\s*âm|giải\s*trí)|công\s*ty\s*(?:giải\s*trí|quản\s*lý)|tập\s*đoàn|record\s*label|entertainment\s*company)/i;
+
+const MUSIC_GROUP_OR_CHANNEL_SUFFIX_RE =
+  /(?:\b(?:tv|vevo|labels?|official\s*channel|entertainment|records|music\s*group|band|squad|crew|gang)\b|^\(g\)i-dle$)/i;
+
+/**
+ * Chặn tuyệt đối các Nhóm nhạc, Ban nhạc, Kênh tập thể/Hãng đĩa (BLACKPINK, BTS, BANGTANTV, aespa, NewJeans...)
+ * và các từ đơn/mảnh chữ quốc tịch gãy vụn ("Hàn", "Mỹ", "Việt", "Nhật", "Trung"...) khỏi mục Đời tư & Hẹn hò Sao.
+ */
+export function isMusicGroupOrCollectiveChannelName(
+  rawName: string,
+  rawRole?: string,
+): boolean {
+  const trimmed = String(rawName || '')
+    .replace(/[*_`~#<>()]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!trimmed) return true;
+  const key = normalizeStrictDedupKey(trimmed);
+  if (!key || key.length < 2) return true;
+  if (CELEBRITY_MUSIC_GROUP_OR_CHANNEL_KEYS.has(key)) return true;
+  if (SINGLE_WORD_FRAGMENT_OR_NATIONALITY_KEYS.has(key)) return true;
+  if (MUSIC_GROUP_OR_CHANNEL_SUFFIX_RE.test(trimmed)) return true;
+  if (rawRole && MUSIC_GROUP_OR_COLLECTIVE_ROLE_RE.test(rawRole)) {
+    // Giữ lại nếu role ghi rõ "thành viên nhóm nhạc / thành viên BLACKPINK" (cá nhân)
+    if (!/(?:thành\s*viên|member|ca\s*sĩ|rapper|vocalist|soloist|diễn\s*viên|người\s*mẫu)/i.test(rawRole)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const CELEBRITY_CANONICAL_ENTITY_ALIASES: Record<string, string> = {
+  rosie: 'rose',
+  'park chaeyoung': 'rose',
+  chaeyoung: 'rose',
+  'kim jennie': 'jennie',
+  'jennie kim': 'jennie',
+  'jennie ruby jane': 'jennie',
+  lalisa: 'lisa',
+  'lalisa manobal': 'lisa',
+  'lalisa manoban': 'lisa',
+  'kim jisoo': 'jisoo',
+  'jeon jungkook': 'jungkook',
+  'jung kook': 'jungkook',
+  'kim taehyung': 'v',
+  taehyung: 'v',
+  'min yoongi': 'suga',
+  agustd: 'suga',
+  'agust d': 'suga',
+  'park jimin': 'jimin',
+  'kim seokjin': 'jin',
+  'kim namjoon': 'rm',
+  'jung hoseok': 'jhope',
+  'j hope': 'jhope',
+  'g dragon': 'gdragon',
+  'kwon jiyong': 'gdragon',
+  'cha eun woo': 'chaeunwoo',
+  'jang wonyoung': 'wonyoung',
+  'yu jimin': 'karina',
+  'a$ap rocky': 'asap rocky',
+  'asap rocky': 'asap rocky',
+  'son tung m tp': 'son tung mtp',
+  'son tung': 'son tung mtp',
+  'zack bia': 'zac bia',
+};
+
+const PRESERVED_SHORT_ACRONYM_NAMES = new Set<string>([
+  'rm',
+  'v',
+  'iu',
+  'cl',
+  'gd',
+  'sza',
+  'bibi',
+  'mgk',
+  'd.o.',
+  'do',
+  'i.n',
+  'in',
+  'psy',
+  'xg',
+  'h.e.r.',
+  'her',
+  'dj',
+  'mc',
+  'm-tp',
+]);
+
+/**
+ * Chuẩn hóa khóa định danh nghệ sĩ để gộp trùng tuyệt đối:
+ * - Bỏ dấu mở ngoặc tên nhóm như (BLACKPINK), (BTS), (aespa), (IVE), (Stray Kids)...
+ * - Không phân biệt hoa/thường và dấu thanh (ROSÉ === Rosé === Rosé (BLACKPINK) -> "rose").
+ */
+export function normalizeCelebrityEntityKey(rawName: string): string {
+  const withoutParens = String(rawName || '')
+    .replace(/\s*\([^)]*\)\s*/g, ' ')
+    .replace(/\s*\[[^\]]*\]\s*/g, ' ')
+    .replace(/[*_`~#<>]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const base = normalizeStrictDedupKey(withoutParens);
+  if (!base) return '';
+  if (CELEBRITY_CANONICAL_ENTITY_ALIASES[base]) {
+    return CELEBRITY_CANONICAL_ENTITY_ALIASES[base];
+  }
+  const compact = base.replace(/\s+/g, '');
+  if (CELEBRITY_CANONICAL_ENTITY_ALIASES[compact]) {
+    return CELEBRITY_CANONICAL_ENTITY_ALIASES[compact];
+  }
+  return base;
+}
+
+/**
+ * Nhận diện tên bị viết hoa toàn bộ kiểu kênh YouTube / bìa album (VD: "ROSÉ", "JENNIE", "LISA", "JUNGKOOK")
+ * để tự động chuẩn hóa lại thành tên chuẩn, trừ các nghệ danh viết tắt cố ý như RM, V, IU, CL, SZA, BIBI, MGK.
+ */
+export function isAllCapsArtistDisplayName(rawName: string): boolean {
+  const withoutParens = String(rawName || '')
+    .replace(/\s*\([^)]*\)\s*/g, ' ')
+    .trim();
+  if (!withoutParens) return false;
+  const lettersOnly = withoutParens.replace(/[^\p{L}]/gu, '');
+  if (lettersOnly.length < 3) return false;
+  const lowerClean = withoutParens.toLowerCase();
+  if (PRESERVED_SHORT_ACRONYM_NAMES.has(lowerClean)) return false;
+  return (
+    withoutParens === withoutParens.toUpperCase() &&
+    withoutParens !== withoutParens.toLowerCase()
+  );
+}
+
+/**
+ * Định dạng lại tên nghệ sĩ bị viết hoa toàn bộ (ROSÉ -> Rosé, JENNIE -> Jennie, TAYLOR SWIFT -> Taylor Swift)
+ * mà vẫn bảo toàn dấu thanh tiếng Pháp/Việt và các từ viết tắt hợp lệ (G-Dragon, M-TP, A$AP, RM, SZA...).
+ */
+export function formatCanonicalArtistDisplayName(rawName: string): string {
+  const trimmed = String(rawName || '').replace(/\s+/g, ' ').trim();
+  if (!trimmed) return '';
+  if (!isAllCapsArtistDisplayName(trimmed)) return trimmed;
+
+  const toTitleToken = (token: string): string => {
+    const low = token.toLowerCase();
+    if (PRESERVED_SHORT_ACRONYM_NAMES.has(low)) return token.toUpperCase();
+    if (low === 'a$ap') return 'A$AP';
+    if (low === 'g-dragon') return 'G-Dragon';
+    if (low === 'j-hope') return 'J-Hope';
+    if (low === 'm-tp') return 'M-TP';
+    if (token.includes('-')) {
+      return token
+        .split('-')
+        .map((part) => toTitleToken(part))
+        .join('-');
+    }
+    const chars = Array.from(low);
+    if (chars.length === 0) return token;
+    return chars[0].toUpperCase() + chars.slice(1).join('');
+  };
+
+  return trimmed
+    .split(/\s+/)
+    .map((word) => {
+      if (/^\([^)]*\)$/.test(word)) return word;
+      return toTitleToken(word);
+    })
+    .join(' ');
+}
+
+const STRICT_AUTO_DATING_INTIMATE_EVIDENCE_RE =
+  /(?:paparazzi\s*(?:chụp|bắt\s*gặp|tung\s*ảnh)\s*(?:hẹn\s*hò|đi\s*riêng|nắm\s*tay|hôn|vào\s*khách\s*sạn|qua\s*đêm|tình\s*tứ)|chụp\s*lén\s*(?:đi\s*riêng|hẹn\s*hò|nắm\s*tay|hôn|vào\s*khách\s*sạn|qua\s*đêm)|bị\s*bắt\s*gặp\s*(?:hẹn\s*hò|hôn\s*nhau|nắm\s*tay\s*(?:tình\s*tứ|thân\s*mật)?|ôm\s*ấp|đi\s*riêng\s*(?:lúc\s*)?(?:nửa\s*đêm|khuya|đêm\s*muộn)|vào\s*(?:khách\s*sạn|căn\s*hộ\s*riêng|nhà\s*riêng)|qua\s*đêm)|qua\s*đêm\s*(?:tại|ở)\s*(?:khách\s*sạn|căn\s*hộ|nhà\s*riêng)|(?:nắm\s*tay|hôn\s*nhau|ôm\s*ấp)\s*(?:tình\s*tứ|thân\s*mật|giữa\s*đêm|lén\s*lút)|đồ\s*đôi\s*(?:hẹn\s*hò|bị\s*soi|tình\s*cảm)|lovestagram|cư\s*dân\s*mạng\s*(?:nghi\s*vấn|soi\s*ra|đồn)\s*(?:hẹn\s*hò|yêu\s*nhau)|tin\s*đồn\s*(?:hẹn\s*hò|tình\s*ái|yêu\s*nhau)|nghi\s*vấn\s*(?:hẹn\s*hò|yêu\s*nhau|tình\s*cảm)|lộ\s*hint\s*(?:hẹn\s*hò|yêu\s*nhau|tình\s*cảm))/i;
+
+const STRICT_AUTO_DATING_NON_ROMANTIC_RE =
+  /(?:không\s*(?:hề\s*)?(?:hẹn\s*hò|yêu\s*nhau|có\s*tình\s*cảm)|chỉ\s*là\s*(?:bạn\s*bè|đồng\s*nghiệp|anh\s*em|chị\s*em|hợp\s*tác)|bắt\s*gặp\s*(?:ở|tại)\s*(?:phòng\s*thu|studio|hậu\s*trường|sân\s*bay|sự\s*kiện|thảm\s*đỏ|show\s*diễn|fashion\s*week)|công\s*khai\s*(?:mv|album|single|track|ca\s*khúc|lịch\s*diễn|doanh\s*thu)|(?:xem|check|kiểm\s*tra|lướt|soi|theo\s*dõi)\s*(?:bxh|bảng\s*xếp\s*hạng|billboard|spotify|youtube|trending|melon|apple\s*music)|(?:làm\s*nhạc|thu\s*âm|phối\s*khí|sáng\s*tác|hợp\s*tác\s*(?:âm\s*nhạc|ca\s*khúc|bài\s*hát|dự\s*án)|featuring|collab|quay\s*mv|tập\s*luyện|tổng\s*duyệt|biểu\s*diễn)|(?:tham\s*dự|dự|góp\s*mặt|ngồi\s*(?:hàng\s*ghế\s*đầu|front\s*row)|chào\s*hỏi|trò\s*chuyện|giao\s*lưu|chụp\s*ảnh\s*chung)\s*(?:tại|ở|trong|cùng)?\s*(?:sự\s*kiện|show|fashion\s*week|thảm\s*đỏ|lễ\s*trao\s*giải|concert|tiệc|after[- ]?party|phòng\s*thu)|đi\s*(?:mua\s*sắm|shopping|cà\s*phê|cafe)\s*(?:cùng|với)\s*(?:bạn|nhóm\s*bạn|đồng\s*nghiệp|ekip)|trêu\s*đùa|cười\s*đùa\s*(?:cùng|với)\s*(?:bạn|đồng\s*nghiệp)|nhắc\s*tên\s*(?:main|wavy))/i;
+
+/**
+ * Kiểm duyệt cực chặt cho tin đồn hẹn hò TỰ ĐỘNG (không áp dụng cho tin do người chơi tự tạo):
+ * Chỉ hợp lệ khi có bằng chứng thân mật/hẹn hò bí mật rõ ràng, KHÔNG phải cảnh sinh hoạt/mua sắm/xem BXH/làm nhạc/dự sự kiện bình thường.
+ */
+export function isStrictAutoCelebrityDatingRumorText(rawText: string): boolean {
+  const clean = String(rawText || '').trim();
+  if (clean.length < 12) return false;
+  if (STRICT_AUTO_DATING_NON_ROMANTIC_RE.test(clean)) return false;
+  return STRICT_AUTO_DATING_INTIMATE_EVIDENCE_RE.test(clean);
+}
+
 /**
  * Kiểm tra nghiêm ngặt dành cho bối cảnh Showbiz / hiện đại (Danh bạ, MXH Insta, bình luận):
  * Chặn tuyệt đối ngày tháng/thứ ngày ("Chủ nhật"...), địa điểm/sân vận động, nhân vật anime/hư cấu ("Naruto"...),

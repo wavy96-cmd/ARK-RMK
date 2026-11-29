@@ -75,10 +75,15 @@ import {
   addPersonalEquipmentItem,
   addProductItemToShowbizVenture,
   advanceShowbizVenturesByStoryClock,
+  buildBatchCollectionLaunchBuzz,
   buyShowbizGarageVehicle,
   buyShowbizRealEstate,
   buyShowbizStudioEquipment,
+  checkCompanyIpoEligibility,
+  claimPrivateCompanyDividend,
+  COMPANY_INDUSTRY_LABELS,
   computeInitialBrandSharePriceUsd,
+  computePassiveStudioBuff,
   computeShowbizNetWorthSummary,
   computeShowbizStudioMetrics,
   computeVentureFinancialSnapshot,
@@ -87,6 +92,7 @@ import {
   deleteShowbizStudioWavFile,
   estimateFashionVentureWithAi,
   exitShowbizBusinessVenture,
+  FASHION_EDITION_TIER_LABELS,
   formatStudioDurationLabel,
   formatUsd,
   formatVisualImageMetaSummary,
@@ -96,7 +102,9 @@ import {
   inferStudioGearMetadata,
   launchShowbizBusinessVenture,
   makeCompanyTicker,
+  raisePrivateFundingRound,
   recordShowbizBankTransaction,
+  registerCompanyIpo,
   removePersonalEquipmentItem,
   renameShowbizStudio,
   sellShowbizGarageVehicle,
@@ -243,6 +251,9 @@ interface ShowbizBankBusinessAppProps {
   onUpdateEconomy: (
     updater: (prev: ShowbizEconomyState) => ShowbizEconomyState,
   ) => void;
+  onUpdatePhone?: (
+    updater: (prev: ShowbizPhoneState) => ShowbizPhoneState,
+  ) => void;
   onBridgeToStory: (storyPrompt: string) => void;
   onPublishShowcasePost?: (post: ShowbizPhonePost) => Promise<void> | void;
   onShowBanner?: (text: string, type?: 'info' | 'err') => void;
@@ -329,6 +340,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
   onAdvanceStoryClock,
   onOpenLightbox,
   onUpdateEconomy,
+  onUpdatePhone,
   onBridgeToStory,
   onPublishShowcasePost,
   onShowBanner,
@@ -352,10 +364,15 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
   const [drawer, setDrawer] = useState<BankActionDrawer>('none');
   const [ledgerFilter, setLedgerFilter] = useState<'all' | 'personal' | 'company'>('all');
   const [ledgerDirection, setLedgerDirection] = useState<'all' | 'in' | 'out'>('all');
-  const [ledgerExpanded, setLedgerExpanded] = useState(false);
+  const [ledgerVisibleCount, setLedgerVisibleCount] = useState<number>(12);
 
   // Company founding form (only shown when company is not yet founded)
   const companyFounded = Boolean(economy.companyFounded);
+  const companyIsPublicListed = Boolean(economy.companyIsPublicListed);
+  const ipoStatus = useMemo(
+    () => checkCompanyIpoEligibility(state, phone, economy),
+    [state, phone, economy],
+  );
   const defaultCompanyMeta = useMemo(
     () => makeCompanyTicker(mc.name || mc.realName),
     [mc.name, mc.realName],
@@ -557,9 +574,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
     });
   }, [economy.transactions, ledgerFilter, ledgerDirection]);
 
-  const displayedTransactions = ledgerExpanded
-    ? visibleTransactions.slice(0, 40)
-    : visibleTransactions.slice(0, 8);
+  const displayedTransactions = visibleTransactions.slice(0, ledgerVisibleCount);
 
   const handleSelectTemplate = (tpl: (typeof SHOWBIZ_BUSINESS_TEMPLATES)[number]) => {
     setVentureCategory(tpl.category);
@@ -602,14 +617,102 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
     onUpdateEconomy(() => res.nextEconomy);
     setCompanySeedDraft(0);
     onShowBanner?.(
-      `Đã thành lập ${res.nextEconomy.companyName} và mở giao dịch ${res.stock.symbol} ở mức khởi điểm ${formatUsd(res.stock.priceUsd)}.`,
+      `Đã thành lập Công ty Tư nhân ${res.nextEconomy.companyName} (${res.nextEconomy.companyTicker}) · Định giá nội bộ ${formatUsd(res.privateValuationUsd)} (chưa IPO).`,
       'info',
     );
     if (bridgeAfter) {
       onBridgeToStory(
-        `[Cập nhật từ Điện thoại Showbiz — Thành lập Công ty]\n${mc.name} chính thức thành lập công ty riêng mang tên "${res.nextEconomy.companyName}" (mã cổ phiếu thương hiệu ${res.stock.symbol}, giá mở sàn khởi điểm ${formatUsd(res.stock.priceUsd)}). Hãy đưa sự kiện lập công ty này vào diễn biến truyện một cách tự nhiên.`,
+        `[Cập nhật từ Điện thoại Showbiz — Thành lập Công ty Tư nhân]\n${mc.name} chính thức thành lập công ty tư nhân mang tên "${res.nextEconomy.companyName}" (${res.nextEconomy.companyTicker}), định giá khởi điểm nội bộ ${formatUsd(res.privateValuationUsd)} (Main nắm 100% cổ phần, chưa IPO lên sàn chứng khoán). Hãy đưa sự kiện lập công ty này vào diễn biến truyện một cách tự nhiên.`,
       );
     }
+  };
+
+  const handleRaisePrivateFunding = (round: 'seed' | 'series_a' | 'series_b') => {
+    const res = raisePrivateFundingRound(state, phone, economy, round);
+    if (!res.ok) {
+      onShowBanner?.(res.error, 'err');
+      return;
+    }
+    onUpdateEconomy(() => res.nextEconomy);
+    onShowBanner?.(
+      `Gọi vốn ${res.round.stageLabel} thành công từ ${res.round.investorName}: +${formatUsd(res.round.raisedUsd)} vào Quỹ công ty (đổi ${res.round.equitySoldPct}% cổ phần · Định giá mới ${formatUsd(res.round.postMoneyValuationUsd)}).`,
+      'info',
+    );
+  };
+
+  const handleClaimPrivateDividend = () => {
+    const res = claimPrivateCompanyDividend(state, phone, economy);
+    if (!res.ok) {
+      onShowBanner?.(res.error, 'err');
+      return;
+    }
+    onUpdateEconomy(() => res.nextEconomy);
+    onShowBanner?.(
+      `Đã quyết toán lợi nhuận / cổ tức định kỳ: +${formatUsd(res.dividendUsd)} vào Quỹ công ty.`,
+      'info',
+    );
+  };
+
+  const handleRegisterIpo = () => {
+    const res = registerCompanyIpo(state, phone, economy);
+    if (!res.ok) {
+      onShowBanner?.(res.error, 'err');
+      return;
+    }
+    onUpdateEconomy(() => res.nextEconomy);
+    onShowBanner?.(
+      `🎉 CHÚC MỪNG IPO THÀNH CÔNG! ${res.nextEconomy.companyName} (${res.stock.symbol}) đã chính thức niêm yết trên sàn chứng khoán ở giá ${formatUsd(res.stock.priceUsd)}/cp (+${formatUsd(res.ipoProceedsUsd)} vốn IPO vào Quỹ công ty)!`,
+      'info',
+    );
+    onBridgeToStory(
+      `[SỰ KIỆN ĐỊA CHẤN — ĐĂNG KÝ IPO LÊN SÀN CHỨNG KHOÁN]\nCông ty "${res.nextEconomy.companyName}" do ${mc.name} sáng lập chính thức niêm yết IPO công khai với mã cổ phiếu ${res.stock.symbol} (giá mở sàn ${formatUsd(res.stock.priceUsd)}/cổ phiếu, thu về ${formatUsd(res.ipoProceedsUsd)} vốn IPO vào quỹ doanh nghiệp). Hãy viết phản ứng của giới truyền thông tài chính, showbiz và cộng đồng mạng trước cột mốc lịch sử này!`,
+    );
+  };
+
+  const handleBatchLaunchCollection = (v: ShowbizBusinessVenture) => {
+    if (!v.items || v.items.length === 0) {
+      onShowBanner?.(
+        'BST này chưa có mẫu sản phẩm con. Hãy bấm "+ Thêm mẫu mới vào BST này" trước khi mở bán toàn bộ BST.',
+        'err',
+      );
+      return;
+    }
+    const { nextPhone, storyBridgePrompt } = buildBatchCollectionLaunchBuzz(
+      state,
+      phone,
+      v,
+      mc.name || 'Wavy',
+      mc.handle || '@artist',
+    );
+    const now = Date.now();
+    onUpdateEconomy((prev) => ({
+      ...prev,
+      ventures: prev.ventures.map((item) =>
+        item.id === v.id
+          ? {
+              ...item,
+              isCollection: true,
+              launchedBatchAt: now,
+              lastStoryImpact: `🚀 Đã mở bán toàn bộ BST (${v.items?.length || 0} mẫu) đồng loạt lên MXH, Threads, X & Reddit!`,
+              updatedAt: now,
+            }
+          : item,
+      ),
+    }));
+    if (onUpdatePhone) {
+      onUpdatePhone((prev) => ({
+        ...prev,
+        posts: nextPhone.posts,
+        threadsPosts: nextPhone.threadsPosts,
+        xPosts: nextPhone.xPosts,
+        redditPosts: nextPhone.redditPosts,
+      }));
+    }
+    onShowBanner?.(
+      `Đã mở bán toàn bộ BST "${v.name}" (${v.items.length} mẫu) — tạo sóng truyền thông đồng loạt trên MXH, Threads, X, Reddit & đẩy sang truyện chính!`,
+      'info',
+    );
+    onBridgeToStory(storyBridgePrompt);
   };
 
   const handleTransfer = () => {
@@ -1736,12 +1839,193 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                 className="inline-flex items-center gap-1 font-semibold text-amber-300 transition-colors hover:text-amber-200"
               >
                 <TrendingUp className="h-3.5 w-3.5 shrink-0" />
-                <span>Cổ phiếu {economy.companyTicker || 'thương hiệu'}</span>
+                <span>
+                  {companyIsPublicListed
+                    ? `Cổ phiếu ${economy.companyTicker || 'IPO'} (Đã lên sàn)`
+                    : `Sàn Chứng khoán · ${economy.companyTicker || 'Private'} (Chưa IPO)`}
+                </span>
               </button>
             )}
           </div>
         )}
       </div>
+
+      {/* Private Company Valuation, Fundraising, Dividend & IPO Registration Panel */}
+      {accountMode === 'company' && companyFounded && (
+        <div className="space-y-2.5 rounded-2xl border border-indigo-400/25 bg-[#10182b]/95 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-100">
+                <Building2 className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
+                <span className="truncate">
+                  {economy.companyName} ({economy.companyTicker || 'CO'})
+                </span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[9.5px] font-bold border ${
+                    companyIsPublicListed
+                      ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                      : 'bg-indigo-500/20 border-indigo-400/40 text-indigo-200'
+                  }`}
+                >
+                  {companyIsPublicListed ? 'Đã IPO Công khai' : 'Công ty Tư nhân'}
+                </span>
+              </div>
+              <div className="mt-0.5 text-[10.5px] text-slate-400">
+                {COMPANY_INDUSTRY_LABELS[economy.companyIndustry || 'record_label']} · Main sở hữu{' '}
+                <strong className="text-slate-200">
+                  {economy.companyFounderEquityPct ?? 100}%
+                </strong>{' '}
+                cổ phần sáng lập
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleClaimPrivateDividend}
+              className="inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-lg bg-emerald-500/18 px-2.5 text-[10.5px] font-bold text-emerald-200 ring-1 ring-inset ring-emerald-400/35 hover:bg-emerald-500/28"
+            >
+              <Sparkles className="h-3 w-3 shrink-0" />
+              <span>Chia lợi nhuận định kỳ</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#090f1d] p-2.5 ring-1 ring-white/[0.06]">
+            <div className="min-w-0">
+              <div className="text-[9.5px] text-slate-400">Định giá nội bộ</div>
+              <div className="truncate text-xs font-bold text-indigo-200 tabular-nums">
+                {formatUsd(ipoStatus.valuationUsd, { compact: true })}
+              </div>
+            </div>
+            <div className="min-w-0">
+              <div className="text-[9.5px] text-slate-400">Quỹ tiền mặt Cty</div>
+              <div className="truncate text-xs font-bold text-emerald-300 tabular-nums">
+                {formatUsd(economy.companyBalanceUsd, { compact: true })}
+              </div>
+            </div>
+            <div className="min-w-0">
+              <div className="text-[9.5px] text-slate-400">Cổ phần của Main</div>
+              <div className="truncate text-xs font-bold text-amber-200 tabular-nums">
+                {formatUsd(
+                  companyIsPublicListed
+                    ? netWorth.portfolioValueUsd
+                    : netWorth.founderEquityValueUsd,
+                  { compact: true },
+                )}
+              </div>
+            </div>
+          </div>
+
+          {!companyIsPublicListed && (
+            <>
+              {/* Private Fundraising Rounds */}
+              <div className="space-y-1.5">
+                <div className="text-[10.5px] font-semibold text-slate-300">
+                  Gọi vốn tư nhân (Bơm tiền mặt trực tiếp vào Quỹ công ty đổi % cổ phần)
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      ['seed', 'Seed'],
+                      ['series_a', 'Series A'],
+                      ['series_b', 'Series B'],
+                    ] as const
+                  ).map(([stageKey, stageTitle]) => {
+                    const done = (economy.companyFundingRounds || []).some(
+                      (r) => r.stage === stageKey,
+                    );
+                    return (
+                      <button
+                        key={stageKey}
+                        type="button"
+                        disabled={done}
+                        onClick={() => handleRaisePrivateFunding(stageKey)}
+                        className={`min-h-[32px] rounded-lg px-2 text-[10.5px] font-bold border transition-colors ${
+                          done
+                            ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-300/80 cursor-default'
+                            : 'bg-indigo-500/18 border-indigo-400/40 text-indigo-100 hover:bg-indigo-500/30'
+                        }`}
+                      >
+                        {done ? `✓ ${stageTitle}` : `Gọi vốn ${stageTitle}`}
+                      </button>
+                    );
+                  })}
+                </div>
+                {(economy.companyFundingRounds || []).length > 0 && (
+                  <div className="flex flex-wrap gap-1 text-[10px] text-slate-400">
+                    {(economy.companyFundingRounds || []).map((r) => (
+                      <span
+                        key={r.id}
+                        className="rounded bg-white/[0.04] px-1.5 py-0.5 border border-white/[0.06]"
+                      >
+                        {r.stageLabel}: +{formatUsd(r.raisedUsd, { compact: true })} ({r.equitySoldPct}% · {r.investorName})
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* IPO Readiness Checklist & Registration Button */}
+              <div className="space-y-2 rounded-xl border border-amber-400/20 bg-amber-500/[0.05] p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-amber-200">
+                    Lộ trình Đăng ký IPO lên sàn chứng khoán
+                  </span>
+                  <span className="text-[10px] font-semibold text-slate-300">
+                    {ipoStatus.eligible ? 'Đã đủ điều kiện!' : 'Chưa đủ cột mốc'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-1 sm:grid-cols-3 text-[10px]">
+                  <div
+                    className={`rounded-lg px-2 py-1 border ${
+                      ipoStatus.valuationUsd >= ipoStatus.minValuationUsd
+                        ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                        : 'bg-[#090f1d] border-white/[0.06] text-slate-400'
+                    }`}
+                  >
+                    {ipoStatus.valuationUsd >= ipoStatus.minValuationUsd ? '✓' : '○'} Định giá ≥ $100M (
+                    {formatUsd(ipoStatus.valuationUsd, { compact: true })})
+                  </div>
+                  <div
+                    className={`rounded-lg px-2 py-1 border ${
+                      ipoStatus.companyCashUsd >= ipoStatus.minCashUsd
+                        ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                        : 'bg-[#090f1d] border-white/[0.06] text-slate-400'
+                    }`}
+                  >
+                    {ipoStatus.companyCashUsd >= ipoStatus.minCashUsd ? '✓' : '○'} Quỹ tiền mặt ≥ $5M (
+                    {formatUsd(ipoStatus.companyCashUsd, { compact: true })})
+                  </div>
+                  <div
+                    className={`rounded-lg px-2 py-1 border ${
+                      ipoStatus.hitCount >= ipoStatus.minHits
+                        ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                        : 'bg-[#090f1d] border-white/[0.06] text-slate-400'
+                    }`}
+                  >
+                    {ipoStatus.hitCount >= ipoStatus.minHits ? '✓' : '○'} Hit/Dự án ≥ {ipoStatus.minHits} ({ipoStatus.hitCount}/{ipoStatus.minHits})
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={!ipoStatus.eligible}
+                  onClick={handleRegisterIpo}
+                  className={`flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold transition-colors ${
+                    ipoStatus.eligible
+                      ? 'bg-amber-500 text-slate-950 hover:bg-amber-400 shadow-lg shadow-amber-500/20'
+                      : 'bg-slate-800/80 text-slate-500 border border-white/[0.06] cursor-not-allowed'
+                  }`}
+                >
+                  <TrendingUp className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {ipoStatus.eligible
+                      ? `Đăng ký IPO lên sàn chứng khoán (${economy.companyTicker || 'IPO'})`
+                      : 'Hoàn thành 3 cột mốc để mở khóa Đăng ký IPO'}
+                  </span>
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Company Founding Panel when switching to Company mode before founding */}
       {accountMode === 'company' && !companyFounded && (
@@ -1753,11 +2037,8 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                 Chưa thành lập công ty riêng
               </div>
               <p className="mt-0.5 text-[11px] leading-relaxed text-slate-300">
-                Khi bạn thành lập công ty trong truyện (hoặc đăng ký ngay tại đây), tài khoản doanh nghiệp sẽ kích hoạt và mở niêm yết cổ phiếu thương hiệu ở mức khởi điểm thực tế{' '}
-                <span className="font-bold text-emerald-300 tabular-nums">
-                  {formatUsd(estimatedIpoUsd)}
-                </span>
-                .
+                Khi bạn thành lập công ty tại đây, doanh nghiệp sẽ khởi chạy dưới mô hình{' '}
+                <strong className="text-indigo-200">Công ty Tư nhân (chưa IPO)</strong> với định giá nội bộ riêng, gọi vốn tư nhân Seed/Series A/B và chỉ lên sàn chứng khoán khi bạn chủ động đăng ký IPO.
               </p>
             </div>
           </div>
@@ -2282,6 +2563,32 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                               className="w-full bg-transparent text-[11px] font-bold text-sky-200 tabular-nums focus:outline-none"
                             />
                           </label>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 pt-0.5">
+                          <span className="text-[9.5px] font-semibold text-slate-400">
+                            Phiên bản:
+                          </span>
+                          {(['gr', 'limited', 'collab'] as const).map((tier) => (
+                            <button
+                              key={tier}
+                              type="button"
+                              onClick={() =>
+                                handleUpdateDraftItem(it.id, { editionTier: tier })
+                              }
+                              className={`rounded-md px-2 py-0.5 text-[9.5px] font-bold border transition-colors ${
+                                (it.editionTier || 'gr') === tier
+                                  ? tier === 'limited'
+                                    ? 'bg-amber-500/25 border-amber-400/50 text-amber-100'
+                                    : tier === 'collab'
+                                      ? 'bg-fuchsia-500/25 border-fuchsia-400/50 text-fuchsia-100'
+                                      : 'bg-sky-500/25 border-sky-400/50 text-sky-100'
+                                  : 'bg-[#131d31] border-white/[0.07] text-slate-400 hover:text-slate-200'
+                              }`}
+                            >
+                              {FASHION_EDITION_TIER_LABELS[tier]}
+                            </button>
+                          ))}
                         </div>
 
                         {/* Item Visual Metadata */}
@@ -3409,13 +3716,33 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                     ))}
                   </div>
 
-                  {/* RECORDING -> MIX -> MASTER -> .WAV DRAWER */}
+                  {/* Passive Studio Buff Auto-Apply Banner */}
+                  {(() => {
+                    const passiveBuff = computePassiveStudioBuff(economy);
+                    return (
+                      <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/[0.09] px-2.5 py-2 text-[10.5px] text-emerald-100">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <span className="font-extrabold text-emerald-200">
+                            Passive Studio Buff đang kích hoạt tự động
+                          </span>
+                          <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-100 tabular-nums">
+                            {passiveBuff.audioQualityScore}/100 · x{passiveBuff.streamMultiplier.toFixed(2)} stream · +{passiveBuff.criticScoreBonus} chuyên môn
+                          </span>
+                        </div>
+                        <p className="mt-0.5 leading-snug text-emerald-100/85">
+                          Mọi thiết bị đã mua và trang bị trong Studio đều mặc định tự động áp dụng chất lượng âm thanh, mix/master và điểm chuyên môn cho toàn bộ Single / EP / Album / MV mà không cần chọn hay upload file .wav thủ công.
+                        </p>
+                      </div>
+                    );
+                  })()}
+
+                  {/* RECORDING -> MIX -> MASTER DEMO ARCHIVE DRAWER */}
                   {recordDrawerOpen && (
                     <div className="space-y-2 rounded-xl border border-rose-400/35 bg-[#150f24]/95 p-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-rose-200">
                           <Mic className="h-3.5 w-3.5 text-rose-400" />
-                          <span>Thu âm → Phối khí → Mix → Master → Xuất .wav</span>
+                          <span>Ghi nháp Thu âm → Phối khí → Mix → Master (tùy chọn)</span>
                         </div>
                         <span className="rounded-md bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200 tabular-nums">
                           Dự kiến {previewWavQuality}/100 điểm
@@ -3633,7 +3960,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                           className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-emerald-500/28 px-3 text-[11px] font-extrabold text-emerald-100 ring-1 ring-inset ring-emerald-400/45 hover:bg-emerald-500/38"
                         >
                           <FileAudio className="h-3.5 w-3.5" />
-                          <span>Hoàn tất &amp; Xuất file .wav</span>
+                          <span>Lưu bản thu nháp phòng thu</span>
                         </button>
                       </div>
                     </div>
@@ -3716,21 +4043,21 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                     </div>
                   )}
 
-                  {/* STUDIO .WAV FILES ARCHIVE */}
+                  {/* STUDIO DEMO RECORDING ARCHIVE */}
                   <div className="space-y-1.5 border-t border-white/[0.08] pt-2">
                     <div className="flex items-center justify-between text-[10.5px] font-semibold text-sky-200">
                       <span className="inline-flex items-center gap-1">
                         <FileAudio className="h-3.5 w-3.5 text-sky-300" />
-                        Kho file .wav Phòng thu ({studioWavFiles.length})
+                        Sổ bản thu Demo phòng thu ({studioWavFiles.length})
                       </span>
                       <span className="text-[10px] text-slate-400">
-                        Chọn trực tiếp tại Distro để phát hành
+                        Không bắt buộc chọn file khi phát hành Distro
                       </span>
                     </div>
 
                     {studioWavFiles.length === 0 ? (
                       <div className="rounded-xl bg-black/25 px-3 py-2.5 text-center text-[10.5px] text-slate-400">
-                        Chưa có file .wav nào. Bấm nút <strong className="text-rose-300">Thu âm</strong> ở trên để thu bài, dán lyric và xuất file .wav.
+                        Bạn có thể phát hành nhạc trực tiếp ở mục <strong className="text-sky-300">Phân phối nhạc (Distro)</strong> — toàn bộ thiết bị Studio sẽ tự động áp dụng mà không cần tạo file .wav.
                       </div>
                     ) : (
                       <div className="space-y-1.5">
@@ -4442,6 +4769,8 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                                         <img
                                           src={it.imageData}
                                           alt={it.name}
+                                          loading="lazy"
+                                          decoding="async"
                                           className="h-full w-full object-cover object-[50%_20%]"
                                         />
                                       ) : (
@@ -4458,6 +4787,22 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                                         </span>
                                       </div>
                                       <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                                        <span
+                                          className={`rounded px-1.5 py-0.5 text-[8.5px] font-bold ring-1 ${
+                                            it.editionTier === 'limited'
+                                              ? 'bg-amber-500/20 text-amber-200 ring-amber-400/40'
+                                              : it.editionTier === 'collab'
+                                                ? 'bg-fuchsia-500/20 text-fuchsia-200 ring-fuchsia-400/40'
+                                                : 'bg-sky-500/18 text-sky-200 ring-sky-400/35'
+                                          }`}
+                                        >
+                                          {FASHION_EDITION_TIER_LABELS[it.editionTier || 'gr']}
+                                        </span>
+                                        {(it.soldOut || it.soldQty >= it.batchQty) && (
+                                          <span className="rounded bg-rose-500/25 px-1.5 py-0.5 text-[8.5px] font-extrabold text-rose-200 ring-1 ring-rose-400/50">
+                                            🔥 SOLD OUT
+                                          </span>
+                                        )}
                                         {it.origin === 'custom_design' && (
                                           <span className="rounded bg-amber-500/20 px-1 py-0.5 text-[8.5px] font-bold text-amber-200 ring-1 ring-amber-400/35">
                                             Tự thiết kế
@@ -4602,6 +4947,16 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                       )}
                       {!isExited && (
                         <>
+                          {(v.items?.length || 0) > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleBatchLaunchCollection(v)}
+                              className="inline-flex min-h-[32px] items-center gap-1 rounded-xl bg-fuchsia-500/20 px-2.5 text-[11px] font-bold text-fuchsia-100 ring-1 ring-inset ring-fuchsia-400/40 hover:bg-fuchsia-500/30"
+                            >
+                              <Sparkles className="h-3 w-3 shrink-0 text-fuchsia-300" />
+                              <span>Mở bán toàn bộ BST ({v.items?.length})</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
@@ -4615,7 +4970,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                             className="inline-flex min-h-[32px] items-center gap-1 rounded-xl bg-white/[0.05] px-2.5 text-[11px] font-semibold text-sky-200 ring-1 ring-inset ring-sky-400/25 hover:bg-sky-500/18"
                           >
                             <Plus className="h-3 w-3 shrink-0 text-sky-300" />
-                            <span>Thêm mẫu nhanh</span>
+                            <span>+ Thêm mẫu mới vào BST này</span>
                           </button>
                           <button
                             type="button"
@@ -4779,22 +5134,26 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
             )}
           </div>
 
-          {visibleTransactions.length > 8 && (
+          {visibleTransactions.length > ledgerVisibleCount && (
             <button
               type="button"
-              onClick={() => setLedgerExpanded((v) => !v)}
-              className="flex min-h-[36px] w-full items-center justify-center gap-1 border-t border-white/[0.06] bg-white/[0.02] text-[11px] font-semibold text-sky-300 transition-colors hover:bg-white/[0.05]"
+              onClick={() => setLedgerVisibleCount((c) => c + 12)}
+              className="flex min-h-[38px] w-full items-center justify-center gap-1 border-t border-white/[0.06] bg-white/[0.02] text-[11px] font-semibold text-sky-300 transition-colors hover:bg-white/[0.05]"
             >
               <span>
-                {ledgerExpanded
-                  ? 'Thu gọn sao kê'
-                  : `Xem thêm ${Math.min(40, visibleTransactions.length) - 8} giao dịch`}
+                Xem thêm ({visibleTransactions.length - ledgerVisibleCount} giao dịch khác)
               </span>
-              {ledgerExpanded ? (
-                <ChevronUp className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5" />
-              )}
+              <ChevronDown className="h-3.5 w-3.5" />
+            </button>
+          )}
+          {ledgerVisibleCount > 12 && visibleTransactions.length > 12 && (
+            <button
+              type="button"
+              onClick={() => setLedgerVisibleCount(12)}
+              className="flex min-h-[32px] w-full items-center justify-center gap-1 border-t border-white/[0.04] bg-white/[0.01] text-[10.5px] font-medium text-slate-400 transition-colors hover:text-slate-200"
+            >
+              <span>Thu gọn về 12 giao dịch gần nhất</span>
+              <ChevronUp className="h-3 w-3" />
             </button>
           )}
         </div>

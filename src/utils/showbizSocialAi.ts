@@ -24,7 +24,9 @@ import type {
 } from '../types/ark';
 import { callAiJsonOrTextDetailed, emitProxyLog } from './api';
 import {
+  buildCloneAwareAiIdentityRule,
   buildShowbizPhoneEffectiveState,
+  getActiveSocialIdentity,
   getShowbizMcProfile,
   makeShowbizHandle,
   resolveShowbizPhoneRuntimeSummary,
@@ -654,7 +656,11 @@ export async function generateYoutubeOwnerAndCommunityRepliesWithAi(
   errorMessage?: string;
 }> {
   const stageName = getCleanMcStageName(state);
-  const mc = getShowbizMcProfile(state);
+  const activeSocial = getActiveSocialIdentity(state);
+  const actorIsClone = activeSocial.isClone;
+  const actorDisplayName = actorIsClone ? activeSocial.displayName : stageName;
+  const actorHandle = actorIsClone ? activeSocial.handle : activeSocial.officialHandle;
+  const cloneRule = buildCloneAwareAiIdentityRule(state);
   const clockLabel = getStoryClockStamp(state.memory?.storyClock).dateLabel;
   const now = Date.now();
   const context = buildCompactStoryAndArtistContext(
@@ -664,21 +670,21 @@ export async function generateYoutubeOwnerAndCommunityRepliesWithAi(
   );
 
   const prompt = `${context}
-
+${cloneRule ? `\n${cloneRule}\n` : ''}
 BỐI CẢNH VIDEO YOUTUBE:
 - Tiêu đề video: "${params.videoTitle}"
 - Chủ kênh / Nghệ sĩ đăng video: ${params.channelName} (${params.channelHandle})
 - Mô tả ngắn: ${params.videoSummary || 'Video âm nhạc / giải trí trên YouTube'}
 - Video này có phải của chính ${stageName} không: ${params.isMcVideo ? 'CÓ' : 'KHÔNG (video của nghệ sĩ/kênh khác)'}
-${params.parentCommentText ? `- Bình luận gốc đang được ${stageName} trả lời (${params.parentCommentAuthor}): "${params.parentCommentText}"\n` : ''}- Nội dung bình luận THẬT mà ${stageName} (${mc.handle}) vừa gửi: "${params.mcCommentText}"
+${params.parentCommentText ? `- Bình luận gốc đang được trả lời (${params.parentCommentAuthor}): "${params.parentCommentText}"\n` : ''}- Nội dung bình luận THẬT mà tài khoản ${actorDisplayName} (${actorHandle})${actorIsClone ? ' [NICK CLONE ẨN DANH — người xem bình thường không tích xanh]' : ''} vừa gửi: "${params.mcCommentText}"
 
 YÊU CẦU QUAN TRỌNG:
 1. Viết phản hồi tự nhiên bằng tiếng Việt (có thể pha chút tiếng Anh/slang mạng nếu hợp nhân vật quốc tế), BÁM SÁT 100% nội dung bình luận thật "${params.mcCommentText}" và tiêu đề video "${params.videoTitle}".
 2. TUYỆT ĐỐI KHÔNG dùng câu văn mẫu rập khuôn, KHÔNG tự bịa số liệu Billboard/Spotify nếu bình luận không nhắc tới. Nếu bình luận ngắn/đùa/bâng quơ (như "zzz", "haha", "ok"), phản ứng tự nhiên kiểu thắc mắc/trêu đùa/hưởng ứng đúng câu đó!
 3. SỐ LƯỢNG BẮT BUỘC (KHÔNG ĐƯỢC CẮT NGẮN): ${
     params.isMcVideo
-      ? 'Vì đây là kênh của chính nhân vật chính, đặt "artistReply": null và BẮT BUỘC sinh ĐỦ 8 đến 10 "viewerReplies" rôm rả từ fan/khán giả/nghệ sĩ quen thực sự trả lời trực tiếp câu của chủ kênh.'
-      : `BẮT BUỘC sinh "artistReply" từ chính chủ kênh/nghệ sĩ ${params.channelName} (đúng danh tính, tính cách, thái độ và mối quan hệ thật với ${stageName}) KÈM ĐỦ 7 đến 9 "viewerReplies" rôm rả từ cộng đồng mạng/fan/nghệ sĩ liên quan nhảy vào rep trực tiếp bình luận đó (tổng cộng 8–10 phản hồi).`
+      ? 'Vì đây là kênh của chính nhân vật chính, đặt "artistReply": null và BẮT BUỘC sinh ĐỦ 8 đến 10 "viewerReplies" rôm rả từ fan/khán giả thực sự trả lời trực tiếp câu bình luận trên.'
+      : `BẮT BUỘC sinh "artistReply" từ chính chủ kênh/nghệ sĩ ${params.channelName} (đúng tính cách; ${actorIsClone ? `xem ${actorDisplayName} như khán giả bình thường, KHÔNG biết là ${stageName}` : `đúng mối quan hệ thật với ${stageName}`}) KÈM ĐỦ 7 đến 9 "viewerReplies" rôm rả từ cộng đồng mạng/fan nhảy vào rep trực tiếp bình luận đó (tổng cộng 8–10 phản hồi).`
   }
 
 TRẢ VỀ DUY NHẤT JSON:
@@ -700,7 +706,7 @@ TRẢ VỀ DUY NHẤT JSON:
       "authorHandle": "@handle",
       "tone": "fan|stan|netizen|critic|hater|npc",
       "badgeLabel": "tùy chọn hoặc bỏ trống",
-      "text": "Phản hồi bám sát trực tiếp bình luận của ${stageName}"
+      "text": "Phản hồi bám sát trực tiếp bình luận của ${actorDisplayName}"
     }
   ]
 }`;
@@ -809,6 +815,17 @@ export async function generateYoutubeAudienceCommentsWithAi(
 
   const existingMcComments = (existingComments || []).filter((c) => c.isMc);
   const mcTargetComment = existingMcComments[0];
+  const targetIsClone = Boolean(mcTargetComment?.isCloneAccount);
+  const targetActorName = targetIsClone
+    ? mcTargetComment?.authorName || 'Netizen'
+    : stageName;
+  const cloneRule = targetIsClone
+    ? buildCloneAwareAiIdentityRule(state, {
+        isClone: true,
+        authorName: targetActorName,
+        authorHandle: mcTargetComment?.authorHandle,
+      })
+    : '';
   const mcNeedsOwnerReply = Boolean(
     mcTargetComment &&
       !video.isMcRelated &&
@@ -816,7 +833,7 @@ export async function generateYoutubeAudienceCommentsWithAi(
   );
 
   const prompt = `${context}
-
+${cloneRule ? `\n${cloneRule}\n` : ''}
 VIDEO YOUTUBE ĐANG LÀM MỚI BÌNH LUẬN (RELOAD BL):
 - Tiêu đề: "${video.title}"
 - Kênh: ${video.channelName} (${video.channelHandle})
@@ -825,7 +842,7 @@ VIDEO YOUTUBE ĐANG LÀM MỚI BÌNH LUẬN (RELOAD BL):
 ${existingSnippets ? `- Một số bình luận đã có (KHÔNG ĐƯỢC LẶP LẠI Ý HOẶC CÂU NÀY):\n${existingSnippets}` : ''}
 ${
   mcTargetComment
-    ? `\nƯU TIÊN CAO NHẤT — BÌNH LUẬN THẬT CỦA ${stageName} ĐANG CÓ DƯỚI VIDEO NÀY: "${mcTargetComment.text}"\nHãy ƯU TIÊN sinh phản hồi trực tiếp nhắm vào câu bình luận này của ${stageName}: ${mcNeedsOwnerReply ? `gồm "mcOwnerReply" từ chủ kênh ${video.channelName} + ` : ''}5–6 "mcViewerReplies" từ nghệ sĩ liên quan & cộng đồng mạng nhảy vào rep thẳng dưới bình luận của ${stageName}, KÈM 4–5 "comments" mới (tổng cộng 8–10 bình luận/reply rôm rả mới, KHÔNG cắt ngắn còn 4)!`
+    ? `\nƯU TIÊN CAO NHẤT — BÌNH LUẬN THẬT CỦA ${targetActorName}${targetIsClone ? ' [NICK CLONE ẨN DANH — người xem bình thường]' : ''} ĐANG CÓ DƯỚI VIDEO NÀY: "${mcTargetComment.text}"\nHãy ƯU TIÊN sinh phản hồi trực tiếp nhắm vào câu bình luận này: ${mcNeedsOwnerReply ? `gồm "mcOwnerReply" từ chủ kênh ${video.channelName} + ` : ''}5–6 "mcViewerReplies" từ cộng đồng mạng nhảy vào rep thẳng dưới bình luận đó, KÈM 4–5 "comments" mới (tổng cộng 8–10 bình luận/reply rôm rả mới, KHÔNG cắt ngắn còn 4)!`
     : '\nYÊU CẦU SỐ LƯỢNG: BẮT BUỘC sinh ĐỦ 8 đến 10 bình luận khán giả MỚI HOÀN TOÀN trong mảng "comments", rôm rả, đa dạng góc nhìn (khen/phân tích/đùa/soi chi tiết/nhận xét thật), bám sát đúng tiêu đề và chủ đề video.'
 }
 
@@ -988,23 +1005,27 @@ export async function generateReactionOwnerAndViewerRepliesWithAi(
   errorMessage?: string;
 }> {
   const stageName = getCleanMcStageName(state);
-  const mc = getShowbizMcProfile(state);
+  const activeSocial = getActiveSocialIdentity(state);
+  const actorIsClone = activeSocial.isClone;
+  const actorDisplayName = actorIsClone ? activeSocial.displayName : stageName;
+  const actorHandle = actorIsClone ? activeSocial.handle : activeSocial.officialHandle;
+  const cloneRule = buildCloneAwareAiIdentityRule(state);
   const clockLabel = getStoryClockStamp(state.memory?.storyClock).dateLabel;
   const now = Date.now();
   const context = buildCompactStoryAndArtistContext(state, phone, video.channelName);
 
   const prompt = `${context}
-
+${cloneRule ? `\n${cloneRule}\n` : ''}
 VIDEO YOUTUBE REACTION:
 - Kênh Streamer/Creator: ${video.channelName} (${video.channelHandle}) · Phong cách: ${video.creatorStyle} · ${video.subscribersLabel}
 - Tiêu đề video reaction: "${video.title}"
 - Bài hát đang được react: "${video.targetTrackTitle}" của ${video.targetArtistName} (Thể loại: ${video.genre})
 - Điểm streamer chấm: ${video.scoreOutOf10}/10 · Câu quote streamer: "${video.streamerQuote}"
-- Bình luận THẬT mà nghệ sĩ ${stageName} (${mc.handle}) vừa để lại dưới video reaction này: "${mcCommentText}"
+- Bình luận THẬT mà tài khoản ${actorDisplayName} (${actorHandle})${actorIsClone ? ' [NICK CLONE ẨN DANH — khán giả bình thường]' : ''} vừa để lại dưới video reaction này: "${mcCommentText}"
 
 YÊU CẦU:
-1. Viết phản hồi ("streamerReply") của chính chủ kênh ${video.channelName} đúng cá tính streamer/creator (${video.creatorStyle}), bám sát nội dung bình luận thật "${mcCommentText}" và bài hát "${video.targetTrackTitle}". Nếu bình luận của ${stageName} ngắn/đùa/troll (như "zzz", "haha"), streamer phản ứng hài hước/bất ngờ tự nhiên theo đúng câu đó, KHÔNG máy móc rập khuôn.
-2. BẮT BUỘC viết thêm ĐỦ 7 đến 9 phản hồi ("viewerReplies") rôm rả từ khán giả/fan/nghệ sĩ liên quan xem kênh reaction chứng kiến ${stageName} vào bình luận (tổng cộng 8–10 phản hồi, tuyệt đối không cắt ngắn còn 2–4).
+1. Viết phản hồi ("streamerReply") của chính chủ kênh ${video.channelName} đúng cá tính streamer/creator (${video.creatorStyle}), bám sát nội dung bình luận thật "${mcCommentText}" và bài hát "${video.targetTrackTitle}". ${actorIsClone ? `Tuyệt đối đối xử với ${actorDisplayName} như người xem bình thường, KHÔNG nhận ra là ${stageName}.` : ''} Nếu bình luận ngắn/đùa/troll (như "zzz", "haha"), streamer phản ứng hài hước/bất ngờ tự nhiên theo đúng câu đó, KHÔNG máy móc rập khuôn.
+2. BẮT BUỘC viết thêm ĐỦ 7 đến 9 phản hồi ("viewerReplies") rôm rả từ khán giả/fan xem kênh reaction phản ứng với bình luận trên (tổng cộng 8–10 phản hồi, tuyệt đối không cắt ngắn còn 2–4).
 
 TRẢ VỀ DUY NHẤT JSON:
 {
@@ -1017,7 +1038,7 @@ TRẢ VỀ DUY NHẤT JSON:
       "authorName": "Tên khán giả",
       "authorHandle": "@handle",
       "tone": "fan|stan|netizen|critic|npc",
-      "text": "Phản ứng tự nhiên dưới bình luận của ${stageName}"
+      "text": "Phản ứng tự nhiên dưới bình luận của ${actorDisplayName}"
     }
   ]
 }`;
@@ -1109,6 +1130,17 @@ export async function generateReactionCommentsWithAi(
     .map((c) => `- ${c.authorName || 'Viewer'}: "${String(c.text || '').slice(0, 80)}"`)
     .join('\n');
   const mcTargetComment = (video.comments || []).find((c) => c.isMc);
+  const mcTargetIsClone = Boolean(mcTargetComment?.isCloneAccount);
+  const mcTargetDisplay = mcTargetComment
+    ? `${mcTargetComment.authorName || stageName} (${mcTargetComment.authorHandle || ''})`
+    : stageName;
+  const cloneGuardBlock = mcTargetComment && mcTargetIsClone
+    ? `\n${buildCloneAwareAiIdentityRule(state, {
+        isClone: true,
+        authorName: mcTargetComment.authorName || 'Netizen ẩn danh',
+        authorHandle: mcTargetComment.authorHandle || '@clone_user',
+      })}`
+    : '';
 
   const prompt = `${context}
 
@@ -1117,10 +1149,12 @@ VIDEO YOUTUBE REACTION CẦN LÀM MỚI BÌNH LUẬN (RELOAD BL):
 - Tiêu đề: "${video.title}"
 - React bài: "${video.targetTrackTitle}" — ${video.targetArtistName} (${video.genre}) · Điểm: ${video.scoreOutOf10}/10
 - Quote streamer: "${video.streamerQuote}"
-${existingLines ? `- Bình luận đã có (KHÔNG LẶP LẠI):\n${existingLines}` : ''}
+${existingLines ? `- Bình luận đã có (KHÔNG LẶP LẠI):\n${existingLines}` : ''}${cloneGuardBlock}
 ${
   mcTargetComment
-    ? `\nƯU TIÊN CAO NHẤT — BÌNH LUẬN THẬT CỦA ${stageName} ĐANG CÓ DƯỚI VIDEO NÀY: "${mcTargetComment.text}"\nHãy ƯU TIÊN sinh phản hồi trực tiếp vào câu bình luận này của ${stageName}: gồm "mcStreamerReply" của streamer ${video.channelName} + 5–6 "mcViewerReplies" từ khán giả/fan/nghệ sĩ liên quan nhảy vào rep thẳng dưới bình luận của ${stageName}, KÈM 4–5 "comments" mới (tổng cộng 8–10 bình luận/reply rôm rả mới, KHÔNG cắt ngắn còn 4)!`
+    ? mcTargetIsClone
+      ? `\nƯU TIÊN CAO NHẤT — BÌNH LUẬN CỦA TÀI KHOẢN KHÁN GIẢ ẨN DANH ${mcTargetDisplay} ĐANG CÓ DƯỚI VIDEO NÀY: "${mcTargetComment.text}"\nHãy ƯU TIÊN sinh phản hồi trực tiếp vào bình luận này (xem như người xem bình thường, TUYỆT ĐỐI KHÔNG nhận ra là ${stageName}): gồm "mcStreamerReply" của streamer ${video.channelName} + 5–6 "mcViewerReplies" từ khán giả nhảy vào rep thẳng bình luận này, KÈM 4–5 "comments" mới (tổng cộng 8–10 bình luận/reply rôm rả mới, KHÔNG cắt ngắn còn 4)!`
+      : `\nƯU TIÊN CAO NHẤT — BÌNH LUẬN THẬT CỦA ${stageName} ĐANG CÓ DƯỚI VIDEO NÀY: "${mcTargetComment.text}"\nHãy ƯU TIÊN sinh phản hồi trực tiếp vào câu bình luận này của ${stageName}: gồm "mcStreamerReply" của streamer ${video.channelName} + 5–6 "mcViewerReplies" từ khán giả/fan/nghệ sĩ liên quan nhảy vào rep thẳng dưới bình luận của ${stageName}, KÈM 4–5 "comments" mới (tổng cộng 8–10 bình luận/reply rôm rả mới, KHÔNG cắt ngắn còn 4)!`
     : '\nYÊU CẦU SỐ LƯỢNG: BẮT BUỘC sinh ĐỦ 8 đến 10 bình luận khán giả mới rôm rả, tự nhiên dưới video reaction này trong mảng "comments" (nói về phản ứng của streamer, beat/flow/vocal, điểm số, đề xuất react tiếp...).'
 }
 
@@ -1142,14 +1176,14 @@ TRẢ VỀ DUY NHẤT JSON:
     mcTargetComment
       ? `,
   "mcStreamerReply": {
-    "text": "Phản hồi đúng chất của streamer ${video.channelName} trả lời bình luận '${mcTargetComment.text}' của ${stageName}"
+    "text": "Phản hồi đúng chất của streamer ${video.channelName} trả lời bình luận '${mcTargetComment.text}' của ${mcTargetIsClone ? mcTargetDisplay : stageName}"
   },
   "mcViewerReplies": [
     {
       "authorName": "Tên khán giả/fan",
       "authorHandle": "@handle",
       "tone": "fan|stan|netizen|critic|npc",
-      "text": "Phản hồi trực tiếp vào bình luận '${mcTargetComment.text}' của ${stageName}"
+      "text": "Phản hồi trực tiếp vào bình luận '${mcTargetComment.text}' của ${mcTargetIsClone ? mcTargetDisplay : stageName}"
     }
   ]`
       : ''
@@ -1301,15 +1335,45 @@ export async function generateXRepliesWithAi(
   errorMessage?: string;
 }> {
   const stageName = getCleanMcStageName(state);
+  const activeSocial = getActiveSocialIdentity(state);
   const stamp = getStoryClockStamp(state.memory?.storyClock);
   const now = Date.now();
   const context = buildCompactStoryAndArtistContext(state, phone, post.isMc ? undefined : post.authorName);
   const existingMcReplies = (post.replies || []).filter((r) => r.isMc);
-  const mcFocusText = options.latestMcText?.trim() || existingMcReplies[0]?.text?.trim() || '';
+  const latestMcReply = existingMcReplies[0];
+  const mcFocusText = options.latestMcText?.trim() || latestMcReply?.text?.trim() || '';
   const hasMcInteraction = Boolean(mcFocusText);
+  const actorIsClone = Boolean(
+    options.mode === 'mc_reply'
+      ? activeSocial.isClone
+      : latestMcReply
+        ? latestMcReply.isCloneAccount
+        : post.isMc && post.isCloneAccount,
+  );
+  const actorName = actorIsClone
+    ? options.mode === 'mc_reply'
+      ? activeSocial.displayName
+      : latestMcReply?.authorName || post.authorName
+    : stageName;
+  const actorHandle = actorIsClone
+    ? options.mode === 'mc_reply'
+      ? activeSocial.handle
+      : latestMcReply?.authorHandle || post.authorHandle
+    : activeSocial.officialHandle;
+  const cloneRule = actorIsClone
+    ? buildCloneAwareAiIdentityRule(state, {
+        isClone: true,
+        authorName: actorName,
+        authorHandle: actorHandle,
+      })
+    : '';
+
   const existingMcLines = existingMcReplies
     .slice(0, 4)
-    .map((r) => `- ${stageName} (${r.authorHandle}): "${r.text}"`)
+    .map(
+      (r) =>
+        `- ${r.isCloneAccount ? `${r.authorName} (${r.authorHandle}) [Netizen ẩn danh]` : `${stageName} (${r.authorHandle})`}: "${r.text}"`,
+    )
     .join('\n');
   const existingLines = (post.replies || [])
     .slice(0, 8)
@@ -1318,30 +1382,32 @@ export async function generateXRepliesWithAi(
 
   const countWanted = '8-10';
   const postAuthorDesc = post.isMc
-    ? `${stageName} (${post.authorHandle}) — chính chủ`
+    ? post.isCloneAccount
+      ? `${post.authorName} (${post.authorHandle}) — tài khoản cư dân mạng bình thường không tích xanh`
+      : `${stageName} (${post.authorHandle}) — chính chủ`
     : `${post.authorName} (${post.authorHandle})`;
 
   const prompt = `${context}
-
+${cloneRule ? `\n${cloneRule}\n` : ''}
 BÀI ĐĂNG TRÊN MẠNG XÃ HỘI X:
 - Người đăng: ${postAuthorDesc}
 - Nội dung bài đăng THẬT: "${post.content}"
 ${post.hashtags?.length ? `- Hashtags: ${post.hashtags.join(' ')}` : ''}
-${existingMcLines ? `- BÌNH LUẬN THẬT CỦA ${stageName} ĐANG CÓ DƯỚI BÀI:\n${existingMcLines}` : ''}
+${existingMcLines ? `- BÌNH LUẬN ĐANG CÓ DƯỚI BÀI:\n${existingMcLines}` : ''}
 ${existingLines ? `- Bình luận đã có (KHÔNG ĐƯỢC LẶP LẠI):\n${existingLines}` : ''}
 ${
   options.mode === 'mc_reply' && mcFocusText
-    ? `\nSỰ KIỆN VỪA XẢY RA: ${stageName} vừa reply dưới bài đăng này với nội dung THẬT: "${mcFocusText}". BẮT BUỘC sinh ĐỦ ${countWanted} reply mới rôm rả (gồm cả chủ bài đăng/nghệ sĩ liên quan nếu hợp lý lẫn đông đảo cộng đồng mạng X nhảy vào rep) phản ứng TRỰC TIẾP với câu "${mcFocusText}" này! TUYỆT ĐỐI KHÔNG cắt ngắn còn 2–4 reply.`
+    ? `\nSỰ KIỆN VỪA XẢY RA: Tài khoản ${actorName} (${actorHandle})${actorIsClone ? ' [NICK CLONE ẨN DANH, KHÔNG tích xanh]' : ''} vừa reply dưới bài đăng này với nội dung THẬT: "${mcFocusText}". BẮT BUỘC sinh ĐỦ ${countWanted} reply mới rôm rả từ cộng đồng mạng X phản ứng TRỰC TIẾP với câu "${mcFocusText}" này! TUYỆT ĐỐI KHÔNG cắt ngắn còn 2–4 reply.`
     : options.mode === 'reload' && hasMcInteraction
-      ? `\nCHẾ ĐỘ RELOAD BL (BÀI ĐÃ CÓ BÌNH LUẬN CỦA ${stageName}): BẮT BUỘC sinh ĐỦ ${countWanted} reply mới thật rôm rả, ƯU TIÊN CAO NHẤT việc phản hồi TRỰC TIẾP vào bình luận "${mcFocusText}" của ${stageName} (cả người nổi tiếng/chủ bài đăng liên quan lẫn cộng đồng mạng X nhảy vào rep, trêu ghẹo, đẩy thuyền, bàn tán)!`
+      ? `\nCHẾ ĐỘ RELOAD BL: BẮT BUỘC sinh ĐỦ ${countWanted} reply mới thật rôm rả, ƯU TIÊN CAO NHẤT việc phản hồi TRỰC TIẾP vào bình luận "${mcFocusText}" của ${actorName} (${actorHandle})!`
       : `\nHÃY SINH ĐỦ ${countWanted} BÌNH LUẬN (REPLY) MỚI RÔM RẢ TỰ NHIÊN TỪ CỘNG ĐỒNG X DƯỚI BÀI ĐĂNG TRÊN.`
 }
 
 QUY TẮC BẮT BUỘC:
 1. BẮT BUỘC trả về ĐỦ 8 đến 10 phần tử trong mảng "replies" (tuyệt đối không trả ít hơn 8).
-2. BÁM SÁT 100% NỘI DUNG THẬT CỦA BÀI ĐĂNG ("${post.content}")${mcFocusText ? ` VÀ REPLY CỦA ${stageName} ("${mcFocusText}")` : ''}.
+2. BÁM SÁT 100% NỘI DUNG THẬT CỦA BÀI ĐĂNG ("${post.content}")${mcFocusText ? ` VÀ REPLY CỦA ${actorName} ("${mcFocusText}")` : ''}.
 3. NẾU bài đăng hoặc reply ngắn gọn, đùa cợt, buồn ngủ hoặc bâng quơ (ví dụ "zzz", "zz", "alo", "đói quá", "haha"), người dùng X PHẢI phản ứng đúng kiểu thắc mắc, trêu đùa, hỏi thăm hoặc meme theo đúng câu đó! TUYỆT ĐỐI CẤM tự suy diễn ra số liệu Billboard, Spotify, album comeback hay drama không hề có trong bài!
-4. KHÔNG tự nhắc tên "${stageName}" nếu bài đăng này KHÔNG liên quan đến ${stageName} và ${stageName} không bình luận trong bài.
+4. KHÔNG tự nhắc tên "${stageName}" nếu bài đăng/bình luận là nick clone ẩn danh hoặc không liên quan đến ${stageName}.
 5. Ngôn ngữ tự nhiên kiểu người dùng X (ngắn gọn, sắc sảo, hài hước, đa chiều, không văn mẫu).
 
 TRẢ VỀ DUY NHẤT JSON:
@@ -1563,15 +1629,39 @@ export async function generateRedditCommentsWithAi(
   errorMessage?: string;
 }> {
   const stageName = getCleanMcStageName(state);
+  const activeSocial = getActiveSocialIdentity(state);
   const stamp = getStoryClockStamp(state.memory?.storyClock);
   const now = Date.now();
   const context = buildCompactStoryAndArtistContext(state, phone);
   const existingMcComments = (post.comments || []).filter((c) => c.isMc);
-  const mcFocusText = options.latestMcText?.trim() || existingMcComments[0]?.text?.trim() || '';
+  const latestMcComment = existingMcComments[0];
+  const mcFocusText = options.latestMcText?.trim() || latestMcComment?.text?.trim() || '';
   const hasMcInteraction = Boolean(mcFocusText);
+  const actorIsClone = Boolean(
+    options.mode === 'mc_comment'
+      ? activeSocial.isClone
+      : latestMcComment
+        ? latestMcComment.isCloneAccount
+        : post.isMc && post.isCloneAccount,
+  );
+  const actorHandle = actorIsClone
+    ? options.mode === 'mc_comment'
+      ? activeSocial.redditHandle
+      : latestMcComment?.authorHandle || post.authorHandle
+    : activeSocial.redditHandle;
+  const cloneRule = actorIsClone
+    ? buildCloneAwareAiIdentityRule(state, {
+        isClone: true,
+        authorName: actorHandle,
+        authorHandle: actorHandle,
+      })
+    : '';
   const existingMcLines = existingMcComments
     .slice(0, 4)
-    .map((c) => `- ${c.authorHandle} (${stageName}): "${c.text}"`)
+    .map(
+      (c) =>
+        `- ${c.authorHandle}${c.isCloneAccount ? ' [Redditor ẩn danh]' : ` (${stageName})`}: "${c.text}"`,
+    )
     .join('\n');
   const existingLines = (post.comments || [])
     .slice(0, 8)
@@ -1580,25 +1670,25 @@ export async function generateRedditCommentsWithAi(
   const countWanted = '8-10';
 
   const prompt = `${context}
-
+${cloneRule ? `\n${cloneRule}\n` : ''}
 THREAD TRÊN REDDIT (${post.subreddit}):
-- Người đăng: ${post.authorHandle} ${post.isMc ? `(tài khoản của ${stageName})` : ''}
+- Người đăng: ${post.authorHandle} ${post.isMc ? (post.isCloneAccount ? '(tài khoản Redditor ẩn danh bình thường)' : `(tài khoản của ${stageName})`) : ''}
 - Flair: ${post.flair || '[DISCUSSION]'}
 - Tiêu đề THẬT: "${post.title}"
 - Nội dung bài viết THẬT: "${post.body}"
-${existingMcLines ? `- BÌNH LUẬN THẬT CỦA ${stageName} ĐANG CÓ TRONG THREAD:\n${existingMcLines}` : ''}
+${existingMcLines ? `- BÌNH LUẬN ĐANG CÓ TRONG THREAD:\n${existingMcLines}` : ''}
 ${existingLines ? `- Bình luận đã có (KHÔNG LẶP LẠI):\n${existingLines}` : ''}
 ${
   options.mode === 'mc_comment' && mcFocusText
-    ? `\nSỰ KIỆN VỪA XẢY RA: ${stageName} vừa bình luận trong thread câu THẬT: "${mcFocusText}". BẮT BUỘC sinh ĐỦ ${countWanted} bình luận mới rôm rả từ các Redditor (và người trong ngành/chủ thớt nếu hợp lý) phản hồi TRỰC TIẾP đúng nội dung câu "${mcFocusText}"! TUYỆT ĐỐI KHÔNG cắt ngắn còn 2–4 bình luận.`
+    ? `\nSỰ KIỆN VỪA XẢY RA: Tài khoản ${actorHandle}${actorIsClone ? ' [NICK CLONE ẨN DANH]' : ''} vừa bình luận trong thread câu THẬT: "${mcFocusText}". BẮT BUỘC sinh ĐỦ ${countWanted} bình luận mới rôm rả từ các Redditor phản hồi TRỰC TIẾP đúng nội dung câu "${mcFocusText}"! TUYỆT ĐỐI KHÔNG cắt ngắn còn 2–4 bình luận.`
     : options.mode === 'reload' && hasMcInteraction
-      ? `\nCHẾ ĐỘ RELOAD BL (THREAD ĐÃ CÓ BÌNH LUẬN CỦA ${stageName}): BẮT BUỘC sinh ĐỦ ${countWanted} bình luận mới rôm rả, ƯU TIÊN CAO NHẤT việc phản hồi TRỰC TIẾP vào câu "${mcFocusText}" của ${stageName} (cả OP/người nổi tiếng liên quan lẫn cộng đồng Redditor nhảy vào rep, bàn tán, phản biện, đẩy thuyền)!`
+      ? `\nCHẾ ĐỘ RELOAD BL: BẮT BUỘC sinh ĐỦ ${countWanted} bình luận mới rôm rả, ƯU TIÊN CAO NHẤT việc phản hồi TRỰC TIẾP vào câu "${mcFocusText}" của ${actorHandle}!`
       : `\nHÃY SINH ĐỦ ${countWanted} BÌNH LUẬN REDDIT MỚI RÔM RẢ TỰ NHIÊN TRONG ${post.subreddit} DƯỚI THREAD NÀY.`
 }
 
 QUY TẮC BẮT BUỘC:
 1. BẮT BUỘC trả về ĐỦ 8 đến 10 phần tử trong mảng "comments" (tuyệt đối không ít hơn 8).
-2. BÁM SÁT 100% TIÊU ĐỀ ("${post.title}") VÀ NỘI DUNG THẬT ("${post.body}")${mcFocusText ? ` VÀ BÌNH LUẬN CỦA ${stageName} ("${mcFocusText}")` : ''}.
+2. BÁM SÁT 100% TIÊU ĐỀ ("${post.title}") VÀ NỘI DUNG THẬT ("${post.body}")${mcFocusText ? ` VÀ BÌNH LUẬN CỦA ${actorHandle} ("${mcFocusText}")` : ''}.
 3. NẾU tiêu đề/nội dung ngắn gọn, đùa cợt, shitpost hoặc bâng quơ (ví dụ "zzz", "zz", "test", "buồn ngủ"), Redditor PHẢI phản ứng đúng kiểu Reddit (hỏi "OP ngủ gật trên bàn phím à?", trêu đùa hài hước, hỏi mod có xóa bài không...) — TUYỆT ĐỐI CẤM bịa chuyện số liệu Spotify/Billboard hay "phân tích vụ này"!
 4. Đúng văn phong Reddit (${post.subreddit}): có phân tích, hài hước, phản biện nhẹ, đặt tên tài khoản dạng u/username tự nhiên.
 
@@ -1803,15 +1893,39 @@ export async function generateThreadsRepliesWithAi(
   errorMessage?: string;
 }> {
   const stageName = getCleanMcStageName(state);
+  const activeSocial = getActiveSocialIdentity(state);
   const stamp = getStoryClockStamp(state.memory?.storyClock);
   const now = Date.now();
   const context = buildCompactStoryAndArtistContext(state, phone, post.targetName);
-  const existingMcReplies = (post.replies || []).filter((r) => r.tone === 'mc');
-  const mcFocusText = options.latestMcText?.trim() || existingMcReplies[0]?.text?.trim() || '';
+  const existingMcReplies = (post.replies || []).filter((r) => r.tone === 'mc' || r.isMc);
+  const latestMcReply = existingMcReplies[0];
+  const mcFocusText = options.latestMcText?.trim() || latestMcReply?.text?.trim() || '';
   const hasMcInteraction = Boolean(mcFocusText);
+  const actorIsClone = Boolean(
+    options.mode === 'mc_reply'
+      ? activeSocial.isClone
+      : latestMcReply
+        ? latestMcReply.isCloneAccount
+        : Boolean(post.isCloneAccount),
+  );
+  const actorTag = actorIsClone
+    ? options.mode === 'mc_reply'
+      ? activeSocial.handle
+      : latestMcReply?.authorTag || post.authorTag
+    : activeSocial.officialHandle;
+  const cloneRule = actorIsClone
+    ? buildCloneAwareAiIdentityRule(state, {
+        isClone: true,
+        authorName: actorTag,
+        authorHandle: actorTag,
+      })
+    : '';
   const existingMcLines = existingMcReplies
     .slice(0, 4)
-    .map((r) => `- ${r.authorTag} (${stageName}): "${r.text}"`)
+    .map(
+      (r) =>
+        `- ${r.authorTag}${r.isCloneAccount ? ' [Netizen ẩn danh]' : ` (${stageName})`}: "${r.text}"`,
+    )
     .join('\n');
   const existingLines = (post.replies || [])
     .slice(0, 8)
@@ -1820,25 +1934,25 @@ export async function generateThreadsRepliesWithAi(
   const countWanted = '8-10';
 
   const prompt = `${context}
-
+${cloneRule ? `\n${cloneRule}\n` : ''}
 BÀI ĐĂNG TRÊN THREADS:
-- Tác giả: ${post.authorTag} ${post.authorBadge ? `(${post.authorBadge})` : ''}
+- Tác giả: ${post.authorTag} ${post.isCloneAccount ? '(tài khoản cư dân mạng bình thường không tích xanh)' : post.authorBadge ? `(${post.authorBadge})` : ''}
 - Chủ đề / Nhân vật liên quan: ${post.targetName || 'Showbiz'}
 - Nội dung bài đăng THẬT: "${post.content}"
 ${post.photoHint ? `- Ảnh đính kèm: ${post.photoHint}` : ''}
-${existingMcLines ? `- BÌNH LUẬN THẬT CỦA ${stageName} ĐANG CÓ DƯỚI BÀI:\n${existingMcLines}` : ''}
+${existingMcLines ? `- BÌNH LUẬN ĐANG CÓ DƯỚI BÀI:\n${existingMcLines}` : ''}
 ${existingLines ? `- Bình luận đã có (KHÔNG LẶP LẠI):\n${existingLines}` : ''}
 ${
   options.mode === 'mc_reply' && mcFocusText
-    ? `\nSỰ KIỆN VỪA XẢY RA: ${stageName} chính chủ vừa bình luận dưới bài Threads này câu THẬT: "${mcFocusText}". BẮT BUỘC sinh ĐỦ ${countWanted} bình luận mới rôm rả từ cộng đồng Threads (gồm cả nghệ sĩ/chủ bài viết liên quan lẫn đông đảo netizen nhảy vào rep) phản ứng TRỰC TIẾP đúng câu "${mcFocusText}" (tự nhiên, KHÔNG viết câu rập khuôn "TRỜI ƠI CHÍNH CHỦ CHỤP MÀN HÌNH LẸ", TUYỆT ĐỐI KHÔNG cắt ngắn còn 2–4)!`
+    ? `\nSỰ KIỆN VỪA XẢY RA: Tài khoản ${actorTag}${actorIsClone ? ' [NICK CLONE ẨN DANH, KHÔNG tích xanh]' : ` (${stageName} chính chủ)`} vừa bình luận dưới bài Threads này câu THẬT: "${mcFocusText}". BẮT BUỘC sinh ĐỦ ${countWanted} bình luận mới rôm rả từ cộng đồng Threads phản ứng TRỰC TIẾP đúng câu "${mcFocusText}" (tự nhiên, KHÔNG viết câu rập khuôn "TRỜI ƠI CHÍNH CHỦ CHỤP MÀN HÌNH LẸ", TUYỆT ĐỐI KHÔNG cắt ngắn còn 2–4)!`
     : options.mode === 'reload' && hasMcInteraction
-      ? `\nCHẾ ĐỘ RELOAD BL (BÀI ĐÃ CÓ BÌNH LUẬN CỦA ${stageName}): BẮT BUỘC sinh ĐỦ ${countWanted} bình luận mới thật rôm rả, ƯU TIÊN CAO NHẤT việc phản hồi TRỰC TIẾP vào câu "${mcFocusText}" của ${stageName} (gồm cả người nổi tiếng/chủ bài đăng liên quan lẫn cộng đồng Threads nhảy vào rep, đẩy thuyền, cà khịa, tung hứng)!`
+      ? `\nCHẾ ĐỘ RELOAD BL: BẮT BUỘC sinh ĐỦ ${countWanted} bình luận mới thật rôm rả, ƯU TIÊN CAO NHẤT việc phản hồi TRỰC TIẾP vào câu "${mcFocusText}" của ${actorTag}!`
       : `\nHÃY SINH ĐỦ ${countWanted} BÌNH LUẬN MỚI RÔM RẢ TỰ NHIÊN TỪ CỘNG ĐỒNG THREADS DƯỚI BÀI ĐĂNG NÀY.`
 }
 
 QUY TẮC BẮT BUỘC:
 1. BẮT BUỘC trả về ĐỦ 8 đến 10 phần tử trong mảng "replies" (tuyệt đối không ít hơn 8).
-2. BÁM SÁT 100% NỘI DUNG THẬT CỦA BÀI ĐĂNG ("${post.content}")${mcFocusText ? ` VÀ BÌNH LUẬN CỦA ${stageName} ("${mcFocusText}")` : ''}.
+2. BÁM SÁT 100% NỘI DUNG THẬT CỦA BÀI ĐĂNG ("${post.content}")${mcFocusText ? ` VÀ BÌNH LUẬN CỦA ${actorTag} ("${mcFocusText}")` : ''}.
 3. NẾU người đăng viết ngắn, đùa, buồn ngủ hoặc bâng quơ (ví dụ "zzz", "zz", "chán quá"), netizen Threads PHẢI phản ứng trêu đùa/hỏi thăm đúng nội dung đó — TUYỆT ĐỐI CẤM bịa số liệu BXH, thông báo comeback hay drama không hề tồn tại!
 4. Đặt tag ngắn gọn dạng @tag (VD @cu_dem, @pop_tea, @nguoi_qua_duong...).
 
@@ -1929,16 +2043,43 @@ export async function generateNewsArticleCommentsWithAi(
   errorMessage?: string;
 }> {
   const stageName = getCleanMcStageName(state);
+  const activeSocial = getActiveSocialIdentity(state);
   const stamp = getStoryClockStamp(state.memory?.storyClock);
   const now = Date.now();
   const focusArtist = (article.relatedCharacters || [])[0];
   const context = buildCompactStoryAndArtistContext(state, phone, focusArtist);
   const existingMcComments = (article.comments || []).filter((c) => c.isMc);
-  const mcFocusText = options.latestMcText?.trim() || existingMcComments[0]?.text?.trim() || '';
+  const latestMcComment = existingMcComments[0];
+  const mcFocusText = options.latestMcText?.trim() || latestMcComment?.text?.trim() || '';
   const hasMcInteraction = Boolean(mcFocusText);
+  const actorIsClone = Boolean(
+    options.mode === 'mc_comment'
+      ? activeSocial.isClone
+      : latestMcComment?.isCloneAccount,
+  );
+  const actorName = actorIsClone
+    ? options.mode === 'mc_comment'
+      ? activeSocial.displayName
+      : latestMcComment?.authorName || 'Độc giả'
+    : stageName;
+  const actorHandle = actorIsClone
+    ? options.mode === 'mc_comment'
+      ? activeSocial.handle
+      : latestMcComment?.authorHandle || '@docgia'
+    : activeSocial.officialHandle;
+  const cloneRule = actorIsClone
+    ? buildCloneAwareAiIdentityRule(state, {
+        isClone: true,
+        authorName: actorName,
+        authorHandle: actorHandle,
+      })
+    : '';
   const existingMcLines = existingMcComments
     .slice(0, 4)
-    .map((c) => `- ${c.authorName} (${stageName}): "${c.text}"`)
+    .map(
+      (c) =>
+        `- ${c.authorName}${c.isCloneAccount ? ' [Độc giả ẩn danh]' : ` (${stageName})`}: "${c.text}"`,
+    )
     .join('\n');
   const existingLines = (article.comments || [])
     .slice(0, 6)
@@ -1947,19 +2088,19 @@ export async function generateNewsArticleCommentsWithAi(
 
   const countWanted = '8-10';
   const prompt = `${context}
-
+${cloneRule ? `\n${cloneRule}\n` : ''}
 BÀI BÁO TIN TỨC SHOWBIZ:
 - Tòa soạn: ${article.sourceOutlet || 'Showbiz News'} · Chuyên mục: ${article.category}
 - Tiêu đề: "${article.headline}"
 - Tóm tắt: "${article.subheadline || ''}"
 - Đoạn đầu: "${(article.bodyParagraphs || [])[0]?.slice(0, 260) || ''}"
-${existingMcLines ? `- BÌNH LUẬN THẬT CỦA ${stageName} ĐANG CÓ DƯỚI BÀI BÁO:\n${existingMcLines}` : ''}
+${existingMcLines ? `- BÌNH LUẬN ĐANG CÓ DƯỚI BÀI BÁO:\n${existingMcLines}` : ''}
 ${existingLines ? `- Bình luận độc giả đã có (KHÔNG LẶP LẠI):\n${existingLines}` : ''}
 ${
   options.mode === 'mc_comment' && mcFocusText
-    ? `\nSỰ KIỆN: ${stageName} vừa để lại bình luận THẬT dưới bài báo này: "${mcFocusText}". BẮT BUỘC tạo ĐỦ ${countWanted} bình luận phản hồi rôm rả từ độc giả/phóng viên/fan và nghệ sĩ/người nổi tiếng liên quan (nếu hợp) bám sát CHÍNH XÁC câu "${mcFocusText}" (kể cả câu ngắn/đùa như "zzz", "zz", tuyệt đối không dùng văn mẫu cứng và KHÔNG cắt ngắn còn 2–4 bình luận).`
+    ? `\nSỰ KIỆN: Tài khoản ${actorName} (${actorHandle})${actorIsClone ? ' [NICK CLONE ẨN DANH — độc giả bình thường]' : ''} vừa để lại bình luận THẬT dưới bài báo này: "${mcFocusText}". BẮT BUỘC tạo ĐỦ ${countWanted} bình luận phản hồi rôm rả từ độc giả/phóng viên/fan bám sát CHÍNH XÁC câu "${mcFocusText}" (kể cả câu ngắn/đùa như "zzz", "zz", tuyệt đối không dùng văn mẫu cứng và KHÔNG cắt ngắn còn 2–4 bình luận).`
     : options.mode === 'reload' && hasMcInteraction
-      ? `\nCHẾ ĐỘ RELOAD BL (BÀI BÁO ĐÃ CÓ BÌNH LUẬN CỦA ${stageName}): BẮT BUỘC tạo ĐỦ ${countWanted} bình luận mới rôm rả, ƯU TIÊN CAO NHẤT việc phản hồi TRỰC TIẾP vào câu "${mcFocusText}" của ${stageName} (cả người nổi tiếng liên quan/nhà báo lẫn cộng đồng mạng nhảy vào rep, bàn tán, trêu chọc, đẩy thuyền)!`
+      ? `\nCHẾ ĐỘ RELOAD BL: BẮT BUỘC tạo ĐỦ ${countWanted} bình luận mới rôm rả, ƯU TIÊN CAO NHẤT việc phản hồi TRỰC TIẾP vào câu "${mcFocusText}" của ${actorName}!`
       : `\nHÃY TẠO ĐỦ ${countWanted} BÌNH LUẬN ĐỘC GIẢ MỚI HOÀN TOÀN RÔM RẢ dưới bài báo này, đa sắc thái (khen, phản biện, soi hậu trường, hóng tin), bám sát đúng tiêu đề và nội dung bài báo.`
 }
 
@@ -3065,4 +3206,80 @@ QUY TẮC CHUNG:
         : 'Model trả về JSON trống, không có bài viết mới nào để đồng bộ.',
   };
 }
+
+/**
+ * AI tự chia danh sách bài & lyric gộp (Batch Track Parser) cho EP / Mixtape / Album.
+ * Hữu ích khi người chơi dán một đoạn văn dài không đúng định dạng Track 1 / 1.
+ */
+export async function splitBatchEpTracksWithAi(
+  state: ArkState,
+  rawText: string,
+): Promise<{
+  ok: boolean;
+  tracks: Array<{ title: string; featuredArtist: string; lyrics: string }>;
+  errorMessage?: string;
+}> {
+  const cleanText = String(rawText || '').trim().slice(0, 18000);
+  if (!cleanText) {
+    return { ok: false, tracks: [], errorMessage: 'Vui lòng dán nội dung track & lyric trước.' };
+  }
+  const prompt = `Bạn là trợ lý biên tập EP/Album âm nhạc. Người dùng vừa dán gộp toàn bộ danh sách bài hát và lời bài hát (lyric) vào một khối văn bản duy nhất dưới đây.
+
+HÃY PHÂN TÁCH CHÍNH XÁC THÀNH TỪNG BÀI HÁT RIÊNG BIỆT:
+- Giữ nguyên 100% nguyên văn lời bài hát (lyric) của từng bài (bao gồm các dòng [Verse], [Chorus], [Hook], [Bridge], [Intro], [Outro]...; KHÔNG được tách các thẻ [Verse]/[Chorus] thành bài riêng).
+- Nếu tiêu đề bài có nghệ sĩ góp giọng dạng (ft. X) / (feat. X), tách tên nghệ sĩ đó vào "featuredArtist" và giữ tên bài sạch trong "title".
+- Nếu văn bản không có lyric cho một số bài mà chỉ có tên bài, để "lyrics": "".
+
+VĂN BẢN NGƯỜI DÙNG DÁN:
+"""
+${cleanText}
+"""
+
+TRẢ VỀ DUY NHẤT JSON HỢP LỆ:
+{
+  "tracks": [
+    {
+      "title": "Tên bài hát",
+      "featuredArtist": "",
+      "lyrics": "Nguyên văn toàn bộ lyric của bài này"
+    }
+  ]
+}`;
+
+  const res = await callShowbizPhoneAiWithMainFallback(state, prompt, {
+    maxTokens: 4000,
+    temperature: 0.2,
+    logPrefix: '[BatchTrack-AI]',
+  });
+
+  if (!res.ok || !res.parsedJson || typeof res.parsedJson !== 'object') {
+    return { ok: false, tracks: [], errorMessage: res.errorMessage };
+  }
+
+  const data = res.parsedJson as Record<string, unknown>;
+  const rawTracks = Array.isArray(data.tracks) ? data.tracks : [];
+  const tracks = rawTracks
+    .slice(0, 30)
+    .map((item, idx) => {
+      if (!item || typeof item !== 'object') return null;
+      const o = item as Record<string, unknown>;
+      const title =
+        typeof o.title === 'string' && o.title.trim()
+          ? o.title.trim().slice(0, 88)
+          : `Track ${idx + 1}`;
+      const featuredArtist =
+        typeof o.featuredArtist === 'string' ? o.featuredArtist.trim().slice(0, 64) : '';
+      const lyrics =
+        typeof o.lyrics === 'string' ? o.lyrics.trim().slice(0, 4200) : '';
+      return { title, featuredArtist, lyrics };
+    })
+    .filter((x): x is { title: string; featuredArtist: string; lyrics: string } => Boolean(x));
+
+  return {
+    ok: tracks.length > 0,
+    tracks,
+    ...(tracks.length === 0 ? { errorMessage: 'AI không tách được bài hát nào từ đoạn văn bản trên.' } : {}),
+  };
+}
+
 

@@ -2,6 +2,7 @@ import type {
   ArkState,
   ShowbizAssistantUndoSnapshot,
   ShowbizBankTransaction,
+  ShowbizCelebrityDramaType,
   ShowbizCelebrityRelationshipRecord,
   ShowbizCelebrityRelationshipStatus,
   ShowbizCreatorStats,
@@ -27,7 +28,9 @@ import {
   formatUsd,
   refreshShowbizChartsAndMarket,
   syncBillboardDailyByStoryCycle,
+  syncVentureSoldOutFromStory,
 } from './showbizEconomy';
+import { syncCelebrityFollowersWithWorld } from './showbizCelebrityFollowers';
 import {
   formatCompactMediaCount,
   mergePreservedMcCommentsIntoTrendingVideos,
@@ -35,13 +38,20 @@ import {
   syncYoutubeSubLeaderboard,
 } from './showbizMediaEngine';
 import {
+  getActiveSocialIdentity,
   getShowbizMcProfile,
   isOrganizationOrCompanyName,
 } from './showbizPhone';
+import { GLOBAL_CELEBRITY_RELATIONSHIP_CATALOG } from './showbizCelebrityCatalog';
 import {
+  formatCanonicalArtistDisplayName,
+  isAllCapsArtistDisplayName,
   isGenericProseFragmentJunkName,
   isHardBlacklistedJunkCharacterName,
+  isMusicGroupOrCollectiveChannelName,
   isShowbizStrictNonRealPersonName,
+  isStrictAutoCelebrityDatingRumorText,
+  normalizeCelebrityEntityKey,
 } from './characterUtils';
 import {
   buildRegionSpotifyCharts,
@@ -719,6 +729,12 @@ export function syncShowbizEcosystemFull(
     if (dailyCycleRes.updated) {
       workingEconomy = dailyCycleRes.economy;
     }
+  }
+
+  // Đồng bộ tức thì 2 chiều khi chính văn xác nhận mẫu sản phẩm hoặc cả BST đã SOLD OUT / cháy hàng
+  const soldOutFullRes = syncVentureSoldOutFromStory(state, workingEconomy);
+  if (soldOutFullRes.soldOutEvents.length > 0) {
+    workingEconomy = soldOutFullRes.nextEconomy;
   }
 
   const existingReleases = Array.isArray(phone.musicReleases) ? phone.musicReleases : [];
@@ -1651,6 +1667,8 @@ export function syncShowbizEcosystemFull(
     };
   }
 
+  nextPhone = syncCelebrityFollowersWithWorld(state, nextPhone);
+
   const dailySnap = evaluateDailySystemUpdateSnapshot(state, nextPhone);
   nextPhone = {
     ...nextPhone,
@@ -2004,6 +2022,13 @@ export function syncShowbizPhoneWithStoryClockAndState(
         syncedEconomy = ventRes.nextEconomy;
         economyTouched = true;
       }
+    }
+
+    // Đồng bộ tức thì 2 chiều khi lượt truyện hiện tại xác nhận BST / sản phẩm đã SOLD OUT / cháy hàng
+    const soldOutClockRes = syncVentureSoldOutFromStory(state, syncedEconomy);
+    if (soldOutClockRes.soldOutEvents.length > 0) {
+      syncedEconomy = soldOutClockRes.nextEconomy;
+      economyTouched = true;
     }
   }
 
@@ -2372,6 +2397,9 @@ export function syncShowbizPhoneWithStoryClockAndState(
       redditLastUpdatedDayKey: curStamp.dayKey,
     };
   }
+
+  // Cập nhật danh sách Idol K-Pop & Người nổi tiếng theo dõi Main theo danh tiếng/thành tích thực tế
+  nextPhone = syncCelebrityFollowersWithWorld(state, nextPhone);
 
   // Ghi nhận nhật ký Kiểm tra cập nhật hàng ngày cho mốc ngày hiện tại
   const dailyUpdateSnap = evaluateDailySystemUpdateSnapshot(state, nextPhone);
@@ -2887,601 +2915,21 @@ export function getCelebrityRelationshipStatusMeta(
   }
 }
 
-interface SeedCelebrityRelationshipTemplate {
-  artistName: string;
-  artistHandle: string;
-  artistRole: string;
-  partnerName?: string;
-  partnerRole?: string;
-  status: ShowbizCelebrityRelationshipStatus;
-  statusLabel: string;
-  headline: string;
-  detail: string;
-  regions: Array<ShowbizRegionId | 'all'>;
+function doesCatalogRegionMatchShowbizRegion(
+  marketRegion: string,
+  region: ShowbizRegionId,
+): boolean {
+  const r = String(region);
+  if (r === 'kpop_korea') return marketRegion === 'K-Pop / Korea';
+  if (r === 'vpop_vietnam') return marketRegion === 'V-Pop / Vietnam';
+  if (r === 'cpop_china') return marketRegion === 'C-Pop / China';
+  if (r === 'jpop_japan') return marketRegion === 'J-Pop / Japan';
+  if (r === 'uk_europe') return marketRegion === 'UK / Europe';
+  if (r === 'us_west_global' || r === 'us_east_global') {
+    return marketRegion === 'US / Hollywood';
+  }
+  return true;
 }
-
-const SEED_CELEBRITY_RELATIONSHIPS: SeedCelebrityRelationshipTemplate[] = [
-  {
-    artistName: 'Taylor Swift',
-    artistHandle: '@taylorswift',
-    artistRole: 'Siêu sao Pop toàn cầu',
-    partnerName: 'Travis Kelce',
-    partnerRole: 'Ngôi sao NFL',
-    status: 'public_dating',
-    statusLabel: 'Đang hẹn hò công khai',
-    headline: 'Taylor Swift & Travis Kelce sánh đôi sau hậu trường đêm diễn',
-    detail:
-      'Cả hai tiếp tục xuất hiện công khai đầy tình cảm sau lịch trình dày đặc, được người hâm mộ và truyền thông quốc tế gọi là cặp đôi quyền lực bậc nhất showbiz.',
-    regions: ['us_west_global', 'global_international', 'uk_europe', 'all'],
-  },
-  {
-    artistName: 'Beyoncé',
-    artistHandle: '@beyonce',
-    artistRole: 'Biểu tượng Pop / R&B',
-    partnerName: 'Jay-Z',
-    partnerRole: 'Rapper & Tỷ phú âm nhạc',
-    status: 'married_engaged',
-    statusLabel: 'Đã kết hôn / Vợ chồng',
-    headline: 'Vợ chồng Beyoncé & Jay-Z giữ vững đế chế hôn nhân bền chặt',
-    detail:
-      'Cặp vợ chồng quyền lực vừa cùng xuất hiện tại buổi tiệc riêng của giới sản xuất âm nhạc và dành lời ủng hộ cho các dự án album mới.',
-    regions: ['us_west_global', 'global_international', 'uk_europe', 'all'],
-  },
-  {
-    artistName: 'Justin Bieber',
-    artistHandle: '@justinbieber',
-    artistRole: 'Siêu sao Pop / R&B',
-    partnerName: 'Hailey Bieber',
-    partnerRole: 'Người mẫu & Doanh nhân Rhode',
-    status: 'married_engaged',
-    statusLabel: 'Đã kết hôn / Vợ chồng',
-    headline: 'Justin & Hailey Bieber chia sẻ khoảnh khắc đời thường gia đình nhỏ',
-    detail:
-      'Bất chấp những đồn đoán từ paparazzi, vợ chồng nhà Bieber vẫn thường xuyên đi ăn tối riêng tư tại Los Angeles và đăng ảnh kỷ niệm hạnh phúc.',
-    regions: ['us_west_global', 'global_international', 'all'],
-  },
-  {
-    artistName: 'Rihanna',
-    artistHandle: '@badgalriri',
-    artistRole: 'Ca sĩ & Biểu tượng thời trang',
-    partnerName: 'A$AP Rocky',
-    partnerRole: 'Rapper & Biểu tượng Streetwear',
-    status: 'public_dating',
-    statusLabel: 'Đang hẹn hò công khai · Gia đình nhỏ',
-    headline: 'Rihanna & A$AP Rocky gây sốt thảm đỏ với gu thời trang đôi',
-    detail:
-      'Cặp đôi tiếp tục chứng minh độ ăn ý cả trong đời sống gia đình lẫn các chiến dịch thời trang cao cấp tại Paris và New York.',
-    regions: ['us_west_global', 'global_international', 'uk_europe', 'all'],
-  },
-  {
-    artistName: 'Zendaya',
-    artistHandle: '@zendaya',
-    artistRole: 'Diễn viên & Biểu tượng thời trang',
-    partnerName: 'Tom Holland',
-    partnerRole: 'Diễn viên Hollywood',
-    status: 'married_engaged',
-    statusLabel: 'Đã đính hôn / Công khai gắn bó',
-    headline: 'Zendaya & Tom Holland được khen hết lời vì cách yêu kín đáo mà bền vững',
-    detail:
-      'Dù hạn chế chia sẻ đời tư trên mạng xã hội, cặp đôi vẫn luôn đồng hành ủng hộ nhau tại các buổi công chiếu phim và sự kiện lớn.',
-    regions: ['us_west_global', 'uk_europe', 'global_international'],
-  },
-  {
-    artistName: 'Sabrina Carpenter',
-    artistHandle: '@sabrinacarpenter',
-    artistRole: 'Ca sĩ Pop Top Billboard',
-    partnerName: 'Một đạo diễn / diễn viên trẻ Hollywood',
-    status: 'rumored_dating',
-    statusLabel: 'Tin đồn hẹn hò / Lộ hint',
-    headline: 'Netizen soi hàng loạt hint Sabrina Carpenter đi ăn tối muộn tại Tây Hollywood',
-    detail:
-      'Ống kính paparazzi bắt gặp hai nhân vật rời cùng một nhà hàng cách nhau 10 phút; phía đại diện chưa lên tiếng xác nhận khiến cộng đồng MXH bàn tán sôi nổi.',
-    regions: ['us_west_global', 'global_international', 'uk_europe'],
-  },
-  {
-    artistName: 'The Weeknd',
-    artistHandle: '@theweeknd',
-    artistRole: 'Siêu sao R&B / Pop',
-    status: 'single_private',
-    statusLabel: 'Độc thân / Giữ kín đời tư',
-    headline: 'The Weeknd tập trung toàn lực cho dự án âm nhạc, giữ kín chuyện tình cảm',
-    detail:
-      'Nam ca sĩ gần như không xuất hiện tin đồn hẹn hò mới trong thời gian qua, dồn lịch trình cho phòng thu và chuỗi sân khấu lớn.',
-    regions: ['us_west_global', 'global_international', 'uk_europe'],
-  },
-  {
-    artistName: 'IU',
-    artistHandle: '@dlwlrma',
-    artistRole: 'Nữ hoàng nhạc số K-Pop & Diễn viên',
-    partnerName: 'Lee Jong-suk',
-    partnerRole: 'Diễn viên hạng A Hàn Quốc',
-    status: 'public_dating',
-    statusLabel: 'Đang hẹn hò công khai',
-    headline: 'IU & Lee Jong-suk vẫn âm thầm ủng hộ lịch trình concert và phim ảnh của nhau',
-    detail:
-      'Cặp đôi nổi tiếng xứ Hàn giữ phong cách yêu tinh tế, ít phô trương nhưng luôn nhận được lời chúc phúc nồng nhiệt từ người hâm mộ.',
-    regions: ['kpop_korea', 'global_international', 'all'],
-  },
-  {
-    artistName: 'Taeyang',
-    artistHandle: '@__youngbae__',
-    artistRole: 'Nghệ sĩ K-Pop / Vocalist huyền thoại',
-    partnerName: 'Min Hyo-rin',
-    partnerRole: 'Diễn viên Hàn Quốc',
-    status: 'married_engaged',
-    statusLabel: 'Đã kết hôn / Vợ chồng',
-    headline: 'Vợ chồng Taeyang & Min Hyo-rin được nhắc tên là hình mẫu hôn nhân K-Pop',
-    detail:
-      'Nam ca sĩ thường xuyên nhắc đến vợ và gia đình với sự trân trọng trong các buổi phỏng vấn âm nhạc gần đây.',
-    regions: ['kpop_korea', 'global_international'],
-  },
-  {
-    artistName: 'Jennie',
-    artistHandle: '@jennierubyjane',
-    artistRole: 'Nghệ sĩ Solo & Biểu tượng thời trang',
-    partnerName: 'Một nghệ sĩ / nhà sản xuất quốc tế',
-    status: 'rumored_dating',
-    statusLabel: 'Tin đồn hẹn hò / Giữ kín đời tư',
-    headline: 'MXH K-Pop rộ suy đoán sau loạt ảnh check-in trùng địa điểm tại Seoul & Paris',
-    detail:
-      'Cộng đồng mạng soi ra phụ kiện tương đồng và góc chụp giống nhau; phía công ty giữ nguyên lập trường tôn trọng đời sống riêng tư của nghệ sĩ.',
-    regions: ['kpop_korea', 'global_international', 'us_west_global', 'all'],
-  },
-  {
-    artistName: 'G-Dragon',
-    artistHandle: '@xxxibgdrgn',
-    artistRole: 'Biểu tượng K-Pop & Thời trang',
-    status: 'rumored_dating',
-    statusLabel: 'Tin đồn / Bắt gặp cùng hội bạn VIP',
-    headline: 'G-Dragon gây chú ý khi xuất hiện tại tiệc kín nghệ thuật cùng gương mặt lạ',
-    detail:
-      'Chỉ một khoảnh khắc mờ hậu trường cũng đủ khiến từ khóa đời tư của nam nghệ sĩ leo thẳng top tìm kiếm Hàn Quốc trong vài giờ.',
-    regions: ['kpop_korea', 'global_international'],
-  },
-  {
-    artistName: 'Karina',
-    artistHandle: '@katarinabluu',
-    artistRole: 'Idol Gen 4 hàng đầu',
-    status: 'single_private',
-    statusLabel: 'Độc thân / Tập trung sự nghiệp',
-    headline: 'Karina kín lịch comeback & quảng cáo, khẳng định ưu tiên âm nhạc',
-    detail:
-      'Nữ idol nhận được nhiều thiện cảm nhờ thái độ làm việc chuyên nghiệp và giữ khoảng cách an toàn trước mọi tin đồn bên lề.',
-    regions: ['kpop_korea'],
-  },
-  {
-    artistName: 'Kim Kardashian',
-    artistHandle: '@kimkardashian',
-    artistRole: 'Tỷ phú SKIMS & Biểu tượng truyền thông LA',
-    partnerName: 'Một doanh nhân công nghệ / ngôi sao thể thao bí ẩn',
-    partnerRole: 'Giới thượng lưu Beverly Hills',
-    status: 'rumored_dating',
-    statusLabel: 'Tin đồn hẹn hò / Bữa tối kín LA',
-    headline: 'Kim Kardashian bị bắt gặp rời nhà hàng riêng tại Beverly Hills lúc nửa đêm',
-    detail:
-      'Ống kính TMZ ghi lại đoàn xe hộ tống của Kim Kardashian rời tiệc tối kín cùng nhân vật lạ mặt; truyền thông Mỹ lập tức dậy sóng đồn đoán về mối quan hệ mới hậu ly hôn.',
-    regions: ['us_west_global', 'global_international', 'uk_europe', 'all'],
-  },
-  {
-    artistName: 'Kylie Jenner',
-    artistHandle: '@kyliejenner',
-    artistRole: 'Founder Kylie Cosmetics & Biểu tượng MXH',
-    partnerName: 'Timothée Chalamet',
-    partnerRole: 'Nam diễn viên Hollywood hạng A',
-    status: 'public_dating',
-    statusLabel: 'Đang hẹn hò công khai',
-    headline: 'Kylie Jenner & Timothée Chalamet gây bão khi ngồi sát nhau tại sự kiện lớn',
-    detail:
-      'Dù giữ kín chi tiết trên trang cá nhân, những khung hình thân mật tại lễ trao giải và các chuyến bay riêng bằng chuyên cơ giữa LA và Paris vẫn khiến MXH toàn cầu bàn tán không ngớt.',
-    regions: ['us_west_global', 'global_international', 'uk_europe', 'all'],
-  },
-  {
-    artistName: 'Kendall Jenner',
-    artistHandle: '@kendalljenner',
-    artistRole: 'Siêu mẫu Quốc tế & Founder 818 Tequila',
-    partnerName: 'Bad Bunny',
-    partnerRole: 'Siêu sao Latin Trap toàn cầu',
-    status: 'rumored_dating',
-    statusLabel: 'Tin đồn tái hợp / Xuất hiện cùng nhau',
-    headline: 'Kendall Jenner & Bad Bunny lại lọt ống kính paparazzi sau tiệc đêm tại Malibu',
-    detail:
-      'Mối quan hệ "lúc gần lúc xa" của siêu mẫu nhà Jenner và nam ca sĩ hàng đầu Latin tiếp tục trở thành tâm điểm soi hint tại các khu nghỉ dưỡng Malibu và Aspen.',
-    regions: ['us_west_global', 'global_international', 'uk_europe', 'all'],
-  },
-  {
-    artistName: 'Drake',
-    artistHandle: '@champagnepapi',
-    artistRole: 'Siêu sao Rap / Hip-Hop · OVO',
-    status: 'single_private',
-    statusLabel: 'Độc thân / Dày đặc tin đồn tình ái',
-    headline: 'Drake phủ nhận mọi ràng buộc tình cảm, khoe tiệc đêm kín tại dinh thự Beverly Hills',
-    detail:
-      'Nam rapper liên tục bị gắn tên với nhiều người mẫu trẻ trên MXH nhưng vẫn khẳng định đang tận hưởng cuộc sống độc thân và tập trung cho album mới.',
-    regions: ['us_west_global', 'global_international', 'all'],
-  },
-  {
-    artistName: 'Travis Scott',
-    artistHandle: '@travisscott',
-    artistRole: 'Rapper & Biểu tượng Sneaker · Cactus Jack',
-    status: 'single_private',
-    statusLabel: 'Độc thân / Dồn sức cho Tour & Sneaker',
-    headline: 'Travis Scott giữ im lặng chuyện tình cảm, liên tục nhá hàng collab giày mới',
-    detail:
-      'Sau nhiều năm là tâm điểm báo chí cùng nhà Jenner, nam rapper hiện tập trung hoàn toàn vào chuỗi sân khấu stadium tour và các đợt drop sneaker giới hạn.',
-    regions: ['us_west_global', 'global_international', 'all'],
-  },
-  {
-    artistName: 'Ariana Grande',
-    artistHandle: '@arianagrande',
-    artistRole: 'Diva Pop / R&B & Diễn viên điện ảnh',
-    partnerName: 'Ethan Slater',
-    partnerRole: 'Diễn viên nhạc kịch Broadway',
-    status: 'public_dating',
-    statusLabel: 'Đang hẹn hò công khai',
-    headline: 'Ariana Grande xuất hiện rạng rỡ bên nửa kia sau chuỗi sự kiện quảng bá phim',
-    detail:
-      'Bất chấp những luồng ý kiến trái chiều ban đầu từ netizen, nữ ca sĩ vẫn giữ thái độ bình thản và tập trung tối đa cho các dự án điện ảnh lẫn âm nhạc.',
-    regions: ['us_west_global', 'global_international', 'uk_europe', 'all'],
-  },
-  {
-    artistName: 'Selena Gomez',
-    artistHandle: '@selenagomez',
-    artistRole: 'Ca sĩ, Diễn viên & Tỷ phú Rare Beauty',
-    partnerName: 'Benny Blanco',
-    partnerRole: 'Siêu Producer & Nhạc sĩ Hollywood',
-    status: 'married_engaged',
-    statusLabel: 'Đã đính hôn / Công khai hạnh phúc',
-    headline: 'Selena Gomez & Benny Blanco gây sốt với loạt khoảnh khắc đời thường ngọt ngào',
-    detail:
-      'Nữ nghệ sĩ thường xuyên chia sẻ ảnh đeo nhẫn và vào bếp cùng hôn phu, nhận được hàng triệu lượt thả tim chúc phúc từ cộng đồng mạng toàn cầu.',
-    regions: ['us_west_global', 'global_international', 'all'],
-  },
-  {
-    artistName: 'Dua Lipa',
-    artistHandle: '@dualipa',
-    artistRole: 'Ngôi sao Pop Anh Quốc',
-    partnerName: 'Callum Turner',
-    partnerRole: 'Nam diễn viên Anh Quốc',
-    status: 'married_engaged',
-    statusLabel: 'Đã đính hôn / Công khai gắn bó',
-    headline: 'Dua Lipa & Callum Turner được bắt gặp tay trong tay dạo phố Paris đầy lãng mạn',
-    detail:
-      'Cặp đôi Anh Quốc ghi điểm tuyệt đối nhờ phong cách ăn mặc ăn ý và sự đồng hành kín đáo nhưng cực kỳ ngọt ngào giữa các chuyến lưu diễn châu Âu.',
-    regions: ['uk_europe', 'us_west_global', 'global_international', 'all'],
-  },
-  {
-    artistName: 'Olivia Rodrigo',
-    artistHandle: '@oliviarodrigo',
-    artistRole: 'Ca sĩ Pop-Rock Gen Z',
-    partnerName: 'Louis Partridge',
-    partnerRole: 'Nam diễn viên trẻ Anh Quốc',
-    status: 'public_dating',
-    statusLabel: 'Đang hẹn hò công khai',
-    headline: 'Olivia Rodrigo & Louis Partridge ngọt ngào trên thảm đỏ liên hoan phim quốc tế',
-    detail:
-      'Cặp đôi Gen Z nhận về cơn mưa lời khen vì năng lượng tươi trẻ, luôn có mặt ở hàng ghế đầu cổ vũ sự nghiệp của đối phương.',
-    regions: ['us_west_global', 'uk_europe', 'global_international', 'all'],
-  },
-  {
-    artistName: 'Billie Eilish',
-    artistHandle: '@billieeilish',
-    artistRole: 'Ca sĩ đoạt Grammy & Oscar',
-    status: 'single_private',
-    statusLabel: 'Độc thân / Giữ kín đời tư tuyệt đối',
-    headline: 'Billie Eilish tuyên bố đặt ranh giới rõ ràng, không chia sẻ chuyện yêu đương trên báo',
-    detail:
-      'Nữ ca sĩ khẳng định muốn khán giả chỉ tập trung vào âm nhạc và những chuyến lưu diễn thế giới thay vì mổ xẻ đời sống cá nhân.',
-    regions: ['us_west_global', 'global_international', 'all'],
-  },
-  {
-    artistName: 'Sydney Sweeney',
-    artistHandle: '@sydney_sweeney',
-    artistRole: 'Ngôi sao Điện ảnh Hollywood',
-    status: 'rumored_dating',
-    statusLabel: 'Tin đồn / Trở thành tâm điểm truyền thông LA',
-    headline: 'Sydney Sweeney gây xôn xao khi xuất hiện một mình tại loạt tiệc hậu Oscar',
-    detail:
-      'Giới báo chí giải trí Hollywood đồng loạt đặt câu hỏi về tình trạng mối quan hệ hiện tại của nữ diễn viên khi cô liên tục dự tiệc cùng hội bạn sao hạng A.',
-    regions: ['us_west_global', 'global_international', 'all'],
-  },
-  {
-    artistName: 'Cristiano Ronaldo',
-    artistHandle: '@cristiano',
-    artistRole: 'Huyền thoại Bóng đá Toàn cầu',
-    partnerName: 'Georgina Rodríguez',
-    partnerRole: 'Người mẫu & Ngôi sao truyền hình',
-    status: 'married_engaged',
-    statusLabel: 'Gia đình gắn bó / Biểu tượng thượng lưu',
-    headline: 'Cristiano Ronaldo & Georgina gây choáng với kỳ nghỉ siêu du thuyền tại Địa Trung Hải',
-    detail:
-      'Cặp đôi sở hữu lượng theo dõi khổng lồ nhất Instagram tiếp tục khuấy đảo MXH bằng loạt ảnh thời trang xa xỉ và cuộc sống gia đình viên mãn.',
-    regions: ['global_international', 'uk_europe', 'us_west_global', 'all'],
-  },
-  {
-    artistName: 'Lionel Messi',
-    artistHandle: '@leomessi',
-    artistRole: 'Huyền thoại Bóng đá Thế giới',
-    partnerName: 'Antonela Roccuzzo',
-    partnerRole: 'Doanh nhân & Biểu tượng thời trang',
-    status: 'married_engaged',
-    statusLabel: 'Đã kết hôn / Hôn nhân kiểu mẫu',
-    headline: 'Vợ chồng Lionel Messi & Antonela dự tiệc VIP cùng dàn sao âm nhạc tại Miami',
-    detail:
-      'Mối tình thanh mai trúc mã bền chặt của nhà Messi luôn là biểu tượng đáng ngưỡng mộ bậc nhất trong giới thể thao và giải trí.',
-    regions: ['global_international', 'us_west_global', 'all'],
-  },
-  {
-    artistName: 'Lewis Hamilton',
-    artistHandle: '@lewishamilton',
-    artistRole: 'Nhà vô địch F1 & Biểu tượng thời trang',
-    partnerName: 'Một siêu mẫu / nữ nghệ sĩ quốc tế',
-    status: 'rumored_dating',
-    statusLabel: 'Tin đồn hẹn hò / Bắt gặp tại Monaco & LA',
-    headline: 'Lewis Hamilton lọt ống kính dùng bữa tối riêng cùng mỹ nhân showbiz sau chặng đua F1',
-    detail:
-      'Tay đua F1 sành điệu bậc nhất hành tinh tiếp tục giữ phong cách kín tiếng nhưng luôn là tâm điểm đồn đoán mỗi lần xuất hiện tại Met Gala và tuần lễ thời trang.',
-    regions: ['uk_europe', 'us_west_global', 'global_international', 'all'],
-  },
-  {
-    artistName: 'Lisa',
-    artistHandle: '@lalalalisa_m',
-    artistRole: 'Siêu sao K-Pop Toàn cầu · LLOUD',
-    partnerName: 'Frédéric Arnault',
-    partnerRole: 'Thiếu gia đế chế xa xỉ LVMH',
-    status: 'rumored_dating',
-    statusLabel: 'Tin đồn hẹn hò / Xuất hiện dày đặc tại Paris',
-    headline: 'Lisa và doanh nhân nhà LVMH lại lọt khung hình đi dạo cuối tuần tại Paris',
-    detail:
-      'Dù đôi bên chưa từng ra thông cáo chính thức, việc liên tục đồng hành từ Paris, Monaco đến Los Angeles khiến công chúng gần như mặc định đây là cặp đôi quyền lực bậc nhất.',
-    regions: ['kpop_korea', 'global_international', 'us_west_global', 'all'],
-  },
-  {
-    artistName: 'Rosé',
-    artistHandle: '@roses_are_rosie',
-    artistRole: 'Ca sĩ & Nhạc sĩ Toàn cầu',
-    status: 'single_private',
-    statusLabel: 'Độc thân / Dồn sức cho kỷ nguyên Solo',
-    headline: 'Rosé cười trừ trước tin đồn tình ái, khẳng định "người yêu lớn nhất là âm nhạc"',
-    detail:
-      'Nữ ca sĩ liên tục bay giữa Seoul, New York và Los Angeles để ghi âm, giữ đời sống tình cảm hoàn toàn sạch bóng thị phi.',
-    regions: ['kpop_korea', 'global_international', 'us_west_global', 'all'],
-  },
-  {
-    artistName: 'Jisoo',
-    artistHandle: '@sooyaaa__',
-    artistRole: 'Ca sĩ & Diễn viên · BLISSOO',
-    status: 'single_private',
-    statusLabel: 'Độc thân / Kín tiếng hậu chia tay',
-    headline: 'Jisoo tập trung hoàn toàn cho dự án phim mới và thương hiệu riêng BLISSOO',
-    detail:
-      'Người đẹp nhà Dior nhận được sự ủng hộ tuyệt đối từ khán giả nhờ hình ảnh thanh lịch và lịch trình nghệ thuật bận rộn.',
-    regions: ['kpop_korea', 'global_international', 'all'],
-  },
-  {
-    artistName: 'Jungkook',
-    artistHandle: '@jungkook.97',
-    artistRole: 'Siêu sao Pop K-Pop · BTS',
-    status: 'single_private',
-    statusLabel: 'Độc thân / Tập trung sân khấu toàn cầu',
-    headline: 'Jungkook thẳng thắn bác bỏ tin đồn trên livestream đêm, khẳng định chỉ có fan',
-    detail:
-      'Mỗi lần nam ca sĩ mở phát trực tiếp đều thu hút hàng triệu lượt xem và lập tức dập tắt mọi suy đoán vô căn cứ trên diễn đàn.',
-    regions: ['kpop_korea', 'global_international', 'us_west_global', 'all'],
-  },
-  {
-    artistName: 'Jang Wonyoung',
-    artistHandle: '@for_everyoung10',
-    artistRole: 'Idol Gen 4 · Center IVE & Miu Miu',
-    status: 'single_private',
-    statusLabel: 'Độc thân / Hình mẫu chuyên nghiệp tuyệt đối',
-    headline: 'Jang Wonyoung kín lịch đại sứ toàn cầu, giữ vững nguyên tắc nói không với ồn ào đời tư',
-    detail:
-      'Nữ idol hàng đầu Gen 4 được truyền thông Hàn khen ngợi vì sự chuyên nghiệp đáng kinh ngạc khi liên tục phủ sóng từ Seoul đến Paris Fashion Week.',
-    regions: ['kpop_korea', 'global_international', 'all'],
-  },
-  {
-    artistName: 'Winter',
-    artistHandle: '@imwinter',
-    artistRole: 'Main Vocalist aespa',
-    status: 'rumored_dating',
-    statusLabel: 'Tin đồn nhẹ trên diễn đàn / Chưa xác thực',
-    headline: 'Fan K-Pop tranh luận sôi nổi quanh loạt ảnh check-in trùng tông màu của Winter',
-    detail:
-      'Cộng đồng mạng nhanh chóng chia hai phe giữa hội soi hint và fan bảo vệ khẳng định đây chỉ là lịch trình quay quảng cáo tại Gangnam.',
-    regions: ['kpop_korea', 'global_international', 'all'],
-  },
-  {
-    artistName: 'Cha Eun-woo',
-    artistHandle: '@eunwo.o_c',
-    artistRole: 'Ca sĩ & Diễn viên hạng A Hàn Quốc',
-    status: 'single_private',
-    statusLabel: 'Độc thân / Kín tiếng tuyệt đối',
-    headline: 'Cha Eun-woo gây sốt thảm đỏ Paris nhưng vẫn giữ nguyên kỷ lục không vướng tin đồn hẹn hò',
-    detail:
-      'Nam thần màn ảnh xứ Hàn tiếp tục là gương mặt đắt giá nhất các chiến dịch thời trang cao cấp và tạp chí châu Á.',
-    regions: ['kpop_korea', 'global_international', 'all'],
-  },
-  {
-    artistName: 'Đông Nhi',
-    artistHandle: '@dongnhi',
-    artistRole: 'Ca sĩ V-Pop hạng A',
-    partnerName: 'Ông Cao Thắng',
-    partnerRole: 'Nhà sản xuất & Doanh nhân giải trí',
-    status: 'married_engaged',
-    statusLabel: 'Đã kết hôn / Vợ chồng',
-    headline: 'Gia đình Đông Nhi & Ông Cao Thắng tiếp tục gây bão tương tác trên MXH',
-    detail:
-      'Cặp vợ chồng lâu năm của V-biz vừa chia sẻ bộ ảnh đời thường ấm áp bên cạnh lịch trình điều hành công ty giải trí.',
-    regions: ['vpop_vietnam', 'all'],
-  },
-  {
-    artistName: 'Sơn Tùng M-TP',
-    artistHandle: '@sontungmtp',
-    artistRole: 'Siêu sao V-Pop',
-    status: 'rumored_dating',
-    statusLabel: 'Tin đồn / Giữ kín đời tư',
-    headline: 'Netizen V-biz tiếp tục bàn tán về loạt hint đời tư kín tiếng của Sơn Tùng M-TP',
-    detail:
-      'Như thường lệ, nam ca sĩ chọn im lặng tuyệt đối trước các suy đoán trên mạng và chỉ đăng ảnh phòng thu úp mở sản phẩm mới.',
-    regions: ['vpop_vietnam', 'all'],
-  },
-  {
-    artistName: 'HIEUTHUHAI',
-    artistHandle: '@hieuthuhai',
-    artistRole: 'Rapper & Nghệ sĩ giải trí Top V-Pop',
-    partnerName: 'Bạn gái tin đồn ngoài ngành',
-    status: 'rumored_dating',
-    statusLabel: 'Tin đồn hẹn hò / Lộ hint',
-    headline: 'Fan soi chi tiết check-in trùng khớp của HIEUTHUHAI trong kỳ nghỉ ngắn ngày',
-    detail:
-      'Dù giữ kín chuyện tình cảm để tránh ồn ào, các góc ảnh trùng thời điểm vẫn khiến cộng đồng fan bàn luận rôm rả dưới phần bình luận.',
-    regions: ['vpop_vietnam'],
-  },
-  {
-    artistName: 'tlinh',
-    artistHandle: '@lf.tlinh',
-    artistRole: 'Nghệ sĩ R&B / Hip-Hop V-Pop',
-    status: 'single_private',
-    statusLabel: 'Độc thân / Tập trung âm nhạc',
-    headline: 'tlinh tập trung sản xuất nhạc và diễn festival, giữ kín chuyện cá nhân',
-    detail:
-      'Nữ nghệ sĩ ghi điểm khi dồn năng lượng vào sân khấu live và các bản thu mới thay vì vướng vào ồn ào đời tư.',
-    regions: ['vpop_vietnam'],
-  },
-  {
-    artistName: 'Kenshi Yonezu',
-    artistHandle: '@hachi_08',
-    artistRole: 'Nhạc sĩ & Ca sĩ hàng đầu Nhật Bản',
-    status: 'single_private',
-    statusLabel: 'Độc thân / Giữ kín đời tư',
-    headline: 'Kenshi Yonezu gần như nói không với scandal, tập trung sáng tác',
-    detail:
-      'Truyền thông Nhật Bản đánh giá nam nghệ sĩ là một trong những gương mặt kín tiếng nhất J-Pop về đời sống cá nhân.',
-    regions: ['jpop_japan'],
-  },
-  {
-    artistName: 'Gen Hoshino',
-    artistHandle: '@iamgenhoshino',
-    artistRole: 'Ca sĩ & Diễn viên J-Pop',
-    partnerName: 'Yui Aragaki',
-    partnerRole: 'Diễn viên hạng A Nhật Bản',
-    status: 'married_engaged',
-    statusLabel: 'Đã kết hôn / Vợ chồng',
-    headline: 'Vợ chồng Gen Hoshino & Yui Aragaki dập tan tin đồn thất thiệt bằng sự gắn bó',
-    detail:
-      'Cặp đôi quốc dân của làng giải trí Nhật Bản tiếp tục nhận được sự yêu mến lớn sau những chia sẻ ấm áp trên radio.',
-    regions: ['jpop_japan'],
-  },
-  {
-    artistName: 'Bella Hadid',
-    artistHandle: '@bellahadid',
-    artistRole: 'Siêu mẫu Quốc tế & Founder Orebella',
-    partnerName: 'Adan Banuelos',
-    partnerRole: 'Vận động viên cưỡi ngựa chuyên nghiệp',
-    status: 'public_dating',
-    statusLabel: 'Đang hẹn hò công khai',
-    headline: 'Bella Hadid tận hưởng cuộc sống bình yên bên bạn trai giữa lịch trình thời trang',
-    detail:
-      'Nàng siêu mẫu thường xuyên chia sẻ khoảnh khắc rời xa ồn ào Beverly Hills để đồng hành cùng bạn trai tại các giải đấu, nhận nhiều lời chúc phúc từ fan.',
-    regions: ['us_west_global', 'global_international', 'uk_europe', 'all'],
-  },
-  {
-    artistName: 'Gigi Hadid',
-    artistHandle: '@gigihadid',
-    artistRole: 'Siêu mẫu Quốc tế · Guest in Residence',
-    partnerName: 'Bradley Cooper',
-    partnerRole: 'Nam diễn viên & Đạo diễn Hollywood',
-    status: 'public_dating',
-    statusLabel: 'Đang hẹn hò công khai',
-    headline: 'Gigi Hadid & Bradley Cooper bị bắt gặp tay trong tay dạo phố New York đầy tình tứ',
-    detail:
-      'Cặp đôi đình đám của làng mẫu và Hollywood ngày càng gắn bó, thường xuyên xuất hiện cùng nhau tại các buổi tiệc thân mật của hội bạn sao hạng A.',
-    regions: ['us_west_global', 'global_international', 'uk_europe', 'all'],
-  },
-  {
-    artistName: 'LeBron James',
-    artistHandle: '@kingjames',
-    artistRole: 'Huyền thoại NBA · Los Angeles Lakers',
-    partnerName: 'Savannah James',
-    partnerRole: 'Doanh nhân & Biểu tượng phong cách',
-    status: 'married_engaged',
-    statusLabel: 'Đã kết hôn / Gia đình kiểu mẫu LA',
-    headline: 'Vợ chồng LeBron & Savannah James tỏa sáng tại hàng ghế VIP sự kiện lớn ở Los Angeles',
-    detail:
-      'Mối tình hơn hai thập kỷ từ thời trung học của siêu sao NBA luôn được xem là hình mẫu hôn nhân vững chắc bậc nhất giới thể thao & giải trí Mỹ.',
-    regions: ['us_west_global', 'global_international', 'all'],
-  },
-  {
-    artistName: 'Shohei Ohtani',
-    artistHandle: '@shoheiohtani',
-    artistRole: 'Siêu sao Bóng chày MLB · LA Dodgers',
-    partnerName: 'Mamiko Tanaka',
-    partnerRole: 'Cựu tuyển thủ bóng rổ Nhật Bản',
-    status: 'married_engaged',
-    statusLabel: 'Đã kết hôn / Kín đáo chuẩn mực',
-    headline: 'Vợ chồng Shohei Ohtani gây thiện cảm tuyệt đối khi xuất hiện giản dị tại Los Angeles',
-    detail:
-      'Siêu sao thể thao số 1 châu Á tại Mỹ giữ đời sống hôn nhân cực kỳ tinh tế, mỗi lần cả hai xuất hiện trên thảm đỏ đều lập tức phủ sóng truyền thông Nhật - Mỹ.',
-    regions: ['us_west_global', 'jpop_japan', 'global_international', 'all'],
-  },
-  {
-    artistName: 'V',
-    artistHandle: '@thv',
-    artistRole: 'Nghệ sĩ Solo · BTS & Celine',
-    status: 'single_private',
-    statusLabel: 'Độc thân / Giữ kín đời tư',
-    headline: 'V (BTS) gây sốt khí chất quý ông tại Paris, giữ nguyên thái độ kín tiếng trước mọi đồn đoán',
-    detail:
-      'Mỗi lần xuất hiện tại sự kiện thời trang quốc tế hay phòng thu, nam ca sĩ đều thu hút hàng triệu lượt tương tác nhưng tuyệt đối không để lộ chuyện riêng tư.',
-    regions: ['kpop_korea', 'global_international', 'us_west_global', 'all'],
-  },
-  {
-    artistName: 'Han So-hee',
-    artistHandle: '@xeesoxee',
-    artistRole: 'Nữ diễn viên hạng A Hàn Quốc',
-    status: 'single_private',
-    statusLabel: 'Độc thân / Tập trung phim ảnh & thời trang',
-    headline: 'Han So-hee trở lại mạnh mẽ với dự án điện ảnh mới, khẳng định chỉ ưu tiên sự nghiệp',
-    detail:
-      'Sau giai đoạn trở thành tâm điểm tranh luận trên MXH Hàn, nữ diễn viên lấy lại phong độ đỉnh cao với loạt chiến dịch trang sức xa xỉ và lịch quay dày đặc.',
-    regions: ['kpop_korea', 'global_international', 'all'],
-  },
-  {
-    artistName: 'SZA',
-    artistHandle: '@sza',
-    artistRole: 'Nữ hoàng R&B Hiện đại',
-    status: 'single_private',
-    statusLabel: 'Độc thân / Đắm chìm trong sáng tác',
-    headline: 'SZA chia sẻ trên story rằng mọi cảm xúc yêu đương đều đã dồn hết vào album mới',
-    detail:
-      'Nữ ca sĩ R&B hàng đầu luôn nổi tiếng với những ca từ sâu sắc về tình yêu, nhưng ngoài đời lại giữ cuộc sống cá nhân rất kín đáo giữa lịch diễn toàn cầu.',
-    regions: ['us_west_global', 'global_international', 'all'],
-  },
-  {
-    artistName: 'Charli XCX',
-    artistHandle: '@charli_xcx',
-    artistRole: 'Biểu tượng Pop / Club Anh Quốc',
-    partnerName: 'George Daniel',
-    partnerRole: 'Producer & Thành viên The 1975',
-    status: 'married_engaged',
-    statusLabel: 'Đã đính hôn / Cặp đôi âm nhạc',
-    headline: 'Charli XCX & George Daniel vừa làm nhạc chung vừa ngọt ngào tại các after-party London',
-    detail:
-      'Cặp đôi nghệ sĩ Anh Quốc trở thành nguồn cảm hứng của giới indie-pop nhờ sự ăn ý từ phòng thu đến đời thường.',
-    regions: ['uk_europe', 'us_west_global', 'global_international', 'all'],
-  },
-  {
-    artistName: 'Jackson Wang',
-    artistHandle: '@jacksonwang852g7',
-    artistRole: 'Nghệ sĩ Toàn cầu · TEAM WANG',
-    status: 'single_private',
-    statusLabel: 'Độc thân / Bận rộn lịch trình xuyên lục địa',
-    headline: 'Jackson Wang dí dỏm bảo lịch bay dày đặc khiến anh chưa có thời gian hẹn hò',
-    detail:
-      'Nam nghệ sĩ liên tục di chuyển giữa Thượng Hải, Seoul, Paris và Los Angeles cho các show diễn và thương hiệu thời trang riêng.',
-    regions: ['global_international', 'kpop_korea', 'us_west_global', 'all'],
-  },
-];
 
 function makeRelationshipGossipKey(
   artistName: string,
@@ -3495,10 +2943,33 @@ function createCelebrityGossipPostForRecord(
   state: ArkState,
   record: ShowbizCelebrityRelationshipRecord,
   clockStamp: ReturnType<typeof getStoryClockStamp>,
+  options?: {
+    publishAsActiveSocialIdentity?: boolean;
+  },
 ): ShowbizPhonePost {
   const now = Date.now();
   const region = resolveShowbizRegion(state, state.showbizPhone);
   const regionMeta = getShowbizRegionMeta(region);
+  const activeSocial = options?.publishAsActiveSocialIdentity
+    ? getActiveSocialIdentity(state)
+    : null;
+  const postAsClone = Boolean(
+    activeSocial?.isClone ||
+      (options?.publishAsActiveSocialIdentity && record.createdByClone),
+  );
+  const cloneDisplayName =
+    activeSocial?.isClone
+      ? activeSocial.displayName
+      : record.createdByCloneName || 'Ẩn danh';
+  const cloneHandle =
+    activeSocial?.isClone
+      ? activeSocial.handle
+      : record.createdByCloneHandle || '@anon';
+  const cloneAvatarData =
+    activeSocial?.isClone
+      ? activeSocial.avatarData
+      : record.createdByCloneAvatarData || '';
+
   const outletName =
     region === 'kpop_korea'
       ? 'Dispatch K-Buzz'
@@ -3509,18 +2980,41 @@ function createCelebrityGossipPostForRecord(
           : regionMeta.mediaOutlets[0] || 'Pop Crave Insider';
   const outletHandle = `@${normalizeMatchKey(outletName).replace(/\s+/g, '') || 'showbizradar'}`;
   const meta = getCelebrityRelationshipStatusMeta(record.status);
-  const partnerLine = record.partnerName
-    ? ` cùng ${record.partnerName}${record.partnerRole ? ` (${record.partnerRole})` : ''}`
-    : '';
+  const dramaType = record.dramaType;
+  const isScandalDrama = Boolean(
+    (dramaType && dramaType !== 'dating_hint') || record.scandalBadgeLabel,
+  );
+  const displayHeadline = record.scandalHeadline || record.headline;
+  const displayDetail = record.scandalDetail || record.detail;
+  const badgePrefix = record.scandalBadgeLabel
+    ? record.scandalBadgeLabel.toUpperCase()
+    : meta.fullLabel.toUpperCase();
+
+  const partnerLine = isScandalDrama
+    ? [
+        record.partnerName
+          ? `Bạn đời / Người yêu hiện tại: ${record.partnerName}${record.partnerRole ? ` (${record.partnerRole})` : ''}`
+          : '',
+        record.scandalThirdPartyName
+          ? `Nhân vật liên đới trong nghi vấn: ${record.scandalThirdPartyName}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : record.partnerName
+      ? `Nhân vật được nhắc tên: ${record.artistName} cùng ${record.partnerName}${record.partnerRole ? ` (${record.partnerRole})` : ''}.`
+      : '';
   const dateTag = clockStamp?.dateLabel ? `[${clockStamp.dateLabel}] ` : '';
 
-  const content = `${dateTag}[${meta.fullLabel.toUpperCase()}] ${record.headline}\n\n${record.detail}${partnerLine ? `\nNhân vật được nhắc tên: ${record.artistName}${partnerLine}.` : ''}`;
+  const content = `${dateTag}[${badgePrefix}] ${displayHeadline}\n\n${displayDetail}${partnerLine ? `\n${partnerLine}` : ''}`;
 
   const lowerArtistBlob = `${record.artistName} ${record.artistRole || ''} ${record.partnerName || ''}`.toLowerCase();
   const isKardashianJenner = /(kardashian|jenner|skims|818|kylie|kendall|kim)/i.test(lowerArtistBlob);
   const isKpopStar = /(k-?pop|idol|aespa|ive|blackpink|bts|seoul|hàn quốc|iu|g-dragon|karina|winter|wonyoung|jennie|lisa|rosé|jisoo|jungkook|cha eun-woo|han so-hee|taeyang)/i.test(lowerArtistBlob);
   const isSportsStar = /(bóng đá|nba|mlb|f1|nfl|ronaldo|messi|hamilton|lebron|ohtani|kelce)/i.test(lowerArtistBlob);
   const isRapHipHop = /(rapper|hip-?hop|trap|ovo|cactus jack|drake|travis scott|a\$ap|bad bunny|sza)/i.test(lowerArtistBlob);
+  const officialPartner = record.partnerName || 'người yêu hiện tại';
+  const thirdParty = record.scandalThirdPartyName || 'người thứ ba bí ẩn';
 
   const commentTemplates: Array<{
     name: string;
@@ -3528,193 +3022,266 @@ function createCelebrityGossipPostForRecord(
     badge: string;
     group: ShowbizPhoneComment['authorGroup'];
     text: string;
-  }> = isKardashianJenner
-    ? [
-        {
-          name: 'LA Tea Desk',
-          handle: '@latea_bh',
-          badge: 'Hóng tin LA',
-          group: 'netizen',
-          text: `Đúng chất nhà Kardashian-Jenner luôn, chỉ cần ${record.artistName} đi ăn tối ở Beverly Hills hay Malibu thôi là TMZ đã chiếm trọn trang nhất rồi!`,
-        },
-        {
-          name: 'Chloe Vogue',
-          handle: '@chloe_glam',
-          badge: 'Fan thời trang',
-          group: 'fan',
-          text: `${record.artistName}${record.partnerName ? ` đứng cạnh ${record.partnerName}` : ''} lúc nào cũng sang chảnh và biết cách tạo sóng truyền thông đỉnh thật sự.`,
-        },
-        {
-          name: 'Calabasas Watch',
-          handle: '@calabasas_99',
-          badge: 'Soi hint',
-          group: 'netizen',
-          text: `Khoan nha, nhìn lịch trình chuyên cơ từ Hidden Hills sang Paris tuần này là biết chuyện của ${record.artistName} không đơn giản đâu 👀`,
-        },
-      ]
-    : isKpopStar
+  }> =
+    dramaType === 'affair_cheating'
       ? [
           {
-            name: 'K-Net Radar',
-            handle: '@knet_buzz',
-            badge: 'Diễn đàn Hàn',
+            name: 'Tea Desk 24h',
+            handle: '@teadesk24h',
+            badge: 'Hóng phốt',
             group: 'netizen',
-            text: `Bài về ${record.artistName} đang nhảy view chóng mặt trên diễn đàn Hàn luôn kìa, mới ${clockStamp?.dateStr || 'hôm nay'} mà đã nóng rần rần!`,
+            text: `Khoan đã, ${record.artistName} đang có ${officialPartner} rồi mà dính nghi vấn ngoại tình với ${thirdParty} thật hả trời?! Sốc ngang luôn!`,
           },
           {
-            name: 'Mina Park',
-            handle: '@minapark_vibe',
-            badge: 'Fan bảo vệ',
-            group: 'fan',
-            text: `Dù sao cũng tôn trọng đời tư của ${record.artistName}, lịch trình comeback và sự kiện thời trang dày đặc thế kia mà lúc nào cũng bị soi kỹ quá.`,
+            name: 'Bảo vệ Chính Thất',
+            handle: '@team_truth99',
+            badge: 'Phẫn nộ',
+            group: 'netizen',
+            text: `Thương ${officialPartner} quá trời, nếu vụ người thứ ba này là thật thì ${record.artistName} tự tay phá sạch sự nghiệp rồi.`,
           },
           {
-            name: 'Seoul Spotter',
-            handle: '@seoul_spot',
-            badge: 'Soi hint',
+            name: 'Check Fact Showbiz',
+            handle: '@factcheck_sb',
+            badge: 'Phân tích',
             group: 'netizen',
-            text:
-              record.status === 'rumored_dating'
-                ? `Phía công ty mà ra thông báo "khó xác nhận đời tư nghệ sĩ" thì hội fan K-Pop hiểu ý hết rồi đó haha.`
-                : `Khí chất và độ phủ của ${record.artistName} ở cả Seoul lẫn Paris đúng là không đùa được đâu.`,
+            text: `Chờ phía ${record.artistName} lên tiếng hoặc tung bằng chứng rõ hơn chứ bài bóc phốt kiểu này đánh thẳng vào uy tín nhãn hàng luôn đó.`,
           },
         ]
-      : isSportsStar
+      : dramaType === 'breakup_rift'
         ? [
             {
-              name: 'VIP Courtside',
-              handle: '@courtside_hq',
-              badge: 'Thể thao & Sao',
+              name: 'Couple Watch',
+              handle: '@couple_watch',
+              badge: 'Soi tin',
               group: 'netizen',
-              text: `${record.artistName}${record.partnerName ? ` và ${record.partnerName}` : ''} mỗi lần xuất hiện là truyền thông thể thao lẫn giải trí đều bùng nổ tương tác!`,
+              text: `Ủa ${record.artistName} với ${officialPartner} rộ tin rạn nứt chia tay bí mật thật hả mọi người?! Thảo nào gần đây không thấy tương tác chung.`,
             },
             {
-              name: 'Leo Sports',
-              handle: '@leo_arena',
-              badge: 'Fan thể thao',
+              name: 'Minh Anh',
+              handle: '@minhanh_pop',
+              badge: 'Fan couple',
               group: 'fan',
-              text: `Đẳng cấp siêu sao toàn cầu có khác, giữ hình ảnh quá đẹp cả trong lẫn ngoài sân đấu.`,
+              text: `Mong chỉ là tin đồn thất thiệt thôi chứ cặp ${record.artistName} & ${officialPartner} đi với nhau bao lâu nay tiếc lắm 😥`,
             },
             {
-              name: 'PopTea Daily',
-              handle: '@popteadaily',
-              badge: 'Tin Showbiz',
+              name: 'Showbiz Radar',
+              handle: '@sbradar_vn',
+              badge: 'Qua đường',
               group: 'netizen',
-              text: `Lượt thả tim cho tin của ${record.artistName} hôm nay vượt mặt cả loạt drama Hollywood luôn rồi.`,
+              text: `Chưa thấy hai bên lên tiếng đính chính, để xem tuần này có xuất hiện cùng nhau để dập tin đồn không.`,
             },
           ]
-        : isRapHipHop
+        : isScandalDrama
           ? [
               {
-                name: 'Studio Radar',
-                handle: '@beat_radar',
-                badge: 'Hip-Hop Fan',
-                group: 'fan',
-                text: `${record.artistName} mà lên tin đời tư kiểu này thì kiểu gì vài hôm nữa cũng có câu lyric nhắc khéo trong bài mới cho xem 🔥`,
+                name: 'Hot Search Watch',
+                handle: '@hotsearch_247',
+                badge: 'Hóng biến',
+                group: 'netizen',
+                text: `Nổ biến lớn liên quan tới ${record.artistName} rồi kìa! Lượt chia sẻ đang tăng chóng mặt luôn.`,
               },
               {
-                name: 'Jayden Brooks',
-                handle: '@jayden_b',
-                badge: 'Netizen',
+                name: 'Real Talk',
+                handle: '@realtalk_biz',
+                badge: 'Tranh luận',
                 group: 'netizen',
-                text: `Giới rap với người mẫu LA lúc nào cũng dày đặc tin đồn sau tiệc đêm, hóng xem ${record.artistName} có phản hồi trên story không.`,
+                text: `Bình tĩnh chờ bằng chứng xác thực và văn bản từ công ty của ${record.artistName}, khoan vội kết luận một chiều.`,
               },
               {
-                name: 'ScepticEye',
-                handle: '@scepticeye99',
-                badge: 'Cà khịa',
+                name: 'PR Insider',
+                handle: '@pr_insider',
+                badge: 'Chuyên môn',
                 group: 'netizen',
-                text: 'Mỗi lần chuẩn bị ra album hoặc drop merch là báo chí lại réo tên rầm rộ ngay, bài cũ mà vẫn hiệu quả.',
+                text: `Quả khủng hoảng đời tư này mà xử lý chậm quá 24 giờ là các hợp đồng quảng cáo của ${record.artistName} mệt mỏi liền.`,
               },
             ]
-          : record.status === 'married_engaged'
+          : isKardashianJenner
             ? [
                 {
-                  name: 'Linh Chi',
-                  handle: '@linhchi_music',
-                  badge: 'Fan lâu năm',
+                  name: 'LA Tea Desk',
+                  handle: '@latea_bh',
+                  badge: 'Hóng tin LA',
+                  group: 'netizen',
+                  text: `Đúng chất nhà Kardashian-Jenner luôn, chỉ cần ${record.artistName} đi ăn tối ở Beverly Hills hay Malibu thôi là TMZ đã chiếm trọn trang nhất rồi!`,
+                },
+                {
+                  name: 'Chloe Vogue',
+                  handle: '@chloe_glam',
+                  badge: 'Fan thời trang',
                   group: 'fan',
-                  text: `Nhìn ${record.artistName}${record.partnerName ? ` và ${record.partnerName}` : ''} bền chặt vậy mà ngưỡng mộ thật sự, đúng chuẩn cặp đôi đẹp nhất giới giải trí!`,
+                  text: `${record.artistName}${record.partnerName ? ` đứng cạnh ${record.partnerName}` : ''} lúc nào cũng sang chảnh và biết cách tạo sóng truyền thông đỉnh thật sự.`,
                 },
                 {
-                  name: 'Minh Khôi',
-                  handle: '@khoi_charts',
-                  badge: 'Qua đường',
+                  name: 'Calabasas Watch',
+                  handle: '@calabasas_99',
+                  badge: 'Soi hint',
                   group: 'netizen',
-                  text: 'Ít ồn ào mà vẫn giữ được phong độ sự nghiệp lẫn gia đình, hiếm có ai làm được như vậy.',
-                },
-                {
-                  name: 'PopTea Daily',
-                  handle: '@popteadaily',
-                  badge: 'Tin Showbiz',
-                  group: 'netizen',
-                  text: `Bài đăng vừa lên chưa đầy 30 phút đã leo top bàn luận rồi, độ phủ của ${record.artistName} vẫn quá khủng.`,
+                  text: `Khoan nha, nhìn lịch trình chuyên cơ từ Hidden Hills sang Paris tuần này là biết chuyện của ${record.artistName} không đơn giản đâu 👀`,
                 },
               ]
-            : record.status === 'public_dating'
+            : isKpopStar
               ? [
                   {
-                    name: 'Hana Kim',
-                    handle: '@hanakim_stan',
-                    badge: 'Fan cứng',
+                    name: 'K-Net Radar',
+                    handle: '@knet_buzz',
+                    badge: 'Diễn đàn Hàn',
+                    group: 'netizen',
+                    text: `Bài về ${record.artistName} đang nhảy view chóng mặt trên diễn đàn Hàn luôn kìa, mới ${clockStamp?.dateStr || 'hôm nay'} mà đã nóng rần rần!`,
+                  },
+                  {
+                    name: 'Mina Park',
+                    handle: '@minapark_vibe',
+                    badge: 'Fan bảo vệ',
                     group: 'fan',
-                    text: `Công khai yêu đương đàng hoàng thế này nhìn dễ thương quá trời, chúc ${record.artistName}${record.partnerName ? ` & ${record.partnerName}` : ''} luôn hạnh phúc!`,
+                    text: `Dù sao cũng tôn trọng đời tư của ${record.artistName}, lịch trình comeback và sự kiện thời trang dày đặc thế kia mà lúc nào cũng bị soi kỹ quá.`,
                   },
                   {
-                    name: 'Jayden Brooks',
-                    handle: '@jayden_b',
-                    badge: 'Netizen',
+                    name: 'Seoul Spotter',
+                    handle: '@seoul_spot',
+                    badge: 'Soi hint',
                     group: 'netizen',
-                    text: 'Hai người đứng cạnh nhau visual với khí chất hợp nhau thật, đi sự kiện nào cũng chiếm trọn spotlight.',
-                  },
-                  {
-                    name: 'ScepticEye',
-                    handle: '@scepticeye99',
-                    badge: 'Cà khịa',
-                    group: 'netizen',
-                    text: 'Cứ mỗi lần chuẩn bị ra dự án mới là báo chí lại réo tên cặp này liên tục, PR khéo thật.',
+                    text:
+                      record.status === 'rumored_dating'
+                        ? `Phía công ty mà ra thông báo "khó xác nhận đời tư nghệ sĩ" thì hội fan K-Pop hiểu ý hết rồi đó haha.`
+                        : `Khí chất và độ phủ của ${record.artistName} ở cả Seoul lẫn Paris đúng là không đùa được đâu.`,
                   },
                 ]
-              : record.status === 'rumored_dating'
+              : isSportsStar
                 ? [
                     {
-                      name: 'Thám tử MXH',
-                      handle: '@soihint_247',
-                      badge: 'Soi hint',
+                      name: 'VIP Courtside',
+                      handle: '@courtside_hq',
+                      badge: 'Thể thao & Sao',
                       group: 'netizen',
-                      text: `Mấy tấm ảnh check-in trùng góc chụp lẫn khung giờ của ${record.artistName} thì khó mà trùng hợp ngẫu nhiên được lắm nha!`,
+                      text: `${record.artistName}${record.partnerName ? ` và ${record.partnerName}` : ''} mỗi lần xuất hiện là truyền thông thể thao lẫn giải trí đều bùng nổ tương tác!`,
                     },
                     {
-                      name: 'Mina Park',
-                      handle: '@minapark_vibe',
-                      badge: 'Fan bảo vệ',
+                      name: 'Leo Sports',
+                      handle: '@leo_arena',
+                      badge: 'Fan thể thao',
                       group: 'fan',
-                      text: `Chưa có xác nhận chính thức từ phía ${record.artistName} đâu mọi người ơi, đừng suy diễn quá đà kẻo ảnh hưởng nghệ sĩ.`,
+                      text: `Đẳng cấp siêu sao toàn cầu có khác, giữ hình ảnh quá đẹp cả trong lẫn ngoài sân đấu.`,
                     },
                     {
-                      name: 'Indie Radar',
-                      handle: '@indie_radar',
-                      badge: 'Qua đường',
+                      name: 'PopTea Daily',
+                      handle: '@popteadaily',
+                      badge: 'Tin Showbiz',
                       group: 'netizen',
-                      text: 'Phía đại diện giữ im lặng thế này thường là 80% đang tìm hiểu thật rồi đó haha.',
+                      text: `Lượt thả tim cho tin của ${record.artistName} hôm nay vượt mặt cả loạt drama Hollywood luôn rồi.`,
                     },
                   ]
-                : [
-                    {
-                      name: 'Bảo Ngọc',
-                      handle: '@baongoc_playlist',
-                      badge: 'Fan âm nhạc',
-                      group: 'fan',
-                      text: `${record.artistName} cứ giữ kín đời tư rồi tung dự án chất lượng đều đều thế này là fan yên tâm nhất!`,
-                    },
-                    {
-                      name: 'Kevin Tran',
-                      handle: '@kevintran_biz',
-                      badge: 'Khán giả',
-                      group: 'netizen',
-                      text: 'Tập trung sự nghiệp ở giai đoạn đỉnh cao là lựa chọn khôn ngoan, tránh thị phi không đáng có.',
-                    },
-                  ];
+                : isRapHipHop
+                  ? [
+                      {
+                        name: 'Studio Radar',
+                        handle: '@beat_radar',
+                        badge: 'Hip-Hop Fan',
+                        group: 'fan',
+                        text: `${record.artistName} mà lên tin đời tư kiểu này thì kiểu gì vài hôm nữa cũng có câu lyric nhắc khéo trong bài mới cho xem 🔥`,
+                      },
+                      {
+                        name: 'Jayden Brooks',
+                        handle: '@jayden_b',
+                        badge: 'Netizen',
+                        group: 'netizen',
+                        text: `Giới rap với người mẫu LA lúc nào cũng dày đặc tin đồn sau tiệc đêm, hóng xem ${record.artistName} có phản hồi trên story không.`,
+                      },
+                      {
+                        name: 'ScepticEye',
+                        handle: '@scepticeye99',
+                        badge: 'Cà khịa',
+                        group: 'netizen',
+                        text: 'Mỗi lần chuẩn bị ra album hoặc drop merch là báo chí lại réo tên rầm rộ ngay, bài cũ mà vẫn hiệu quả.',
+                      },
+                    ]
+                  : record.status === 'married_engaged'
+                    ? [
+                        {
+                          name: 'Linh Chi',
+                          handle: '@linhchi_music',
+                          badge: 'Fan lâu năm',
+                          group: 'fan',
+                          text: `Nhìn ${record.artistName}${record.partnerName ? ` và ${record.partnerName}` : ''} bền chặt vậy mà ngưỡng mộ thật sự, đúng chuẩn cặp đôi đẹp nhất giới giải trí!`,
+                        },
+                        {
+                          name: 'Minh Khôi',
+                          handle: '@khoi_charts',
+                          badge: 'Qua đường',
+                          group: 'netizen',
+                          text: 'Ít ồn ào mà vẫn giữ được phong độ sự nghiệp lẫn gia đình, hiếm có ai làm được như vậy.',
+                        },
+                        {
+                          name: 'PopTea Daily',
+                          handle: '@popteadaily',
+                          badge: 'Tin Showbiz',
+                          group: 'netizen',
+                          text: `Bài đăng vừa lên chưa đầy 30 phút đã leo top bàn luận rồi, độ phủ của ${record.artistName} vẫn quá khủng.`,
+                        },
+                      ]
+                    : record.status === 'public_dating'
+                      ? [
+                          {
+                            name: 'Hana Kim',
+                            handle: '@hanakim_stan',
+                            badge: 'Fan cứng',
+                            group: 'fan',
+                            text: `Công khai yêu đương đàng hoàng thế này nhìn dễ thương quá trời, chúc ${record.artistName}${record.partnerName ? ` & ${record.partnerName}` : ''} luôn hạnh phúc!`,
+                          },
+                          {
+                            name: 'Jayden Brooks',
+                            handle: '@jayden_b',
+                            badge: 'Netizen',
+                            group: 'netizen',
+                            text: 'Hai người đứng cạnh nhau visual với khí chất hợp nhau thật, đi sự kiện nào cũng chiếm trọn spotlight.',
+                          },
+                          {
+                            name: 'ScepticEye',
+                            handle: '@scepticeye99',
+                            badge: 'Cà khịa',
+                            group: 'netizen',
+                            text: 'Cứ mỗi lần chuẩn bị ra dự án mới là báo chí lại réo tên cặp này liên tục, PR khéo thật.',
+                          },
+                        ]
+                      : record.status === 'rumored_dating'
+                        ? [
+                            {
+                              name: 'Thám tử MXH',
+                              handle: '@soihint_247',
+                              badge: 'Soi hint',
+                              group: 'netizen',
+                              text: `Mấy tấm ảnh check-in trùng góc chụp lẫn khung giờ của ${record.artistName} thì khó mà trùng hợp ngẫu nhiên được lắm nha!`,
+                            },
+                            {
+                              name: 'Mina Park',
+                              handle: '@minapark_vibe',
+                              badge: 'Fan bảo vệ',
+                              group: 'fan',
+                              text: `Chưa có xác nhận chính thức từ phía ${record.artistName} đâu mọi người ơi, đừng suy diễn quá đà kẻo ảnh hưởng nghệ sĩ.`,
+                            },
+                            {
+                              name: 'Indie Radar',
+                              handle: '@indie_radar',
+                              badge: 'Qua đường',
+                              group: 'netizen',
+                              text: 'Phía đại diện giữ im lặng thế này thường là 80% đang tìm hiểu thật rồi đó haha.',
+                            },
+                          ]
+                        : [
+                            {
+                              name: 'Bảo Ngọc',
+                              handle: '@baongoc_playlist',
+                              badge: 'Fan âm nhạc',
+                              group: 'fan',
+                              text: `${record.artistName} cứ giữ kín đời tư rồi tung dự án chất lượng đều đều thế này là fan yên tâm nhất!`,
+                            },
+                            {
+                              name: 'Kevin Tran',
+                              handle: '@kevintran_biz',
+                              badge: 'Khán giả',
+                              group: 'netizen',
+                              text: 'Tập trung sự nghiệp ở giai đoạn đỉnh cao là lựa chọn khôn ngoan, tránh thị phi không đáng có.',
+                            },
+                          ];
 
   const comments: ShowbizPhoneComment[] = commentTemplates.map((ct, idx) => ({
     id: `sb_celeb_cm_${now}_${idx}`,
@@ -3743,26 +3310,40 @@ function createCelebrityGossipPostForRecord(
 
   return {
     id: `sb_celeb_rel_${now}_${Math.random().toString(36).slice(2, 6)}`,
-    authorId: `gossip_${normalizeMatchKey(outletName) || 'radar'}`,
-    authorName: outletName,
-    authorHandle: outletHandle,
-    authorRole: 'Bản tin Đời tư & Showbiz',
-    authorType: record.status === 'rumored_dating' ? 'gossip' : 'media',
-    verified: true,
+    authorId: postAsClone
+      ? activeSocial?.id || `clone_${normalizeMatchKey(cloneHandle) || 'anon'}`
+      : `gossip_${normalizeMatchKey(outletName) || 'radar'}`,
+    authorName: postAsClone ? cloneDisplayName : outletName,
+    authorHandle: postAsClone ? cloneHandle : outletHandle,
+    authorRole: postAsClone ? 'Cư dân mạng ẩn danh' : 'Bản tin Đời tư & Showbiz',
+    authorType: postAsClone
+      ? 'user'
+      : isScandalDrama || record.status === 'rumored_dating'
+        ? 'gossip'
+        : 'media',
+    ...(postAsClone && cloneAvatarData ? { authorAvatarData: cloneAvatarData } : {}),
+    verified: postAsClone ? false : true,
+    ...(postAsClone ? { isMc: true, isCloneAccount: true } : {}),
     content,
     hashtags: [
       artistTag || 'Showbiz',
-      record.status === 'married_engaged'
-        ? 'ShowbizCouple'
-        : record.status === 'public_dating'
-          ? 'DatingNews'
-          : record.status === 'rumored_dating'
-            ? 'RumorRadar'
-            : 'DoiTuSao',
+      dramaType === 'affair_cheating'
+        ? 'ShowbizScandal'
+        : dramaType === 'breakup_rift'
+          ? 'BreakupRumor'
+          : isScandalDrama
+            ? 'DramaShowbiz'
+            : record.status === 'married_engaged'
+              ? 'ShowbizCouple'
+              : record.status === 'public_dating'
+                ? 'DatingNews'
+                : record.status === 'rumored_dating'
+                  ? 'RumorRadar'
+                  : 'DoiTuSao',
       'ShowbizRadar',
     ],
-    likes: record.status === 'rumored_dating' ? 4_820 : 3_150,
-    shares: record.status === 'rumored_dating' ? 910 : 540,
+    likes: isScandalDrama || record.status === 'rumored_dating' ? 4_820 : 3_150,
+    shares: isScandalDrama || record.status === 'rumored_dating' ? 910 : 540,
     comments,
     createdAt: now,
     ...(clockStamp
@@ -3777,8 +3358,8 @@ function createCelebrityGossipPostForRecord(
 
 /**
  * Bộ lọc nghiêm ngặt tên nghệ sĩ cho mục Đời tư & Hẹn hò Sao:
- * loại bỏ hoàn toàn các từ đơn vô nghĩa / từ ghép chung chung tách nhầm từ văn bản
- * (như "Hàn", "âm", "nhạc", "quốc", "âm nhạc", "Hàn Quốc"...), tên tổ chức/hãng đĩa và thực thể không phải người thật.
+ * loại bỏ hoàn toàn các Nhóm nhạc / Ban nhạc / Kênh tập thể (BLACKPINK, BTS, BANGTANTV...),
+ * từ đơn quốc tịch / mảnh chữ gãy vụn ("Hàn", "Mỹ", "âm", "nhạc"...), tên tổ chức/hãng đĩa và thực thể không phải cá nhân thật.
  */
 export function isInvalidCelebrityRelationshipName(
   rawName: string,
@@ -3786,6 +3367,7 @@ export function isInvalidCelebrityRelationshipName(
 ): boolean {
   const trimmed = String(rawName || '').trim();
   if (!trimmed || trimmed.length < 2) return true;
+  if (isMusicGroupOrCollectiveChannelName(trimmed, rawRole)) return true;
   if (isGenericProseFragmentJunkName(trimmed)) return true;
   if (isOrganizationOrCompanyName(trimmed, rawRole)) return true;
   if (isShowbizStrictNonRealPersonName(trimmed)) return true;
@@ -3793,10 +3375,185 @@ export function isInvalidCelebrityRelationshipName(
   return false;
 }
 
+const CATALOG_BY_ENTITY_KEY = (() => {
+  const map = new Map<string, (typeof GLOBAL_CELEBRITY_RELATIONSHIP_CATALOG)[number]>();
+  for (const tpl of GLOBAL_CELEBRITY_RELATIONSHIP_CATALOG) {
+    const key = normalizeCelebrityEntityKey(tpl.artistName);
+    if (key && !map.has(key)) {
+      map.set(key, tpl);
+    }
+  }
+  return map;
+})();
+
+function resolveCanonicalCelebrityIdentity(rawName: string): {
+  entityKey: string;
+  artistName: string;
+  catalogMatch?: (typeof GLOBAL_CELEBRITY_RELATIONSHIP_CATALOG)[number];
+} {
+  const entityKey = normalizeCelebrityEntityKey(rawName);
+  const catalogMatch = entityKey ? CATALOG_BY_ENTITY_KEY.get(entityKey) : undefined;
+  return {
+    entityKey,
+    artistName: catalogMatch
+      ? catalogMatch.artistName
+      : formatCanonicalArtistDisplayName(rawName),
+    catalogMatch,
+  };
+}
+
+function choosePreferredArtistName(
+  nameA: string,
+  nameB: string,
+  catalogName?: string,
+): string {
+  if (catalogName) return catalogName;
+  const cleanA = formatCanonicalArtistDisplayName(nameA);
+  const cleanB = formatCanonicalArtistDisplayName(nameB);
+  const aAllCaps = isAllCapsArtistDisplayName(nameA);
+  const bAllCaps = isAllCapsArtistDisplayName(nameB);
+  if (aAllCaps && !bAllCaps) return cleanB;
+  if (!aAllCaps && bAllCaps) return cleanA;
+  // Ưu tiên tên đầy đủ có gắn nhóm (VD: "Rosé (BLACKPINK)") hơn tên cụt
+  const aHasGroup = /\([^)]+\)/.test(cleanA);
+  const bHasGroup = /\([^)]+\)/.test(cleanB);
+  if (aHasGroup && !bHasGroup) return cleanA;
+  if (!aHasGroup && bHasGroup) return cleanB;
+  return cleanA.length >= cleanB.length ? cleanA : cleanB;
+}
+
+function mergeCelebrityCommentsList(
+  listA?: ShowbizMusicComment[],
+  listB?: ShowbizMusicComment[],
+): ShowbizMusicComment[] | undefined {
+  const combined = [...(listA || []), ...(listB || [])];
+  if (combined.length === 0) return undefined;
+  const seen = new Set<string>();
+  const out: ShowbizMusicComment[] = [];
+  for (const cm of combined) {
+    const dk = cm.id || `${cm.authorHandle}::${cm.text.trim().toLowerCase()}`;
+    if (seen.has(dk)) continue;
+    seen.add(dk);
+    out.push(cm);
+  }
+  return out
+    .sort((a, b) => {
+      const mcDiff = (b.isMc ? 1 : 0) - (a.isMc ? 1 : 0);
+      if (mcDiff !== 0) return mcDiff;
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    })
+    .slice(0, 40);
+}
+
+function mergeDuplicateCelebrityRecords(
+  prev: ShowbizCelebrityRelationshipRecord,
+  incoming: ShowbizCelebrityRelationshipRecord,
+  currentDayKey: string,
+): ShowbizCelebrityRelationshipRecord {
+  const entityKey = normalizeCelebrityEntityKey(prev.artistName || incoming.artistName);
+  const catalogMatch = entityKey ? CATALOG_BY_ENTITY_KEY.get(entityKey) : undefined;
+  const scoreRecord = (r: ShowbizCelebrityRelationshipRecord): number => {
+    let score = 0;
+    if (r.sourceOrigin === 'manual' || r.isManualRumor) score += 100;
+    else if (r.sourceOrigin === 'story') score += 40;
+    else if (r.sourceOrigin === 'showbiz_roster') score += 30;
+    if (r.scandalBadgeLabel) score += 25;
+    if (!isAllCapsArtistDisplayName(r.artistName)) score += 10;
+    if (/\([^)]+\)/.test(r.artistName)) score += 6;
+    if (r.partnerName) score += 5;
+    return score;
+  };
+  const prevScore = scoreRecord(prev);
+  const incScore = scoreRecord(incoming);
+  const winner =
+    incScore > prevScore ||
+    (incScore === prevScore && (incoming.updatedAt || 0) >= (prev.updatedAt || 0))
+      ? incoming
+      : prev;
+  const loser = winner === incoming ? prev : incoming;
+  const canonicalName = choosePreferredArtistName(
+    winner.artistName,
+    loser.artistName,
+    catalogMatch?.artistName,
+  );
+  const mergedComments = mergeCelebrityCommentsList(winner.comments, loser.comments);
+  return {
+    ...loser,
+    ...winner,
+    id: catalogMatch ? `celeb_seed_${entityKey}` : winner.id || loser.id,
+    artistName: canonicalName,
+    artistHandle:
+      catalogMatch?.artistHandle || winner.artistHandle || loser.artistHandle,
+    artistRole:
+      winner.artistRole && winner.artistRole !== 'Nghệ sĩ trong cốt truyện'
+        ? winner.artistRole
+        : catalogMatch?.artistRole || loser.artistRole || winner.artistRole,
+    marketRegion:
+      catalogMatch?.marketRegion || winner.marketRegion || loser.marketRegion,
+    isBreakingToday:
+      winner.storyDayKey === currentDayKey &&
+      (winner.sourceOrigin === 'story' || winner.sourceOrigin === 'manual'),
+    ...(mergedComments ? { comments: mergedComments } : {}),
+  };
+}
+
 /**
- * Quét cốt truyện gần nhất để phát hiện diễn biến hẹn hò / tin đồn / kết hôn của nghệ sĩ bên ngoài
- * (tuyệt đối không gán bừa cho MC).
+ * Quét cốt truyện gần nhất để phát hiện diễn biến hẹn hò / tin đồn / kết hôn THẬT SỰ xảy ra.
+ * KHÓA CHẶT CHỐNG BỊA ĐẶT:
+ * - Bắt buộc xuất hiện bằng chứng tình cảm / hẹn hò bí mật rõ ràng ngay trong cùng câu với tên nhân vật.
+ * - Từ chối các câu phủ định hoặc giao tiếp, xem BXH, làm nhạc, dự sự kiện bình thường với Main.
  */
+const STRICT_ROMANTIC_MARRIED_RE =
+  /(?:đã\s*kết\s*hôn|chính\s*thức\s*kết\s*hôn|tổ\s*chức\s*đám\s*cưới|làm\s*đám\s*cưới|cầu\s*hôn\s*thành\s*công|đã\s*đính\s*hôn|xác\s*nhận\s*đính\s*hôn|nên\s*duyên\s*vợ\s*chồng)/i;
+const STRICT_ROMANTIC_BREAKUP_RE =
+  /(?:xác\s*nhận\s*chia\s*tay|đã\s*chia\s*tay|đường\s*ai\s*nấy\s*đi|ly\s*hôn|xác\s*nhận\s*độc\s*thân|khẳng\s*định\s*đang\s*độc\s*thân|phủ\s*nhận\s*tin\s*đồn\s*hẹn\s*hò)/i;
+const STRICT_ROMANTIC_PUBLIC_DATING_RE =
+  /(?:công\s*khai\s*(?:hẹn\s*hò|tình\s*cảm|yêu\s*nhau|người\s*yêu|bạn\s*gái|bạn\s*trai|mối\s*quan\s*hệ)|xác\s*nhận\s*(?:đang\s*)?(?:hẹn\s*hò|yêu\s*nhau)|chính\s*thức\s*(?:hẹn\s*hò|yêu\s*nhau|thành\s*đôi)|đang\s*hẹn\s*hò\s*công\s*khai)/i;
+const STRICT_ROMANTIC_RUMOR_RE =
+  /(?:paparazzi\s*(?:chụp|bắt\s*gặp|tung\s*ảnh)\s*(?:hẹn\s*hò|đi\s*riêng|nắm\s*tay|hôn|vào\s*khách\s*sạn|qua\s*đêm|tình\s*tứ)|chụp\s*lén\s*(?:đi\s*riêng|hẹn\s*hò|nắm\s*tay|hôn|vào\s*khách\s*sạn|qua\s*đêm)|bị\s*bắt\s*gặp\s*(?:hẹn\s*hò|hôn\s*nhau|nắm\s*tay\s*(?:tình\s*tứ|thân\s*mật)?|ôm\s*ấp|đi\s*riêng\s*(?:lúc\s*)?(?:nửa\s*đêm|khuya|đêm\s*muộn)|vào\s*(?:khách\s*sạn|căn\s*hộ\s*riêng|nhà\s*riêng)|qua\s*đêm)|qua\s*đêm\s*(?:tại|ở)\s*(?:khách\s*sạn|căn\s*hộ|nhà\s*riêng)|(?:nắm\s*tay|hôn\s*nhau|ôm\s*ấp)\s*(?:tình\s*tứ|thân\s*mật|giữa\s*đêm|lén\s*lút)|đồ\s*đôi\s*(?:hẹn\s*hò|bị\s*soi|tình\s*cảm)|lovestagram|cư\s*dân\s*mạng\s*(?:nghi\s*vấn|soi\s*ra|đồn)\s*(?:hẹn\s*hò|yêu\s*nhau)|tin\s*đồn\s*(?:hẹn\s*hò|tình\s*ái|yêu\s*nhau)|nghi\s*vấn\s*(?:hẹn\s*hò|yêu\s*nhau|tình\s*cảm)|lộ\s*hint\s*(?:hẹn\s*hò|yêu\s*nhau|tình\s*cảm))/i;
+const STRICT_ROMANTIC_NEGATION_RE =
+  /(?:không\s*(?:hề\s*)?(?:hẹn\s*hò|yêu\s*nhau|có\s*tình\s*cảm)|chỉ\s*là\s*(?:bạn\s*bè|đồng\s*nghiệp|anh\s*em|chị\s*em|hợp\s*tác)|bắt\s*gặp\s*(?:ở|tại)\s*(?:phòng\s*thu|studio|hậu\s*trường|sân\s*bay|sự\s*kiện|thảm\s*đỏ|show\s*diễn|fashion\s*week)|công\s*khai\s*(?:mv|album|single|track|ca\s*khúc|lịch\s*diễn|doanh\s*thu)|(?:xem|check|kiểm\s*tra|lướt|soi|theo\s*dõi)\s*(?:bxh|bảng\s*xếp\s*hạng|billboard|spotify|youtube|trending|melon|apple\s*music)|(?:làm\s*nhạc|thu\s*âm|phối\s*khí|sáng\s*tác|hợp\s*tác\s*(?:âm\s*nhạc|ca\s*khúc|bài\s*hát|dự\s*án)|featuring|collab|quay\s*mv|tập\s*luyện|tổng\s*duyệt|biểu\s*diễn)|(?:tham\s*dự|dự|góp\s*mặt|ngồi\s*(?:hàng\s*ghế\s*đầu|front\s*row)|chào\s*hỏi|trò\s*chuyện|giao\s*lưu|chụp\s*ảnh\s*chung)\s*(?:tại|ở|trong|cùng)?\s*(?:sự\s*kiện|show|fashion\s*week|thảm\s*đỏ|lễ\s*trao\s*giải|concert|tiệc|after[- ]?party|phòng\s*thu)|đi\s*(?:mua\s*sắm|shopping|cà\s*phê|cafe)\s*(?:cùng|với)\s*(?:bạn|nhóm\s*bạn|đồng\s*nghiệp|ekip)|trêu\s*đùa|cười\s*đùa\s*(?:cùng|với)\s*(?:bạn|đồng\s*nghiệp))/i;
+
+function classifyStrictRomanticSentence(sentence: string): {
+  status: ShowbizCelebrityRelationshipStatus;
+  statusLabel: string;
+} | null {
+  if (!sentence || sentence.trim().length < 12) return null;
+  if (STRICT_ROMANTIC_NEGATION_RE.test(sentence)) return null;
+  if (STRICT_ROMANTIC_MARRIED_RE.test(sentence)) {
+    return {
+      status: 'married_engaged',
+      statusLabel: /đính\s*hôn|cầu\s*hôn/i.test(sentence)
+        ? 'Đã đính hôn'
+        : 'Đã kết hôn / Vợ chồng',
+    };
+  }
+  if (STRICT_ROMANTIC_BREAKUP_RE.test(sentence)) {
+    return {
+      status: 'single_private',
+      statusLabel: /chia\s*tay|ly\s*hôn/i.test(sentence)
+        ? 'Vừa xác nhận chia tay'
+        : 'Độc thân / Giữ kín đời tư',
+    };
+  }
+  if (STRICT_ROMANTIC_PUBLIC_DATING_RE.test(sentence)) {
+    return {
+      status: 'public_dating',
+      statusLabel: 'Đang hẹn hò công khai',
+    };
+  }
+  if (
+    STRICT_ROMANTIC_RUMOR_RE.test(sentence) &&
+    isStrictAutoCelebrityDatingRumorText(sentence)
+  ) {
+    return {
+      status: 'rumored_dating',
+      statusLabel: 'Tin đồn hẹn hò / Lộ hint',
+    };
+  }
+  return null;
+}
+
 function detectStoryCelebrityRelationshipUpdates(
   state: ArkState,
   phone: ShowbizPhoneState,
@@ -3809,34 +3566,46 @@ function detectStoryCelebrityRelationshipUpdates(
     .map((t) => `${t.user || ''}\n${t.assistant || ''}`)
     .join('\n');
   if (
-    !/(hẹn hò|yêu nhau|công khai tình cảm|tin đồn tình ái|lộ hint|bắt gặp đi ăn|kết hôn|đính hôn|vợ chồng|chia tay|độc thân)/i.test(
-      recentText,
-    )
+    !STRICT_ROMANTIC_MARRIED_RE.test(recentText) &&
+    !STRICT_ROMANTIC_BREAKUP_RE.test(recentText) &&
+    !STRICT_ROMANTIC_PUBLIC_DATING_RE.test(recentText) &&
+    !STRICT_ROMANTIC_RUMOR_RE.test(recentText)
   ) {
     return [];
   }
 
   const mc = getShowbizMcProfile(state);
   const mcKeySet = new Set(
-    [mc.name, mc.realName, state.player?.name]
+    [mc.officialName || mc.name, mc.realName, state.player?.name]
       .filter(Boolean)
-      .map((s) => normalizeMatchKey(s)),
+      .map((s) => normalizeCelebrityEntityKey(s)),
   );
 
-  const candidates = new Map<string, { name: string; handle?: string; role?: string }>();
-  for (const c of phone.contacts || []) {
-    if (isInvalidCelebrityRelationshipName(c.name, c.role)) continue;
-    const k = normalizeMatchKey(c.name);
-    if (k && !mcKeySet.has(k)) {
-      candidates.set(k, { name: c.name, handle: c.handle, role: c.role });
+  // ƯU TIÊN NẠP DANH MỤC GỐC TRƯỚC để ROSÉ / JENNIE / LISA luôn ánh xạ về đúng tên chuẩn "Rosé (BLACKPINK)" / "Jennie (BLACKPINK)"
+  const candidates = new Map<
+    string,
+    { name: string; handle?: string; role?: string; marketRegion?: string }
+  >();
+  for (const tpl of GLOBAL_CELEBRITY_RELATIONSHIP_CATALOG) {
+    const k = normalizeCelebrityEntityKey(tpl.artistName);
+    if (k && !mcKeySet.has(k) && !candidates.has(k)) {
+      candidates.set(k, {
+        name: tpl.artistName,
+        handle: tpl.artistHandle,
+        role: tpl.artistRole,
+        marketRegion: tpl.marketRegion,
+      });
     }
   }
-  for (const entry of (phone.economy?.billboard || []).slice(0, 20)) {
-    const primary = entry.artist.split(/\s*(?:&|feat\.?|ft\.?|x|,)\s*/i)[0]?.trim();
-    if (!primary || isInvalidCelebrityRelationshipName(primary, 'Nghệ sĩ Top Billboard')) continue;
-    const k = normalizeMatchKey(primary);
-    if (primary && k && !mcKeySet.has(k) && !candidates.has(k)) {
-      candidates.set(k, { name: primary, role: 'Nghệ sĩ Top Billboard' });
+  for (const c of phone.contacts || []) {
+    if (isInvalidCelebrityRelationshipName(c.name, c.role)) continue;
+    const k = normalizeCelebrityEntityKey(c.name);
+    if (k && !mcKeySet.has(k) && !candidates.has(k)) {
+      candidates.set(k, {
+        name: formatCanonicalArtistDisplayName(c.name),
+        handle: c.handle,
+        role: c.role,
+      });
     }
   }
 
@@ -3844,44 +3613,41 @@ function detectStoryCelebrityRelationshipUpdates(
   const now = Date.now();
   const dayKey = clockStamp?.dayKey || 'day0';
 
-  for (const [, cand] of candidates) {
-    const escaped = cand.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const sentenceRe = new RegExp(`[^.\\n!?]*(?:^|[^\\p{L}\\p{N}])${escaped}(?:$|[^\\p{L}\\p{N}])[^.\\n!?]*`, 'giu');
+  for (const [entityKey, cand] of candidates) {
+    const baseName = cand.name.replace(/\s*\([^)]*\)\s*/g, '').trim();
+    if (baseName.length < 3) continue;
+    const escaped = baseName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const sentenceRe = new RegExp(
+      `[^.\\n!?]*(?:^|[^\\p{L}\\p{N}])${escaped}(?:$|[^\\p{L}\\p{N}])[^.\\n!?]*`,
+      'giu',
+    );
     const matches = recentText.match(sentenceRe);
     if (!matches || matches.length === 0) continue;
-    const hitSentence = matches.find((s) =>
-      /(hẹn hò|yêu nhau|công khai|tin đồn|lộ hint|bắt gặp|kết hôn|đính hôn|vợ chồng|chia tay|độc thân)/i.test(
-        s,
-      ),
-    );
-    if (!hitSentence) continue;
 
-    let status: ShowbizCelebrityRelationshipStatus = 'rumored_dating';
-    let statusLabel = 'Tin đồn hẹn hò / lộ hint';
-    if (/(kết hôn|đính hôn|vợ chồng|đám cưới)/i.test(hitSentence)) {
-      status = 'married_engaged';
-      statusLabel = /(đính hôn)/i.test(hitSentence)
-        ? 'Đã đính hôn'
-        : 'Đã kết hôn / Vợ chồng';
-    } else if (/(chia tay|độc thân|giữ kín)/i.test(hitSentence)) {
-      status = 'single_private';
-      statusLabel = /(chia tay)/i.test(hitSentence)
-        ? 'Vừa xác nhận chia tay'
-        : 'Độc thân / Giữ kín đời tư';
-    } else if (/(công khai|xác nhận hẹn hò|chính thức hẹn hò)/i.test(hitSentence)) {
-      status = 'public_dating';
-      statusLabel = 'Đang hẹn hò công khai';
+    let hitSentence = '';
+    let classified: { status: ShowbizCelebrityRelationshipStatus; statusLabel: string } | null = null;
+    for (const m of matches) {
+      const cls = classifyStrictRomanticSentence(m);
+      if (cls) {
+        hitSentence = m;
+        classified = cls;
+        break;
+      }
     }
+    if (!hitSentence || !classified) continue;
 
     const cleanSnippet = hitSentence.replace(/\s+/g, ' ').trim().slice(0, 180);
     found.push({
-      id: `celeb_story_${normalizeMatchKey(cand.name)}_${dayKey}`,
+      id: CATALOG_BY_ENTITY_KEY.has(entityKey)
+        ? `celeb_seed_${entityKey}`
+        : `celeb_story_${entityKey}_${dayKey}`,
       artistName: cand.name,
       ...(cand.handle ? { artistHandle: cand.handle } : {}),
       artistRole: cand.role || 'Nghệ sĩ trong cốt truyện',
-      status,
-      statusLabel,
-      headline: `${cand.name}: ${statusLabel} (cập nhật từ mạch truyện)`,
+      ...(cand.marketRegion ? { marketRegion: cand.marketRegion } : {}),
+      status: classified.status,
+      statusLabel: classified.statusLabel,
+      headline: `${cand.name}: ${classified.statusLabel} (cập nhật từ mạch truyện)`,
       detail: cleanSnippet,
       sourceOrigin: 'story',
       storyDayKey: dayKey,
@@ -3890,16 +3656,368 @@ function detectStoryCelebrityRelationshipUpdates(
       updatedAt: now,
       isBreakingToday: true,
     });
-    if (found.length >= 3) break;
+    if (found.length >= 4) break;
   }
 
   return found;
 }
 
 /**
+ * Xây dựng / đồng bộ thẻ tình trạng đời tư của CHÍNH NHÂN VẬT CHÍNH (Wavy / Main)
+ * để luôn hiển thị rõ ràng trong mục "Đời tư & Hẹn hò Sao" và có thể tìm thấy ngay.
+ * Mặc định giữ trạng thái Độc thân / Giữ kín đời tư nếu chưa có sự kiện tình cảm xác thực trong truyện hoặc người chơi chưa chỉnh tay.
+ */
+function buildMcCelebrityRelationshipRecord(
+  state: ArkState,
+  phone: ShowbizPhoneState,
+  existingMc: ShowbizCelebrityRelationshipRecord | undefined,
+  clockStamp: ReturnType<typeof getStoryClockStamp>,
+): ShowbizCelebrityRelationshipRecord {
+  const now = Date.now();
+  const mc = getShowbizMcProfile(state);
+  const mcName = mc.officialName || mc.name || state.player?.name || 'Wavy';
+  const mcHandle = mc.officialHandle || mc.handle || '@wavy';
+  const mcRole = mc.role || 'Nghệ sĩ · Nhân vật chính';
+  const dayKey = clockStamp?.dayKey || 'day_init';
+
+  // Quét 4 lượt gần nhất xem mạch truyện có sự kiện tình cảm xác thực cho Main không
+  const turns = (state.turns || []).slice(-4);
+  const recentText = turns.map((t) => `${t.user || ''}\n${t.assistant || ''}`).join('\n');
+  const nameTokens = Array.from(
+    new Set(
+      [mcName, mc.realName, state.player?.name]
+        .map((s) => String(s || '').trim())
+        .filter((s) => s.length >= 2),
+    ),
+  );
+
+  let storyDetected: {
+    status: ShowbizCelebrityRelationshipStatus;
+    statusLabel: string;
+    snippet: string;
+    partnerName?: string;
+  } | null = null;
+
+  for (const token of nameTokens) {
+    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const sentenceRe = new RegExp(
+      `[^.\\n!?]*(?:^|[^\\p{L}\\p{N}])${escaped}(?:$|[^\\p{L}\\p{N}])[^.\\n!?]*`,
+      'giu',
+    );
+    const matches = recentText.match(sentenceRe);
+    if (!matches) continue;
+    for (const s of matches) {
+      const cls = classifyStrictRomanticSentence(s);
+      if (cls) {
+        // Tìm xem trong cùng câu có nhắc tên NPC quen biết hoặc sao quốc tế nào làm đối phương không
+        let partnerName: string | undefined;
+        const lowerS = s.toLowerCase();
+        for (const c of phone.contacts || []) {
+          const cn = String(c.name || '').trim();
+          if (cn.length >= 2 && normalizeMatchKey(cn) !== normalizeMatchKey(mcName) && lowerS.includes(cn.toLowerCase())) {
+            partnerName = cn;
+            break;
+          }
+        }
+        storyDetected = {
+          status: cls.status,
+          statusLabel: cls.statusLabel,
+          snippet: s.replace(/\s+/g, ' ').trim().slice(0, 200),
+          ...(partnerName ? { partnerName } : {}),
+        };
+        break;
+      }
+    }
+    if (storyDetected) break;
+  }
+
+  // Nếu người chơi đã tự chỉnh trạng thái của Main bằng tay và không có sự kiện truyện mới hơn -> giữ nguyên
+  if (existingMc && existingMc.sourceOrigin === 'manual') {
+    return {
+      ...existingMc,
+      id: 'celeb_mc_self',
+      artistName: mcName,
+      artistHandle: mcHandle,
+      artistRole: `${mcRole} · Hồ sơ của bạn`,
+      isMcRecord: true,
+      isBreakingToday: existingMc.storyDayKey === dayKey,
+    };
+  }
+
+  if (storyDetected) {
+    return {
+      id: 'celeb_mc_self',
+      artistName: mcName,
+      artistHandle: mcHandle,
+      artistRole: `${mcRole} · Hồ sơ của bạn`,
+      ...(storyDetected.partnerName ? { partnerName: storyDetected.partnerName } : {}),
+      status: storyDetected.status,
+      statusLabel: storyDetected.statusLabel,
+      headline: storyDetected.partnerName
+        ? `${mcName} & ${storyDetected.partnerName}: ${storyDetected.statusLabel}`
+        : `${mcName}: ${storyDetected.statusLabel} (đồng bộ từ mạch truyện)`,
+      detail: storyDetected.snippet,
+      sourceOrigin: 'story',
+      storyDayKey: dayKey,
+      storyDateLabel: clockStamp?.dateLabel,
+      storyClockMinutes: clockStamp?.clockMinutes,
+      updatedAt: now,
+      isBreakingToday: true,
+      isMcRecord: true,
+      marketRegion: 'Hồ sơ của bạn',
+      ...(existingMc?.comments?.length ? { comments: existingMc.comments } : {}),
+    };
+  }
+
+  return {
+    id: 'celeb_mc_self',
+    artistName: mcName,
+    artistHandle: mcHandle,
+    artistRole: `${mcRole} · Hồ sơ của bạn`,
+    status: existingMc?.status && existingMc.sourceOrigin === 'story' ? existingMc.status : 'single_private',
+    statusLabel:
+      existingMc?.statusLabel && existingMc.sourceOrigin === 'story'
+        ? existingMc.statusLabel
+        : 'Độc thân / Giữ kín đời tư',
+    headline:
+      existingMc?.headline && existingMc.sourceOrigin === 'story'
+        ? existingMc.headline
+        : `${mcName} hiện đang giữ trạng thái độc thân kín tiếng, tập trung phát triển sự nghiệp`,
+    detail:
+      existingMc?.detail && existingMc.sourceOrigin === 'story'
+        ? existingMc.detail
+        : `Chưa có sự kiện hẹn hò hoặc tin đồn tình cảm xác thực nào của ${mcName} trên truyền thông. Bạn có thể tự cập nhật trạng thái hoặc chủ động tung tin đồn nếu muốn khuấy đảo MXH.`,
+    sourceOrigin: existingMc?.sourceOrigin === 'story' ? 'story' : 'showbiz_roster',
+    storyDayKey: existingMc?.storyDayKey || dayKey,
+    storyDateLabel: existingMc?.storyDateLabel || clockStamp?.dateLabel,
+    storyClockMinutes: existingMc?.storyClockMinutes || clockStamp?.clockMinutes,
+    updatedAt: existingMc?.updatedAt || now,
+    isBreakingToday: false,
+    isMcRecord: true,
+    marketRegion: 'Hồ sơ của bạn',
+    ...(existingMc?.comments?.length ? { comments: existingMc.comments } : {}),
+  };
+}
+
+/**
+ * Tạo tin đồn / bóc phốt / cập nhật đời tư thủ công do người chơi chủ động đăng trên mục Đời tư & Hẹn hò Sao.
+ * Hỗ trợ đủ 4 phân loại drama:
+ * - dating_hint: Tin đồn hẹn hò / Lộ hint
+ * - affair_cheating: Nghi vấn ngoại tình / Người thứ ba (giữ nguyên bạn đời/người yêu hiện tại nếu sao đã có đôi + gắn nhãn cảnh báo Scandal / Ngoại tình)
+ * - breakup_rift: Rạn nứt / Chia tay bí mật (giữ nguyên đối phương hiện tại + gắn nhãn Nghi vấn rạn nứt)
+ * - other_scandal: Scandal / Đời tư khác (giữ nguyên trạng thái nền + gắn nhãn Scandal đời tư)
+ */
+export function createManualCelebrityRumorRecord(
+  state: ArkState,
+  phone: ShowbizPhoneState,
+  input: {
+    artistName: string;
+    partnerName?: string;
+    status: ShowbizCelebrityRelationshipStatus;
+    dramaType?: ShowbizCelebrityDramaType;
+    headline?: string;
+    detail: string;
+    isMcTarget?: boolean;
+  },
+): {
+  nextPhone: ShowbizPhoneState;
+  record: ShowbizCelebrityRelationshipRecord;
+} {
+  const now = Date.now();
+  const clockStamp = getStoryClockStamp(state.memory?.storyClock);
+  const mc = getShowbizMcProfile(state);
+  const activeSocial = getActiveSocialIdentity(state);
+  const dramaType: ShowbizCelebrityDramaType =
+    input.dramaType || 'dating_hint';
+  const isScandalDrama = dramaType !== 'dating_hint';
+
+  const rawArtistInput = input.isMcTarget
+    ? mc.officialName || mc.name
+    : input.artistName.trim().slice(0, 72);
+  const canonicalResolved = input.isMcTarget
+    ? { entityKey: 'celeb_mc_self', artistName: rawArtistInput, catalogMatch: undefined }
+    : resolveCanonicalCelebrityIdentity(rawArtistInput);
+  const cleanArtist = canonicalResolved.artistName;
+  const targetEntityKey = canonicalResolved.entityKey;
+  const cleanPartnerInput = String(input.partnerName || '').trim().slice(0, 72);
+  const cleanDetail = input.detail.trim().slice(0, 340);
+
+  const existingList = phone.celebrityRelationships || [];
+  const existingMatches = existingList.filter((r) =>
+    input.isMcTarget
+      ? r.isMcRecord || r.id === 'celeb_mc_self'
+      : Boolean(targetEntityKey) &&
+        normalizeCelebrityEntityKey(r.artistName) === targetEntityKey,
+  );
+  const existingMatch = existingMatches.reduce<ShowbizCelebrityRelationshipRecord | undefined>(
+    (acc, cur) =>
+      acc ? mergeDuplicateCelebrityRecords(acc, cur, clockStamp?.dayKey || 'day_init') : cur,
+    undefined,
+  );
+  const hasExistingOfficialCouple = Boolean(
+    existingMatch &&
+      (existingMatch.status === 'public_dating' ||
+        existingMatch.status === 'married_engaged'),
+  );
+
+  const scandalBadgeLabel =
+    dramaType === 'affair_cheating'
+      ? 'Scandal / Ngoại tình'
+      : dramaType === 'breakup_rift'
+        ? 'Nghi vấn rạn nứt'
+        : dramaType === 'other_scandal'
+          ? 'Scandal đời tư'
+          : undefined;
+
+  // Nếu sao đang công khai hẹn hò / đã kết hôn và dính drama ngoại tình / rạn nứt / scandal khác -> GIỮ NGUYÊN đối phương nền & trạng thái nền, chỉ đính kèm nhãn cảnh báo Scandal!
+  const effectiveStatus: ShowbizCelebrityRelationshipStatus =
+    isScandalDrama && hasExistingOfficialCouple && existingMatch
+      ? existingMatch.status
+      : isScandalDrama
+        ? existingMatch?.status || 'rumored_dating'
+        : input.status;
+  const meta = getCelebrityRelationshipStatusMeta(effectiveStatus);
+
+  const preservedPartnerName =
+    isScandalDrama && hasExistingOfficialCouple
+      ? existingMatch?.partnerName
+      : !isScandalDrama
+        ? cleanPartnerInput || undefined
+        : dramaType === 'breakup_rift'
+          ? cleanPartnerInput || existingMatch?.partnerName
+          : existingMatch?.partnerName;
+  const preservedPartnerRole =
+    isScandalDrama && hasExistingOfficialCouple
+      ? existingMatch?.partnerRole
+      : undefined;
+  const thirdPartyName =
+    dramaType === 'affair_cheating'
+      ? cleanPartnerInput || undefined
+      : dramaType === 'other_scandal' && cleanPartnerInput && cleanPartnerInput !== preservedPartnerName
+        ? cleanPartnerInput
+        : undefined;
+
+  const defaultHeadline =
+    dramaType === 'affair_cheating'
+      ? `${cleanArtist} bị tố ngoại tình${thirdPartyName ? ` với ${thirdPartyName}` : ''}${preservedPartnerName ? ` sau lưng ${preservedPartnerName}` : ''}`
+      : dramaType === 'breakup_rift'
+        ? `${cleanArtist}${preservedPartnerName ? ` & ${preservedPartnerName}` : ''}: Nghi vấn rạn nứt / chia tay bí mật`
+        : dramaType === 'other_scandal'
+          ? `${cleanArtist} vướng lùm xùm scandal đời tư gây bão MXH`
+          : cleanPartnerInput
+            ? `${cleanArtist} & ${cleanPartnerInput}: ${meta.shortLabel}`
+            : `${cleanArtist}: ${meta.shortLabel}`;
+
+  const cleanHeadline =
+    String(input.headline || '').trim().slice(0, 160) || defaultHeadline;
+
+  const recordId = input.isMcTarget
+    ? 'celeb_mc_self'
+    : canonicalResolved.catalogMatch
+      ? `celeb_seed_${targetEntityKey}`
+      : `celeb_manual_${targetEntityKey || now}_${now.toString(36).slice(-4)}`;
+
+  const record: ShowbizCelebrityRelationshipRecord = {
+    id: canonicalResolved.catalogMatch ? `celeb_seed_${targetEntityKey}` : existingMatch?.id || recordId,
+    artistName: cleanArtist,
+    artistHandle: input.isMcTarget
+      ? mc.officialHandle || mc.handle
+      : canonicalResolved.catalogMatch?.artistHandle ||
+        existingMatch?.artistHandle ||
+        `@${(targetEntityKey || normalizeMatchKey(cleanArtist)).replace(/\s+/g, '') || 'showbiz'}`,
+    artistRole: input.isMcTarget
+      ? `${mc.role || 'Nghệ sĩ'} · Hồ sơ của bạn`
+      : canonicalResolved.catalogMatch?.artistRole ||
+        existingMatch?.artistRole ||
+        'Nhân vật Showbiz',
+    ...(preservedPartnerName ? { partnerName: preservedPartnerName } : {}),
+    ...(preservedPartnerRole ? { partnerRole: preservedPartnerRole } : {}),
+    status: effectiveStatus,
+    statusLabel:
+      isScandalDrama && hasExistingOfficialCouple && existingMatch
+        ? existingMatch.statusLabel
+        : scandalBadgeLabel || meta.fullLabel,
+    headline: cleanHeadline,
+    detail: cleanDetail,
+    sourceOrigin: 'manual',
+    storyDayKey: clockStamp?.dayKey || 'day_init',
+    storyDateLabel: clockStamp?.dateLabel,
+    storyClockMinutes: clockStamp?.clockMinutes,
+    updatedAt: now,
+    isBreakingToday: true,
+    isManualRumor: isScandalDrama || input.status === 'rumored_dating' ? true : undefined,
+    dramaType,
+    ...(scandalBadgeLabel ? { scandalBadgeLabel } : {}),
+    ...(thirdPartyName ? { scandalThirdPartyName: thirdPartyName } : {}),
+    ...(isScandalDrama
+      ? { scandalHeadline: cleanHeadline, scandalDetail: cleanDetail }
+      : {}),
+    ...(activeSocial.isClone
+      ? {
+          createdByClone: true,
+          createdByCloneName: activeSocial.displayName,
+          createdByCloneHandle: activeSocial.handle,
+          ...(activeSocial.avatarData
+            ? { createdByCloneAvatarData: activeSocial.avatarData }
+            : {}),
+        }
+      : {}),
+    ...(input.isMcTarget
+      ? { isMcRecord: true, marketRegion: 'Hồ sơ của bạn' }
+      : canonicalResolved.catalogMatch?.marketRegion || existingMatch?.marketRegion
+        ? {
+            marketRegion:
+              canonicalResolved.catalogMatch?.marketRegion ||
+              existingMatch?.marketRegion,
+          }
+        : {}),
+    // Reset bình luận cũ nếu đang bùng nổ drama mới để không dính câu "đẩy thuyền" cũ
+    ...(isScandalDrama
+      ? {}
+      : existingMatch?.comments?.length
+        ? { comments: existingMatch.comments }
+        : {}),
+  };
+
+  const filtered = existingList.filter((r) =>
+    input.isMcTarget
+      ? !r.isMcRecord && r.id !== 'celeb_mc_self'
+      : normalizeCelebrityEntityKey(r.artistName) !== targetEntityKey,
+  );
+
+  const ev: ShowbizPhoneToStoryEvent = {
+    id: `p2s_celeb_manual_${now}`,
+    kind: 'social',
+    summary: activeSocial.isClone
+      ? `Tài khoản ẩn danh ${activeSocial.displayName} (${activeSocial.handle}) vừa tung tin ${scandalBadgeLabel || record.statusLabel} về ${record.artistName}: ${record.headline}`
+      : `Bản tin Đời tư & Hẹn hò Sao: ${record.artistName}${record.partnerName ? ` & ${record.partnerName}` : ''} (${scandalBadgeLabel || record.statusLabel}) — ${record.headline}`,
+    ...(clockStamp
+      ? {
+          storyDateLabel: clockStamp.dateLabel,
+          storyClockMinutes: clockStamp.clockMinutes,
+        }
+      : {}),
+    createdAt: now,
+  };
+
+  return {
+    record,
+    nextPhone: {
+      ...phone,
+      celebrityRelationships: [record, ...filtered].slice(0, 220),
+      recentPhoneToStoryEvents: [ev, ...(phone.recentPhoneToStoryEvents || [])].slice(0, 18),
+      stateRevision: (phone.stateRevision || 0) + 1,
+    },
+  };
+}
+
+/**
  * Đồng bộ & cập nhật bảng tình trạng đời tư (hẹn hò, tin đồn, kết hôn, độc thân)
- * của dàn nghệ sĩ top / người nổi tiếng trên MXH theo đúng mốc in-game time.
- * Đảm bảo KHÔNG lặp tin cũ như mới xảy ra khi đã sang ngày mới.
+ * của 115+ nghệ sĩ/người nổi tiếng toàn cầu + hồ sơ chính chủ của Main (Wavy).
+ * KHÓA CHỐNG BỊA ĐẶT 100%:
+ * - Tuyệt đối KHÔNG tự sinh ngẫu nhiên tin đồn hẹn hò từ BXH Billboard hay danh bạ.
+ * - Tự động dọn sạch các thẻ Tin đồn ảo cũ (từ chart_ecosystem/showbiz_roster) trong save cũ.
+ * - Thẻ ở tab "Tin đồn" chỉ xuất hiện khi có diễn biến tin đồn THẬT trong mạch truyện hoặc người chơi chủ động tạo.
  */
 export function syncCelebrityRelationshipsWithWorld(
   state: ArkState,
@@ -3918,48 +4036,94 @@ export function syncCelebrityRelationshipsWithWorld(
   const region = resolveShowbizRegion(state, phone);
   const clockStamp = getStoryClockStamp(state.memory?.storyClock);
   const currentDayKey = clockStamp?.dayKey || 'day_init';
-  const prevDayKey = phone.lastCelebrityRelationshipDayKey || '';
-  const dayChanged = Boolean(prevDayKey && prevDayKey !== currentDayKey);
 
   const mc = getShowbizMcProfile(state);
   const mcKeySet = new Set(
-    [mc.name, mc.realName, state.player?.name]
+    [mc.officialName || mc.name, mc.realName, state.player?.name]
       .filter(Boolean)
-      .map((s) => normalizeMatchKey(s)),
+      .map((s) => normalizeCelebrityEntityKey(s)),
   );
 
-  // 1. Demote older records & purge junk cards (e.g. "Hàn", "âm", "nhạc", "quốc") so they never stay in Đời tư & Hẹn hò Sao
+  // 1. Giữ lại dữ liệu hợp lệ, tách riêng thẻ MC, GỘP TRÙNG theo khóa chuẩn (bỏ viết hoa toàn bộ như ROSÉ/JENNIE & bỏ dấu nhóm) và DỌN SẠCH tin đồn bịa
+  let existingMcRecord: ShowbizCelebrityRelationshipRecord | undefined;
   const existingMap = new Map<string, ShowbizCelebrityRelationshipRecord>();
+  const purgedLinkedPostIds = new Set<string>();
+
   for (const rec of phone.celebrityRelationships || []) {
-    if (isInvalidCelebrityRelationshipName(rec.artistName, rec.artistRole)) {
+    if (rec.isMcRecord || rec.id === 'celeb_mc_self') {
+      existingMcRecord = rec;
       continue;
     }
-    const key = normalizeMatchKey(rec.artistName);
-    if (!key || mcKeySet.has(key)) continue;
-    existingMap.set(key, {
+    if (isInvalidCelebrityRelationshipName(rec.artistName, rec.artistRole)) {
+      if (rec.linkedPostId) purgedLinkedPostIds.add(rec.linkedPostId);
+      continue;
+    }
+    const { entityKey, artistName: canonicalName, catalogMatch } =
+      resolveCanonicalCelebrityIdentity(rec.artistName);
+    if (!entityKey) continue;
+    if (mcKeySet.has(entityKey)) {
+      if (!existingMcRecord) existingMcRecord = { ...rec, isMcRecord: true };
+      continue;
+    }
+    const isManualEntry = Boolean(rec.sourceOrigin === 'manual' || rec.isManualRumor);
+    // KHÓA CHỐNG BỊA ĐẶT: xóa sạch các tin đồn hẹn hò tự sinh từ chart/roster cũ HOẶC tin đồn story cũ thiếu bằng chứng hẹn hò thân mật thực sự
+    const isFabricatedOldRumor =
+      rec.status === 'rumored_dating' &&
+      !isManualEntry &&
+      (rec.sourceOrigin !== 'story' ||
+        !isStrictAutoCelebrityDatingRumorText(`${rec.headline || ''} ${rec.detail || ''}`));
+    if (isFabricatedOldRumor) {
+      if (rec.linkedPostId) purgedLinkedPostIds.add(rec.linkedPostId);
+      continue;
+    }
+    const normalizedRec: ShowbizCelebrityRelationshipRecord = {
       ...rec,
-      isBreakingToday: rec.storyDayKey === currentDayKey,
-    });
+      id: catalogMatch ? `celeb_seed_${entityKey}` : rec.id,
+      artistName: canonicalName,
+      artistHandle: catalogMatch?.artistHandle || rec.artistHandle,
+      artistRole:
+        catalogMatch?.artistRole &&
+        (!rec.artistRole || rec.artistRole === 'Nghệ sĩ trong cốt truyện')
+          ? catalogMatch.artistRole
+          : rec.artistRole,
+      marketRegion: catalogMatch?.marketRegion || rec.marketRegion,
+      isBreakingToday:
+        rec.storyDayKey === currentDayKey &&
+        (rec.sourceOrigin === 'story' || rec.sourceOrigin === 'manual'),
+    };
+    const already = existingMap.get(entityKey);
+    existingMap.set(
+      entityKey,
+      already
+        ? mergeDuplicateCelebrityRecords(already, normalizedRec, currentDayKey)
+        : normalizedRec,
+    );
   }
 
   const seenSet = new Set<string>(phone.seenCelebrityGossipKeys || []);
   let addedOrUpdatedCount = 0;
   let featuredForPost: ShowbizCelebrityRelationshipRecord | null = null;
 
-  // 2. Story-driven celebrity relationship updates take highest priority
+  // 2. Cập nhật các sự kiện tình cảm xác thực từ mạch truyện chính (nếu có)
   const storyUpdates = detectStoryCelebrityRelationshipUpdates(
     state,
     phone,
     clockStamp,
   );
   for (const su of storyUpdates) {
-    const key = normalizeMatchKey(su.artistName);
+    const { entityKey, artistName: canonicalName, catalogMatch } =
+      resolveCanonicalCelebrityIdentity(su.artistName);
+    if (!entityKey) continue;
     const gossipKey = makeRelationshipGossipKey(
-      su.artistName,
+      canonicalName,
       su.status,
       currentDayKey,
     );
-    const prev = existingMap.get(key);
+    const prev = existingMap.get(entityKey);
+    // Không ghi đè nếu người chơi đã tự chỉnh thủ công thẻ này
+    if (prev && (prev.sourceOrigin === 'manual' || prev.isManualRumor)) {
+      continue;
+    }
     if (
       !prev ||
       prev.status !== su.status ||
@@ -3969,223 +4133,131 @@ export function syncCelebrityRelationshipsWithWorld(
       const mergedRecord: ShowbizCelebrityRelationshipRecord = prev
         ? {
             ...su,
-            id: prev.id || su.id,
+            id: catalogMatch ? `celeb_seed_${entityKey}` : prev.id || su.id,
+            artistName: canonicalName,
+            artistHandle:
+              catalogMatch?.artistHandle || prev.artistHandle || su.artistHandle,
+            artistRole:
+              catalogMatch?.artistRole || prev.artistRole || su.artistRole,
+            marketRegion: catalogMatch?.marketRegion || prev.marketRegion,
             ...(prev.comments && prev.comments.length > 0
               ? { comments: prev.comments }
               : {}),
           }
-        : su;
-      existingMap.set(key, mergedRecord);
+        : {
+            ...su,
+            artistName: canonicalName,
+            artistHandle: catalogMatch?.artistHandle || su.artistHandle,
+            artistRole: catalogMatch?.artistRole || su.artistRole,
+            ...(catalogMatch?.marketRegion
+              ? { marketRegion: catalogMatch.marketRegion }
+              : {}),
+          };
+      existingMap.set(entityKey, mergedRecord);
       seenSet.add(gossipKey);
       addedOrUpdatedCount += 1;
       if (!featuredForPost) featuredForPost = mergedRecord;
     }
   }
 
-  // 3. Seed realistic regional + global top celebrities (including Kim/Kylie/Kendall & K-pop/Hollywood/Sports)
-  if (existingMap.size < 36 || options?.forceNewUpdate) {
-    const prioritized = [
-      ...SEED_CELEBRITY_RELATIONSHIPS.filter((s) => s.regions.includes(region)),
-      ...SEED_CELEBRITY_RELATIONSHIPS.filter(
-        (s) => !s.regions.includes(region) && s.regions.includes('all'),
-      ),
-      ...SEED_CELEBRITY_RELATIONSHIPS.filter(
-        (s) => !s.regions.includes(region) && !s.regions.includes('all'),
-      ),
-    ];
-    for (const tpl of prioritized) {
-      if (existingMap.size >= 45) break;
-      const key = normalizeMatchKey(tpl.artistName);
-      if (!key || mcKeySet.has(key) || existingMap.has(key)) continue;
-      const rec: ShowbizCelebrityRelationshipRecord = {
-        id: `celeb_seed_${key}`,
-        artistName: tpl.artistName,
-        artistHandle: tpl.artistHandle,
-        artistRole: tpl.artistRole,
-        ...(tpl.partnerName ? { partnerName: tpl.partnerName } : {}),
-        ...(tpl.partnerRole ? { partnerRole: tpl.partnerRole } : {}),
-        status: tpl.status,
-        statusLabel: tpl.statusLabel,
-        headline: tpl.headline,
-        detail: tpl.detail,
-        sourceOrigin: 'showbiz_roster',
-        storyDayKey: currentDayKey,
-        storyDateLabel: clockStamp?.dateLabel,
-        storyClockMinutes: clockStamp?.clockMinutes,
-        updatedAt: now,
-        isBreakingToday: false,
-      };
-      existingMap.set(key, rec);
-      seenSet.add(makeRelationshipGossipKey(rec.artistName, rec.status, currentDayKey));
-      addedOrUpdatedCount += 1;
+  // 3. Nạp đầy đủ 115+ nghệ sĩ/ngôi sao toàn cầu (chỉ dùng trạng thái nền thực tế, 0 tin đồn bịa)
+  const prioritizedCatalog = [
+    ...GLOBAL_CELEBRITY_RELATIONSHIP_CATALOG.filter((s) =>
+      doesCatalogRegionMatchShowbizRegion(s.marketRegion, region),
+    ),
+    ...GLOBAL_CELEBRITY_RELATIONSHIP_CATALOG.filter(
+      (s) => !doesCatalogRegionMatchShowbizRegion(s.marketRegion, region),
+    ),
+  ];
+
+  for (const tpl of prioritizedCatalog) {
+    const key = normalizeCelebrityEntityKey(tpl.artistName);
+    if (!key || mcKeySet.has(key)) continue;
+    const prev = existingMap.get(key);
+    if (prev) {
+      // Đảm bảo tên hiển thị, handle và marketRegion luôn đồng nhất theo chuẩn danh mục gốc
+      if (
+        prev.artistName !== tpl.artistName ||
+        !prev.marketRegion ||
+        !prev.artistHandle
+      ) {
+        existingMap.set(key, {
+          ...prev,
+          id: `celeb_seed_${key}`,
+          artistName: tpl.artistName,
+          artistHandle: prev.artistHandle || tpl.artistHandle,
+          marketRegion: prev.marketRegion || tpl.marketRegion,
+        });
+      }
+      continue;
     }
+    const statusMeta = getCelebrityRelationshipStatusMeta(tpl.status);
+    const rec: ShowbizCelebrityRelationshipRecord = {
+      id: `celeb_seed_${key}`,
+      artistName: tpl.artistName,
+      artistHandle: tpl.artistHandle,
+      artistRole: tpl.artistRole,
+      ...(tpl.partnerName ? { partnerName: tpl.partnerName } : {}),
+      ...(tpl.partnerRole ? { partnerRole: tpl.partnerRole } : {}),
+      status: tpl.status,
+      statusLabel: statusMeta.fullLabel,
+      headline: tpl.headline,
+      detail: tpl.detail,
+      sourceOrigin: 'showbiz_roster',
+      storyDayKey: currentDayKey,
+      storyDateLabel: clockStamp?.dateLabel,
+      storyClockMinutes: clockStamp?.clockMinutes,
+      updatedAt: now - 1000,
+      isBreakingToday: false,
+      marketRegion: tpl.marketRegion,
+    };
+    existingMap.set(key, rec);
+    addedOrUpdatedCount += 1;
   }
 
-  // 4. Fresh evolution when in-game day advances OR user clicks "Cập nhật tin đời tư"
-  if (dayChanged || options?.forceNewUpdate) {
-    // Collect top chart artists not yet given a breaking update today
-    const chartPool: Array<{ name: string; rank: number; track: string }> = [];
-    for (const e of (phone.economy?.billboard || []).slice(0, 25)) {
-      const primary = e.artist.split(/\s*(?:&|feat\.?|ft\.?|x|,)\s*/i)[0]?.trim();
-      if (!primary || mcKeySet.has(normalizeMatchKey(primary))) continue;
-      if (!chartPool.some((c) => normalizeMatchKey(c.name) === normalizeMatchKey(primary))) {
-        chartPool.push({ name: primary, rank: e.rank, track: e.title });
-      }
-    }
+  // 4. Luôn đồng bộ thẻ Đời tư & Hẹn hò của CHÍNH MAIN (Wavy)
+  const mcRecord = buildMcCelebrityRelationshipRecord(
+    state,
+    phone,
+    existingMcRecord,
+    clockStamp,
+  );
 
-    // Try evolving an existing rumored couple OR picking a fresh unseen chart artist
-    const existingList = Array.from(existingMap.values());
-    let evolved: ShowbizCelebrityRelationshipRecord | null = null;
+  // Sắp xếp: Thẻ Main lên đầu nhóm của mình -> sự kiện từ truyện / người chơi tự tung tin -> còn lại
+  const otherRecords = Array.from(existingMap.values()).sort((a, b) => {
+    const breakDiff = (b.isBreakingToday ? 1 : 0) - (a.isBreakingToday ? 1 : 0);
+    if (breakDiff !== 0) return breakDiff;
+    const priorityScore = (r: ShowbizCelebrityRelationshipRecord) =>
+      r.sourceOrigin === 'manual' ? 3 : r.sourceOrigin === 'story' ? 2 : 1;
+    const pDiff = priorityScore(b) - priorityScore(a);
+    if (pDiff !== 0) return pDiff;
+    const regDiff =
+      (doesCatalogRegionMatchShowbizRegion(b.marketRegion || '', region) ? 1 : 0) -
+      (doesCatalogRegionMatchShowbizRegion(a.marketRegion || '', region) ? 1 : 0);
+    if (regDiff !== 0) return regDiff;
+    return b.updatedAt - a.updatedAt;
+  });
 
-    // A. Evolve an older rumor into fresh twist (only if not already updated today)
-    const oldRumor = existingList.find(
-      (r) =>
-        r.status === 'rumored_dating' &&
-        r.storyDayKey !== currentDayKey &&
-        !seenSet.has(
-          makeRelationshipGossipKey(r.artistName, 'public_dating', currentDayKey),
-        ),
-    );
-    if (oldRumor && (options?.forceNewUpdate || dayChanged)) {
-      const confirms = (now + existingList.length) % 2 === 0;
-      const nextStatus: ShowbizCelebrityRelationshipStatus = confirms
-        ? 'public_dating'
-        : 'single_private';
-      evolved = {
-        ...oldRumor,
-        status: nextStatus,
-        statusLabel: confirms
-          ? 'Đang hẹn hò công khai'
-          : 'Phủ nhận tin đồn / Độc thân',
-        headline: confirms
-          ? `${oldRumor.artistName} chính thức xác nhận mối quan hệ tình cảm sau chuỗi tin đồn`
-          : `Phía ${oldRumor.artistName} lên tiếng phủ nhận tin đồn hẹn hò, khẳng định chỉ là đồng nghiệp`,
-        detail: confirms
-          ? `Sau nhiều ngày netizen soi hint, đại diện của ${oldRumor.artistName} xác nhận cả hai đang tìm hiểu nghiêm túc và mong khán giả ủng hộ.`
-          : `Công ty quản lý của ${oldRumor.artistName} bác bỏ suy đoán trên MXH, cho biết lịch trình hiện tại hoàn toàn dành cho âm nhạc.`,
-        storyDayKey: currentDayKey,
-        storyDateLabel: clockStamp?.dateLabel,
-        storyClockMinutes: clockStamp?.clockMinutes,
-        updatedAt: now,
-        isBreakingToday: true,
-        linkedPostId: undefined,
-      };
-    }
-
-    // B. Otherwise pick a fresh top-chart artist with an unseen gossip angle for today
-    if (!evolved) {
-      const freshChartArtist = chartPool.find((c) => {
-        const key = normalizeMatchKey(c.name);
-        const cur = existingMap.get(key);
-        if (cur && cur.storyDayKey === currentDayKey && cur.isBreakingToday) {
-          return false;
-        }
-        return !seenSet.has(
-          makeRelationshipGossipKey(c.name, 'rumored_dating', currentDayKey),
-        );
-      });
-      if (freshChartArtist) {
-        const key = normalizeMatchKey(freshChartArtist.name);
-        const existingCur = existingMap.get(key);
-        const statuses: Array<{
-          status: ShowbizCelebrityRelationshipStatus;
-          label: string;
-          headline: string;
-          detail: string;
-          partner?: string;
-        }> = [
-          {
-            status: 'rumored_dating',
-            label: 'Tin đồn hẹn hò / Bắt gặp cùng nhau',
-            headline: `${freshChartArtist.name} (Top #${freshChartArtist.rank} BXH) bị bắt gặp đi ăn tối riêng sau tiệc âm nhạc`,
-            detail: `Giữa lúc ca khúc "${freshChartArtist.track}" đang phủ sóng BXH, hình ảnh ${freshChartArtist.name} rời tiệc cùng một nhân vật bí ẩn lập tức lọt top tìm kiếm MXH.`,
-            partner: 'Nhân vật bí ẩn trong giới giải trí',
-          },
-          {
-            status: 'public_dating',
-            label: 'Đang hẹn hò công khai',
-            headline: `${freshChartArtist.name} công khai ảnh sánh đôi đầy ngọt ngào giữa lịch trình tour`,
-            detail: `Fan quốc tế bày tỏ sự thích thú khi chủ nhân bản hit "${freshChartArtist.track}" thoải mái chia sẻ khoảnh khắc hạnh phúc bên nửa kia.`,
-            partner: existingCur?.partnerName || 'Nửa kia cùng ngành nghệ thuật',
-          },
-          {
-            status: 'single_private',
-            label: 'Độc thân / Giữ kín đời tư',
-            headline: `${freshChartArtist.name} khẳng định đang độc thân, dồn sức cho kỷ nguyên âm nhạc mới`,
-            detail: `Trong cuộc phỏng vấn mới nhất sau thành tích của "${freshChartArtist.track}", ${freshChartArtist.name} cười nói hiện chỉ muốn "hẹn hò với phòng thu".`,
-          },
-        ];
-        const picked =
-          statuses[(now + freshChartArtist.rank) % statuses.length];
-        evolved = {
-          id: existingCur?.id || `celeb_chart_${key}`,
-          artistName: freshChartArtist.name,
-          artistHandle:
-            existingCur?.artistHandle ||
-            `@${key.replace(/\s+/g, '') || 'artist'}`,
-          artistRole:
-            existingCur?.artistRole || `Nghệ sĩ Top #${freshChartArtist.rank} BXH`,
-          ...(picked.partner ? { partnerName: picked.partner } : {}),
-          status: picked.status,
-          statusLabel: picked.label,
-          headline: picked.headline,
-          detail: picked.detail,
-          sourceOrigin: 'chart_ecosystem',
-          storyDayKey: currentDayKey,
-          storyDateLabel: clockStamp?.dateLabel,
-          storyClockMinutes: clockStamp?.clockMinutes,
-          updatedAt: now,
-          isBreakingToday: true,
-        };
-      }
-    }
-
-    if (evolved) {
-      const k = normalizeMatchKey(evolved.artistName);
-      const prevRec = existingMap.get(k);
-      if (prevRec?.comments && prevRec.comments.length > 0) {
-        const evolvedComments = evolved.comments || [];
-        const existingIds = new Set(evolvedComments.map((c) => c.id));
-        const preservedComments = prevRec.comments.filter(
-          (c) => !existingIds.has(c.id),
-        );
-        evolved = {
-          ...evolved,
-          comments: [
-            ...preservedComments.filter((c) => c.isMc),
-            ...evolvedComments,
-            ...preservedComments.filter((c) => !c.isMc),
-          ].slice(0, 30),
-        };
-      }
-      existingMap.set(k, evolved);
-      seenSet.add(
-        makeRelationshipGossipKey(evolved.artistName, evolved.status, currentDayKey),
-      );
-      addedOrUpdatedCount += 1;
-      if (!featuredForPost) featuredForPost = evolved;
-    }
-  }
-
-  // Sort: breaking today first, then story-origin, then newest updatedAt
-  const sortedRecords = Array.from(existingMap.values())
-    .sort((a, b) => {
-      const breakDiff = (b.isBreakingToday ? 1 : 0) - (a.isBreakingToday ? 1 : 0);
-      if (breakDiff !== 0) return breakDiff;
-      const originDiff =
-        (b.sourceOrigin === 'story' ? 1 : 0) - (a.sourceOrigin === 'story' ? 1 : 0);
-      if (originDiff !== 0) return originDiff;
-      return b.updatedAt - a.updatedAt;
-    })
-    .slice(0, 60);
+  const sortedRecords = [mcRecord, ...otherRecords].slice(0, 220);
 
   let publishedPost: ShowbizPhonePost | undefined;
-  let nextPosts = phone.posts || [];
+  let nextPosts = (phone.posts || []).filter((p) => {
+    if (purgedLinkedPostIds.has(p.id)) return false;
+    // Dọn bài gossip tự động cũ về nhóm nhạc hoặc mảnh chữ gãy vụn (trừ bài do Main/Clone tự đăng)
+    if (!p.isMc && p.id.startsWith('sb_celeb_rel_')) {
+      const m = String(p.content || '').match(/\]\s*([^:\n]{2,42})\s*:/);
+      if (m && m[1] && isInvalidCelebrityRelationshipName(m[1].trim())) {
+        return false;
+      }
+    }
+    return true;
+  });
   let nextEvents = phone.recentPhoneToStoryEvents || [];
 
   const shouldPublish =
     Boolean(options?.publishGossipPost) &&
     Boolean(featuredForPost) &&
+    featuredForPost?.sourceOrigin === 'story' &&
     !featuredForPost?.linkedPostId;
 
   if (shouldPublish && featuredForPost) {
@@ -4222,8 +4294,8 @@ export function syncCelebrityRelationshipsWithWorld(
   };
 
   const summary = featuredForPost
-    ? `Cập nhật đời tư sao (${clockStamp?.dateLabel || 'hôm nay'}): ${featuredForPost.artistName} — ${featuredForPost.statusLabel}.`
-    : `Đã đồng bộ ${sortedRecords.length} hồ sơ tình trạng hẹn hò & kết hôn của nghệ sĩ top theo mốc thời gian hiện tại.`;
+    ? `Cập nhật từ mạch truyện (${clockStamp?.dateLabel || 'hôm nay'}): ${featuredForPost.artistName} — ${featuredForPost.statusLabel}.`
+    : `Đã đồng bộ ${sortedRecords.length} hồ sơ sao toàn cầu & hồ sơ của ${mcRecord.artistName} (đã khóa chống tự bịa tin đồn).`;
 
   return {
     nextPhone,
@@ -4259,12 +4331,17 @@ export function publishCelebrityRelationshipPost(
     }
   }
 
-  const post = createCelebrityGossipPostForRecord(state, target, clockStamp);
+  const post = createCelebrityGossipPostForRecord(state, target, clockStamp, {
+    publishAsActiveSocialIdentity: true,
+  });
   const now = Date.now();
+  const activeSocial = getActiveSocialIdentity(state);
   const ev: ShowbizPhoneToStoryEvent = {
     id: `p2s_celeb_pub_${now}`,
     kind: 'social',
-    summary: `Bản tin MXH vừa đăng về ${target.artistName} (${target.statusLabel}): ${target.headline}`,
+    summary: activeSocial.isClone
+      ? `Tài khoản ẩn danh ${activeSocial.displayName} (${activeSocial.handle}) vừa đăng bài MXH về ${target.artistName} (${target.scandalBadgeLabel || target.statusLabel}): ${target.scandalHeadline || target.headline}`
+      : `Bản tin MXH vừa đăng về ${target.artistName} (${target.scandalBadgeLabel || target.statusLabel}): ${target.scandalHeadline || target.headline}`,
     ...(clockStamp
       ? {
           storyDateLabel: clockStamp.dateLabel,
@@ -4303,12 +4380,12 @@ export function findArtistRelationshipRecord(
   phone: ShowbizPhoneState | undefined,
   artistName: string,
 ): ShowbizCelebrityRelationshipRecord | undefined {
-  const key = normalizeMatchKey(artistName);
+  const key = normalizeCelebrityEntityKey(artistName);
   if (!key || !phone?.celebrityRelationships?.length) return undefined;
   return phone.celebrityRelationships.find((r) => {
-    const rk = normalizeMatchKey(r.artistName);
+    const rk = normalizeCelebrityEntityKey(r.artistName);
     if (rk === key) return true;
-    const primaryArtist = normalizeMatchKey(
+    const primaryArtist = normalizeCelebrityEntityKey(
       artistName.split(/\s*(?:&|feat\.?|ft\.?|x|,)\s*/i)[0],
     );
     return Boolean(primaryArtist && rk === primaryArtist);
@@ -4324,7 +4401,10 @@ export function buildCelebrityRelationshipStoryPrompt(
   },
 ): string {
   const partnerPart = record.partnerName
-    ? ` (đối phương: ${record.partnerName}${record.partnerRole ? ` — ${record.partnerRole}` : ''})`
+    ? ` (đối phương hiện tại: ${record.partnerName}${record.partnerRole ? ` — ${record.partnerRole}` : ''})`
+    : '';
+  const scandalPart = record.scandalBadgeLabel
+    ? ` · CẢNH BÁO DRAMA: [${record.scandalBadgeLabel}]${record.scandalThirdPartyName ? ` (liên đới: ${record.scandalThirdPartyName})` : ''}`
     : '';
   const liveTime = (options?.currentPhoneClockLabel || record.storyDateLabel || '').trim();
   const timePart = liveTime ? ` · ${liveTime}` : '';
@@ -4334,10 +4414,11 @@ export function buildCelebrityRelationshipStoryPrompt(
       : Array.isArray(record.comments)
         ? record.comments
         : [];
-  const mcComments = allComments.filter((c) => c.isMc);
-  const otherComments = allComments.filter((c) => !c.isMc);
+  const mcOfficialComments = allComments.filter((c) => c.isMc && !c.isCloneAccount);
+  const cloneComments = allComments.filter((c) => c.isCloneAccount);
+  const otherComments = allComments.filter((c) => !c.isMc && !c.isCloneAccount);
 
-  const mcCommentsBlock = mcComments
+  const mcCommentsBlock = mcOfficialComments
     .map((c) => {
       const nested = (c.replies || [])
         .map(
@@ -4345,7 +4426,19 @@ export function buildCelebrityRelationshipStoryPrompt(
             `    ↳ ${r.authorName}${r.isArtistOwner ? ' [CHỦ KÊNH/NGHỆ SĨ]' : r.isMc ? ' [MAIN]' : ''}: "${r.text}"`,
         )
         .join('\n');
-      return `  - ${c.authorName}${c.authorHandle ? ` (${c.authorHandle})` : ''} [BÌNH LUẬN THẬT CỦA MAIN · ${c.likes || 0} thích]: "${c.text}"${nested ? `\n${nested}` : ''}`;
+      return `  - ${c.authorName}${c.authorHandle ? ` (${c.authorHandle})` : ''} [BÌNH LUẬN CHÍNH CHỦ CỦA MAIN · ${c.likes || 0} thích]: "${c.text}"${nested ? `\n${nested}` : ''}`;
+    })
+    .join('\n');
+
+  const cloneCommentsBlock = cloneComments
+    .map((c) => {
+      const nested = (c.replies || [])
+        .map(
+          (r) =>
+            `    ↳ ${r.authorName}${r.isArtistOwner ? ' [CHỦ KÊNH/NGHỆ SĨ]' : ''}: "${r.text}"`,
+        )
+        .join('\n');
+      return `  - ${c.authorName}${c.authorHandle ? ` (${c.authorHandle})` : ''} [TÀI KHOẢN ẨN DANH / NICK CLONE — CĐM & NHÂN VẬT KHÔNG BIẾT LÀ MAIN · ${c.likes || 0} thích]: "${c.text}"${nested ? `\n${nested}` : ''}`;
     })
     .join('\n');
 
@@ -4364,20 +4457,30 @@ export function buildCelebrityRelationshipStoryPrompt(
     })
     .join('\n');
 
+  const cloneSourceNote = record.createdByClone
+    ? `- NGUỒN TUNG TIN (KHÓA BẢO MẬT NICK CLONE): Bài bóc phốt / tin đồn này do tài khoản cư dân mạng ẩn danh ${record.createdByCloneName || 'Ẩn danh'} (${record.createdByCloneHandle || '@anon'}) tung lên mạng. Cộng đồng mạng và mọi nhân vật trong truyện CHỈ xem đây là tài khoản ẩn danh trên mạng, TUYỆT ĐỐI KHÔNG nhận ra người đứng sau là ${mcName}!`
+    : '';
+
   return [
     `[Tin Đời tư Sao trên MXH Showbiz${timePart}]`,
-    `${mcName} lướt MXH thấy cộng đồng mạng đang bàn tán về ${record.artistName} — Trạng thái: ${record.statusLabel}${partnerPart}.`,
-    `- Tiêu đề gốc: ${record.headline}`,
-    `- Diễn biến gốc: ${record.detail}`,
+    `${mcName} lướt MXH thấy cộng đồng mạng đang bàn tán về ${record.artistName} — Trạng thái: ${record.statusLabel}${partnerPart}${scandalPart}.`,
+    `- Tiêu đề gốc: ${record.scandalHeadline || record.headline}`,
+    `- Diễn biến gốc: ${record.scandalDetail || record.detail}`,
+    cloneSourceNote,
     mcCommentsBlock
-      ? `- NGUYÊN VĂN BÌNH LUẬN THẬT CỦA ${mcName.toUpperCase()} BÊN DƯỚI TIN NÀY (BẮT BUỘC GIỮ NGUYÊN 100%, TUYỆT ĐỐI CẤM TỰ BỊA CÂU KHÁC):\n${mcCommentsBlock}`
+      ? `- NGUYÊN VĂN BÌNH LUẬN CHÍNH CHỦ CỦA ${mcName.toUpperCase()} BÊN DƯỚI TIN NÀY (BẮT BUỘC GIỮ NGUYÊN 100%, TUYỆT ĐỐI CẤM TỰ BỊA CÂU KHÁC):\n${mcCommentsBlock}`
+      : '',
+    cloneCommentsBlock
+      ? `- NGUYÊN VĂN BÌNH LUẬN TỪ TÀI KHOẢN ẨN DANH / NICK CLONE (CĐM & NHÂN VẬT TRONG TRUYỆN KHÔNG ĐƯỢC NHẬN RA LÀ ${mcName.toUpperCase()}):\n${cloneCommentsBlock}`
       : '',
     otherCommentsBlock
       ? `- TOÀN BỘ PHẢN HỒI CỦA NGHỆ SĨ/CHỦ KÊNH & CỘNG ĐỒNG BÊN DƯỚI:\n${otherCommentsBlock}`
       : '',
-    mcComments.length > 0
-      ? `Hãy đưa tin tức showbiz này cùng ĐÚNG NGUYÊN VĂN bình luận thật của ${mcName} và toàn bộ chuỗi phản hồi bên trên vào mạch truyện chính khớp 100%, TUYỆT ĐỐI CẤM tự bịa nội dung bình luận khác.`
-      : `Hãy đưa tin tức showbiz bên ngoài này vào câu chuyện một cách tự nhiên (cuộc trò chuyện lướt qua, không khí giới giải trí hoặc phản ứng phù hợp bối cảnh hiện tại).`,
+    record.createdByClone || (cloneComments.length > 0 && mcOfficialComments.length === 0)
+      ? `KHÓA BẢO MẬT NICK CLONE: Tin đồn/bình luận trên đến từ tài khoản cư dân mạng ẩn danh trên mạng. Toàn bộ CĐM và các nhân vật trong truyện TUYỆT ĐỐI KHÔNG ĐƯỢC nhận ra hay nghi ngờ đó là ${mcName}! Hãy đưa tin tức và chuỗi phản hồi bên trên vào mạch truyện khớp 100% nguyên văn.`
+      : mcOfficialComments.length > 0
+        ? `Hãy đưa tin tức showbiz này cùng ĐÚNG NGUYÊN VĂN bình luận thật của ${mcName} và toàn bộ chuỗi phản hồi bên trên vào mạch truyện chính khớp 100%, TUYỆT ĐỐI CẤM tự bịa nội dung bình luận khác.`
+        : `Hãy đưa tin tức showbiz bên ngoài này vào câu chuyện một cách tự nhiên (cuộc trò chuyện lướt qua, không khí giới giải trí hoặc phản ứng phù hợp bối cảnh hiện tại).`,
   ]
     .filter(Boolean)
     .join('\n');

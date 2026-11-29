@@ -10,7 +10,10 @@ import type {
   ShowbizBankTransactionType,
   ShowbizBusinessCategory,
   ShowbizBusinessVenture,
+  ShowbizCompanyIndustry,
+  ShowbizCryptoSector,
   ShowbizEconomyState,
+  ShowbizFashionEditionTier,
   ShowbizFashionProductType,
   ShowbizLyricBarPresetId,
   ShowbizMarketAsset,
@@ -18,13 +21,18 @@ import type {
   ShowbizMusicChartEntry,
   ShowbizMusicReleaseType,
   ShowbizPhoneContact,
+  ShowbizPhonePost,
   ShowbizPhoneState,
   ShowbizPortfolioHolding,
+  ShowbizPrivateFundingRound,
+  ShowbizRedditPost,
   ShowbizStudioWavFile,
+  ShowbizThreadsPost,
   ShowbizVentureProductItem,
   ShowbizVisualImageMeta,
   ShowbizWallpaperConfig,
   ShowbizWallpaperThemeId,
+  ShowbizXPost,
 } from '../types/ark';
 import { callAiJsonOrText } from './api';
 import {
@@ -756,12 +764,40 @@ function buildInitialChartBoard(
 // STOCKS & CRYPTO MARKET ENGINE
 // ============================================================================
 
+export const CRYPTO_SECTOR_LABELS: Record<ShowbizCryptoSector, string> = {
+  ai_depin: 'Công nghệ AI & DePIN',
+  layer1: 'Layer 1 / Hạ tầng',
+  defi_rwa: 'DeFi & RWA',
+  meme_ent: 'Meme / Giải trí',
+};
+
+export const COMPANY_INDUSTRY_LABELS: Record<ShowbizCompanyIndustry, string> = {
+  record_label: 'Hãng thu âm / Quản lý nghệ sĩ',
+  fashion_streetwear: 'Thời trang & Streetwear',
+  media: 'Truyền thông',
+  multi_industry: 'Đa ngành',
+};
+
+export const FASHION_EDITION_TIER_LABELS: Record<ShowbizFashionEditionTier, string> = {
+  gr: 'Bản Thương Mại (GR)',
+  limited: 'Bản Giới Hạn (Limited)',
+  collab: 'Collab',
+};
+
+function roundMarketPrice(val: number): number {
+  const safe = Math.max(0.000001, val);
+  if (safe >= 10) return Number(safe.toFixed(2));
+  if (safe >= 0.1) return Number(safe.toFixed(4));
+  return Number(safe.toFixed(6));
+}
+
 interface MarketAssetSeed {
   id: string;
   symbol: string;
   name: string;
   kind: 'stock' | 'crypto';
   sector: string;
+  cryptoSector?: ShowbizCryptoSector;
   basePriceUsd: number;
   volatility: number;
 }
@@ -777,12 +813,41 @@ const MARKET_ASSET_SEEDS: ReadonlyArray<MarketAssetSeed> = [
   { id: 'stk_lvmh', symbol: 'LVMH', name: 'LVMH Luxury Group', kind: 'stock', sector: 'Thời trang Xa xỉ', basePriceUsd: 718.0, volatility: 0.025 },
   { id: 'stk_nflx', symbol: 'NFLX', name: 'Netflix Inc.', kind: 'stock', sector: 'Phim & Media', basePriceUsd: 894.2, volatility: 0.034 },
   { id: 'stk_aapl', symbol: 'AAPL', name: 'Apple Inc.', kind: 'stock', sector: 'Công nghệ', basePriceUsd: 232.6, volatility: 0.022 },
-  // Major Crypto Coins
-  { id: 'cry_btc', symbol: 'BTC', name: 'Bitcoin', kind: 'crypto', sector: 'Layer 1', basePriceUsd: 94250, volatility: 0.058 },
-  { id: 'cry_eth', symbol: 'ETH', name: 'Ethereum', kind: 'crypto', sector: 'Smart Contract', basePriceUsd: 3380, volatility: 0.068 },
-  { id: 'cry_sol', symbol: 'SOL', name: 'Solana', kind: 'crypto', sector: 'High-Speed L1', basePriceUsd: 214.5, volatility: 0.085 },
-  { id: 'cry_bnb', symbol: 'BNB', name: 'BNB', kind: 'crypto', sector: 'Exchange Token', basePriceUsd: 648.0, volatility: 0.052 },
-  { id: 'cry_ton', symbol: 'TON', name: 'Toncoin', kind: 'crypto', sector: 'Social Web3', basePriceUsd: 5.84, volatility: 0.082 },
+  // AI & DePIN Crypto (12 coins)
+  { id: 'cry_render', symbol: 'RENDER', name: 'Render Network', kind: 'crypto', sector: 'AI GPU Render', cryptoSector: 'ai_depin', basePriceUsd: 7.85, volatility: 0.095 },
+  { id: 'cry_tao', symbol: 'TAO', name: 'Bittensor', kind: 'crypto', sector: 'Decentralized AI', cryptoSector: 'ai_depin', basePriceUsd: 512.0, volatility: 0.102 },
+  { id: 'cry_fet', symbol: 'FET', name: 'Artificial Superintelligence Alliance', kind: 'crypto', sector: 'AI Agents', cryptoSector: 'ai_depin', basePriceUsd: 1.48, volatility: 0.096 },
+  { id: 'cry_near', symbol: 'NEAR', name: 'NEAR Protocol', kind: 'crypto', sector: 'AI Chain Abstraction', cryptoSector: 'ai_depin', basePriceUsd: 5.65, volatility: 0.088 },
+  { id: 'cry_virtual', symbol: 'VIRTUAL', name: 'Virtuals Protocol', kind: 'crypto', sector: 'AI Agent Launchpad', cryptoSector: 'ai_depin', basePriceUsd: 2.35, volatility: 0.125 },
+  { id: 'cry_wld', symbol: 'WLD', name: 'Worldcoin', kind: 'crypto', sector: 'AI Identity', cryptoSector: 'ai_depin', basePriceUsd: 2.42, volatility: 0.098 },
+  { id: 'cry_akt', symbol: 'AKT', name: 'Akash Network', kind: 'crypto', sector: 'DePIN Cloud GPU', cryptoSector: 'ai_depin', basePriceUsd: 3.45, volatility: 0.094 },
+  { id: 'cry_arkm', symbol: 'ARKM', name: 'Arkham Intelligence', kind: 'crypto', sector: 'AI On-chain Intel', cryptoSector: 'ai_depin', basePriceUsd: 1.92, volatility: 0.099 },
+  { id: 'cry_io', symbol: 'IO', name: 'io.net', kind: 'crypto', sector: 'DePIN AI Compute', cryptoSector: 'ai_depin', basePriceUsd: 2.85, volatility: 0.112 },
+  { id: 'cry_grt', symbol: 'GRT', name: 'The Graph', kind: 'crypto', sector: 'AI Data Indexing', cryptoSector: 'ai_depin', basePriceUsd: 0.245, volatility: 0.082 },
+  { id: 'cry_fil', symbol: 'FIL', name: 'Filecoin', kind: 'crypto', sector: 'DePIN Storage', cryptoSector: 'ai_depin', basePriceUsd: 5.15, volatility: 0.084 },
+  { id: 'cry_ar', symbol: 'AR', name: 'Arweave', kind: 'crypto', sector: 'Permanent AI Storage', cryptoSector: 'ai_depin', basePriceUsd: 21.4, volatility: 0.092 },
+  // Layer 1 / Infrastructure (9 coins)
+  { id: 'cry_btc', symbol: 'BTC', name: 'Bitcoin', kind: 'crypto', sector: 'Layer 1 Store of Value', cryptoSector: 'layer1', basePriceUsd: 94250, volatility: 0.058 },
+  { id: 'cry_eth', symbol: 'ETH', name: 'Ethereum', kind: 'crypto', sector: 'Layer 1 Smart Contract', cryptoSector: 'layer1', basePriceUsd: 3380, volatility: 0.068 },
+  { id: 'cry_sol', symbol: 'SOL', name: 'Solana', kind: 'crypto', sector: 'High-Speed L1', cryptoSector: 'layer1', basePriceUsd: 214.5, volatility: 0.085 },
+  { id: 'cry_bnb', symbol: 'BNB', name: 'BNB', kind: 'crypto', sector: 'BNB Smart Chain', cryptoSector: 'layer1', basePriceUsd: 648.0, volatility: 0.052 },
+  { id: 'cry_ton', symbol: 'TON', name: 'Toncoin', kind: 'crypto', sector: 'Social Layer 1', cryptoSector: 'layer1', basePriceUsd: 5.84, volatility: 0.082 },
+  { id: 'cry_avax', symbol: 'AVAX', name: 'Avalanche', kind: 'crypto', sector: 'Subnet Layer 1', cryptoSector: 'layer1', basePriceUsd: 38.4, volatility: 0.084 },
+  { id: 'cry_sui', symbol: 'SUI', name: 'Sui Network', kind: 'crypto', sector: 'Move Layer 1', cryptoSector: 'layer1', basePriceUsd: 3.72, volatility: 0.105 },
+  { id: 'cry_apt', symbol: 'APT', name: 'Aptos', kind: 'crypto', sector: 'Move Layer 1', cryptoSector: 'layer1', basePriceUsd: 11.2, volatility: 0.092 },
+  { id: 'cry_xrp', symbol: 'XRP', name: 'Ripple XRP', kind: 'crypto', sector: 'Global Settlement L1', cryptoSector: 'layer1', basePriceUsd: 1.84, volatility: 0.086 },
+  // DeFi & RWA (4 coins)
+  { id: 'cry_link', symbol: 'LINK', name: 'Chainlink', kind: 'crypto', sector: 'Oracle & RWA', cryptoSector: 'defi_rwa', basePriceUsd: 18.6, volatility: 0.078 },
+  { id: 'cry_uni', symbol: 'UNI', name: 'Uniswap', kind: 'crypto', sector: 'DeFi DEX', cryptoSector: 'defi_rwa', basePriceUsd: 11.4, volatility: 0.082 },
+  { id: 'cry_aave', symbol: 'AAVE', name: 'Aave Protocol', kind: 'crypto', sector: 'DeFi Lending', cryptoSector: 'defi_rwa', basePriceUsd: 218.5, volatility: 0.084 },
+  { id: 'cry_ondo', symbol: 'ONDO', name: 'Ondo Finance', kind: 'crypto', sector: 'Tokenized RWA', cryptoSector: 'defi_rwa', basePriceUsd: 1.42, volatility: 0.094 },
+  // Meme / Entertainment (6 coins)
+  { id: 'cry_doge', symbol: 'DOGE', name: 'Dogecoin', kind: 'crypto', sector: 'OG Meme Coin', cryptoSector: 'meme_ent', basePriceUsd: 0.385, volatility: 0.118 },
+  { id: 'cry_pepe', symbol: 'PEPE', name: 'Pepe', kind: 'crypto', sector: 'Viral Meme', cryptoSector: 'meme_ent', basePriceUsd: 0.000021, volatility: 0.145 },
+  { id: 'cry_bonk', symbol: 'BONK', name: 'Bonk', kind: 'crypto', sector: 'Solana Meme', cryptoSector: 'meme_ent', basePriceUsd: 0.000038, volatility: 0.142 },
+  { id: 'cry_shib', symbol: 'SHIB', name: 'Shiba Inu', kind: 'crypto', sector: 'Meme Ecosystem', cryptoSector: 'meme_ent', basePriceUsd: 0.000026, volatility: 0.128 },
+  { id: 'cry_wif', symbol: 'WIF', name: 'dogwifhat', kind: 'crypto', sector: 'Culture Meme', cryptoSector: 'meme_ent', basePriceUsd: 3.12, volatility: 0.148 },
+  { id: 'cry_floki', symbol: 'FLOKI', name: 'Floki Inu', kind: 'crypto', sector: 'Gaming & Meme', cryptoSector: 'meme_ent', basePriceUsd: 0.000215, volatility: 0.132 },
 ];
 
 function makeInitialHistory(base: number, seedKey: string, vol: number): number[] {
@@ -791,10 +856,10 @@ function makeInitialHistory(base: number, seedKey: string, vol: number): number[
   for (let i = 0; i < 8; i++) {
     const h = stableHash(`${seedKey}_${i}`);
     const pct = (((h % 1000) / 1000) - 0.48) * vol * 1.1;
-    cursor = Math.max(0.01, cursor * (1 + pct));
-    points.push(Number(cursor.toFixed(base >= 10 ? 2 : 4)));
+    cursor = Math.max(0.000001, cursor * (1 + pct));
+    points.push(roundMarketPrice(cursor));
   }
-  points.push(Number(base.toFixed(base >= 10 ? 2 : 4)));
+  points.push(roundMarketPrice(base));
   return points;
 }
 
@@ -857,7 +922,7 @@ export function detectMainCompanyFoundedInStory(
 ): {
   founded: boolean;
   detectedCompanyName?: string;
-  source?: 'story' | 'manual';
+  source?: 'story' | 'manual' | 'starting_profile';
 } {
   const existing = phone.economy;
   if (existing?.companyFounded === true) {
@@ -1084,6 +1149,417 @@ export function applyBrandStockEventImpact(
   };
 }
 
+export function computePrivateCompanyValuation(
+  state: ArkState,
+  phone: ShowbizPhoneState,
+  economy: ShowbizEconomyState,
+): number {
+  if (!economy.companyFounded) return 0;
+  const charter = Math.max(250_000, Number(economy.companyCharterCapitalUsd) || 500_000);
+  const cashComponent = Math.max(0, economy.companyBalanceUsd) * 0.85;
+
+  // Music catalog & streaming valuation
+  const releases = phone.musicReleases || [];
+  const totalStreams = releases.reduce(
+    (s, r) => s + (Number(r.spotifyStreams) || 0) + (Number(r.viewsCount) || 0),
+    0,
+  );
+  const musicCatalogVal = Math.round(totalStreams * 0.018 + releases.length * 420_000);
+
+  // Chart hits boost
+  const mc = getShowbizMcProfile(state);
+  const mcLower = (mc.name || '').toLowerCase();
+  const chartEntries = [
+    ...(economy.billboard || []),
+    ...(economy.billboardDaily || []),
+    ...(economy.melon || []),
+    ...(economy.albums || []),
+  ].filter(
+    (e) =>
+      e.isStoryArtist ||
+      (mcLower.length >= 2 && (e.artist || '').toLowerCase().includes(mcLower)),
+  );
+  const top10Hits = chartEntries.filter((e) => e.rank <= 10).length;
+  const top50Hits = chartEntries.filter((e) => e.rank <= 50).length;
+  const chartBrandPremium = top10Hits * 8_500_000 + top50Hits * 2_200_000;
+
+  // Fashion BST & active ventures valuation
+  const ventures = (economy.ventures || []).filter((v) => v.status !== 'exited');
+  const ventureRevenue = ventures.reduce((s, v) => s + (Number(v.totalRevenueUsd) || 0), 0);
+  const ventureEquity = ventures.reduce((s, v) => s + (Number(v.valuationUsd) || 0), 0);
+  const fashionBrandMultiple = Math.round(ventureRevenue * 3.8 + ventureEquity * 1.45);
+
+  // Fame & audience equity
+  const followers = phone.creatorStats?.instaFollowers || 0;
+  const listeners = phone.creatorStats?.spotifyMonthlyListeners || 0;
+  const ytSubs = phone.creatorStats?.youtubeSubscribers || 0;
+  const fameEquity = Math.round(followers * 0.45 + listeners * 0.75 + ytSubs * 0.35);
+
+  // Signed/completed contracts boost
+  const signedVal = (economy.contracts || [])
+    .filter((c) => c.status === 'active' || c.status === 'completed')
+    .reduce((s, c) => s + (Number(c.totalValueUsd) || 0), 0);
+
+  const computed = Math.round(
+    charter * 1.35 +
+      cashComponent +
+      musicCatalogVal +
+      chartBrandPremium +
+      fashionBrandMultiple +
+      fameEquity +
+      signedVal * 1.5,
+  );
+
+  // Respect latest private funding post-money floor so valuation never unrealistically collapses right after a round
+  const rounds = economy.companyFundingRounds || [];
+  const lastPostMoney = rounds.length > 0 ? rounds[rounds.length - 1].postMoneyValuationUsd : 0;
+  const existingFloor = Math.round((economy.companyPrivateValuationUsd || 0) * 0.92);
+
+  return Math.max(500_000, computed, Math.round(lastPostMoney * 0.96), existingFloor);
+}
+
+export interface CompanyIpoEligibility {
+  eligible: boolean;
+  isAlreadyPublic: boolean;
+  valuationUsd: number;
+  minValuationUsd: number;
+  companyCashUsd: number;
+  minCashUsd: number;
+  hitCount: number;
+  minHits: number;
+  hitTitles: string[];
+  missingReasons: string[];
+}
+
+export function checkCompanyIpoEligibility(
+  state: ArkState,
+  phone: ShowbizPhoneState,
+  economy: ShowbizEconomyState,
+): CompanyIpoEligibility {
+  const minValuationUsd = 100_000_000;
+  const minCashUsd = 5_000_000;
+  const minHits = 2;
+
+  const valuationUsd = computePrivateCompanyValuation(state, phone, economy);
+  const companyCashUsd = Math.max(0, Number(economy.companyBalanceUsd) || 0);
+  const isAlreadyPublic = Boolean(economy.companyIsPublicListed);
+
+  const hitTitles: string[] = [];
+  for (const rel of phone.musicReleases || []) {
+    const isHit =
+      (rel.spotifyStreams || 0) >= 10_000_000 ||
+      (rel.viewsCount || 0) >= 12_000_000 ||
+      (rel.billboardPeakRank !== undefined && rel.billboardPeakRank <= 50) ||
+      (rel.albumChartPeakRank !== undefined && rel.albumChartPeakRank <= 30);
+    if (isHit) {
+      hitTitles.push(`Nhạc: ${rel.title}`);
+    }
+  }
+  for (const v of economy.ventures || []) {
+    const isHit =
+      Boolean(v.soldOut) ||
+      (v.totalRevenueUsd || 0) >= 500_000 ||
+      (v.totalProfitUsd || 0) >= 250_000;
+    if (isHit) {
+      hitTitles.push(`Dự án/BST: ${v.name}`);
+    }
+  }
+
+  const missingReasons: string[] = [];
+  if (!economy.companyFounded) {
+    missingReasons.push('Chưa thành lập công ty riêng.');
+  }
+  if (valuationUsd < minValuationUsd) {
+    missingReasons.push(
+      `Định giá nội bộ đạt ${formatUsd(valuationUsd, { compact: true })} / yêu cầu tối thiểu $100M.`,
+    );
+  }
+  if (companyCashUsd < minCashUsd) {
+    missingReasons.push(
+      `Quỹ tiền mặt công ty ổn định ${formatUsd(companyCashUsd, { compact: true })} / yêu cầu tối thiểu $5M.`,
+    );
+  }
+  if (hitTitles.length < minHits) {
+    missingReasons.push(
+      `Có ${hitTitles.length}/${minHits} sản phẩm / dự án hit nổi bật (nhạc >=10M stream, Top BXH hoặc BST Sold Out / doanh thu >=$500K).`,
+    );
+  }
+
+  return {
+    eligible:
+      Boolean(economy.companyFounded) &&
+      !isAlreadyPublic &&
+      valuationUsd >= minValuationUsd &&
+      companyCashUsd >= minCashUsd &&
+      hitTitles.length >= minHits,
+    isAlreadyPublic,
+    valuationUsd,
+    minValuationUsd,
+    companyCashUsd,
+    minCashUsd,
+    hitCount: hitTitles.length,
+    minHits,
+    hitTitles,
+    missingReasons,
+  };
+}
+
+export function raisePrivateFundingRound(
+  state: ArkState,
+  phone: ShowbizPhoneState,
+  economy: ShowbizEconomyState,
+  stage: 'seed' | 'series_a' | 'series_b',
+):
+  | { ok: true; nextEconomy: ShowbizEconomyState; round: ShowbizPrivateFundingRound }
+  | { ok: false; error: string } {
+  if (!economy.companyFounded) {
+    return { ok: false, error: 'Cần thành lập công ty tư nhân trước khi gọi vốn.' };
+  }
+  if (economy.companyIsPublicListed) {
+    return { ok: false, error: 'Công ty đã IPO lên sàn chứng khoán — không thể gọi vốn tư nhân nữa.' };
+  }
+  const rounds = economy.companyFundingRounds || [];
+  if (rounds.some((r) => r.stage === stage)) {
+    return { ok: false, error: `Công ty đã hoàn tất vòng gọi vốn này rồi.` };
+  }
+  const currentEquity = Math.max(20, Math.min(100, economy.companyFounderEquityPct ?? 100));
+  const currentVal = computePrivateCompanyValuation(state, phone, economy);
+
+  const stageConfigs: Record<
+    'seed' | 'series_a' | 'series_b',
+    {
+      label: string;
+      investor: string;
+      equityPct: number;
+      minVal: number;
+      baseRaise: number;
+      valMult: number;
+      requireStage?: 'seed' | 'series_a';
+    }
+  > = {
+    seed: {
+      label: 'Vòng Seed',
+      investor: 'Sequoia Culture & Creative Ventures',
+      equityPct: 10,
+      minVal: 500_000,
+      baseRaise: 2_500_000,
+      valMult: 0.14,
+    },
+    series_a: {
+      label: 'Series A',
+      investor: 'A16Z Cultural Leadership Fund',
+      equityPct: 10,
+      minVal: 12_000_000,
+      baseRaise: 12_000_000,
+      valMult: 0.16,
+      requireStage: 'seed',
+    },
+    series_b: {
+      label: 'Series B',
+      investor: 'LVMH Luxury Ventures & Sony Strategic',
+      equityPct: 8,
+      minVal: 45_000_000,
+      baseRaise: 35_000_000,
+      valMult: 0.18,
+      requireStage: 'series_a',
+    },
+  };
+
+  const cfg = stageConfigs[stage];
+  if (cfg.requireStage && !rounds.some((r) => r.stage === cfg.requireStage)) {
+    return {
+      ok: false,
+      error: `Cần hoàn tất ${stageConfigs[cfg.requireStage].label} trước khi mở ${cfg.label}.`,
+    };
+  }
+  if (currentVal < cfg.minVal && stage !== 'seed') {
+    return {
+      ok: false,
+      error: `Định giá nội bộ hiện tại (${formatUsd(currentVal, { compact: true })}) chưa đạt ngưỡng ${formatUsd(cfg.minVal, { compact: true })} cho ${cfg.label}.`,
+    };
+  }
+  if (currentEquity - cfg.equityPct < 51) {
+    return {
+      ok: false,
+      error: 'Không thể bán thêm cổ phần khiến quyền kiểm soát của Main xuống dưới 51%.',
+    };
+  }
+
+  const now = Date.now();
+  const clockStamp = getStoryClockStamp(state.memory?.storyClock);
+  const raisedUsd = Math.round(Math.max(cfg.baseRaise, currentVal * cfg.valMult));
+  const postMoneyValuationUsd = Math.round(Math.max(currentVal + raisedUsd, raisedUsd / (cfg.equityPct / 100)));
+  const round: ShowbizPrivateFundingRound = {
+    id: `sb_fund_${stage}_${now}`,
+    stage,
+    stageLabel: cfg.label,
+    investorName: cfg.investor,
+    raisedUsd,
+    equitySoldPct: cfg.equityPct,
+    postMoneyValuationUsd,
+    storyDateLabel: clockStamp.dateLabel,
+    createdAt: now,
+  };
+
+  const tx: ShowbizBankTransaction = {
+    id: `sb_tx_fund_${stage}_${now}`,
+    account: 'company',
+    type: 'income',
+    title: `Gọi vốn ${cfg.label} từ ${cfg.investor}`,
+    amountUsd: raisedUsd,
+    note: `Chuyển nhượng ${cfg.equityPct}% cổ phần · Định giá Post-money ${formatUsd(postMoneyValuationUsd, { compact: true })}`,
+    createdAt: now,
+  };
+
+  return {
+    ok: true,
+    round,
+    nextEconomy: {
+      ...economy,
+      companyBalanceUsd: Number((economy.companyBalanceUsd + raisedUsd).toFixed(2)),
+      companyFounderEquityPct: Number((currentEquity - cfg.equityPct).toFixed(1)),
+      companyPrivateValuationUsd: postMoneyValuationUsd,
+      companyFundingRounds: [...rounds, round],
+      transactions: [tx, ...economy.transactions].slice(0, 120),
+    },
+  };
+}
+
+export function claimPrivateCompanyDividend(
+  state: ArkState,
+  phone: ShowbizPhoneState,
+  economy: ShowbizEconomyState,
+):
+  | { ok: true; nextEconomy: ShowbizEconomyState; dividendUsd: number }
+  | { ok: false; error: string } {
+  if (!economy.companyFounded) {
+    return { ok: false, error: 'Chưa thành lập công ty để chia lợi nhuận.' };
+  }
+  const clockStamp = getStoryClockStamp(state.memory?.storyClock);
+  if (economy.lastPrivateDividendDayKey === clockStamp.dayKey) {
+    return {
+      ok: false,
+      error: `Đã kết toán lợi nhuận / cổ tức công ty trong ngày ${clockStamp.dateStr}. Hãy chờ sang ngày truyện tiếp theo.`,
+    };
+  }
+  const valuationUsd = computePrivateCompanyValuation(state, phone, economy);
+  const musicBonus = (phone.musicReleases || []).reduce(
+    (s, r) =>
+      s +
+      Math.round(((r.spotifyStreams || 0) + (r.viewsCount || 0)) * 0.00045),
+    0,
+  );
+  const ventureBonus = (economy.ventures || [])
+    .filter((v) => v.status === 'active')
+    .reduce((s, v) => s + Math.round((v.totalRevenueUsd || 0) * 0.015), 0);
+  const baseYield = Math.round(valuationUsd * 0.0035);
+  const dividendUsd = Math.max(12_000, Math.min(4_500_000, baseYield + musicBonus + ventureBonus));
+  const now = Date.now();
+
+  const tx: ShowbizBankTransaction = {
+    id: `sb_tx_div_${now}`,
+    account: 'company',
+    type: 'business_profit',
+    title: `Lợi nhuận kinh doanh & bản quyền định kỳ — ${economy.companyName}`,
+    amountUsd: dividendUsd,
+    note: `Kỳ ${clockStamp.dateStr} · Định giá nội bộ ${formatUsd(valuationUsd, { compact: true })}`,
+    createdAt: now,
+  };
+
+  return {
+    ok: true,
+    dividendUsd,
+    nextEconomy: {
+      ...economy,
+      companyBalanceUsd: Number((economy.companyBalanceUsd + dividendUsd).toFixed(2)),
+      companyPrivateValuationUsd: valuationUsd,
+      lastPrivateDividendDayKey: clockStamp.dayKey,
+      transactions: [tx, ...economy.transactions].slice(0, 120),
+    },
+  };
+}
+
+export function registerCompanyIpo(
+  state: ArkState,
+  phone: ShowbizPhoneState,
+  economy: ShowbizEconomyState,
+):
+  | {
+      ok: true;
+      nextEconomy: ShowbizEconomyState;
+      stock: ShowbizMarketAsset;
+      ipoProceedsUsd: number;
+    }
+  | { ok: false; error: string } {
+  const elig = checkCompanyIpoEligibility(state, phone, economy);
+  if (elig.isAlreadyPublic) {
+    return { ok: false, error: 'Công ty đã niêm yết công khai trên sàn chứng khoán.' };
+  }
+  if (!elig.eligible) {
+    return {
+      ok: false,
+      error: `Chưa đủ điều kiện IPO: ${elig.missingReasons.join(' ')}`,
+    };
+  }
+  const now = Date.now();
+  const cleanName = economy.companyName || 'Wavy Entertainment';
+  const cleanTicker =
+    (economy.companyTicker || makeCompanyTicker(cleanName).ticker)
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '')
+      .slice(0, 5) || 'WAVY';
+  const ipoSharePrice = Number(
+    Math.max(18, Math.min(420, elig.valuationUsd / 2_000_000)).toFixed(2),
+  );
+  const ipoProceedsUsd = Math.round(elig.valuationUsd * 0.12);
+  const brandStock = buildMainCompanyBrandStockAsset(
+    state,
+    { ...phone, economy },
+    {
+      companyName: cleanName,
+      ticker: cleanTicker,
+      initialPriceUsd: ipoSharePrice,
+      driverNote: `IPO thành công! Định giá ${formatUsd(elig.valuationUsd, { compact: true })} · Giá chào sàn ${formatUsd(ipoSharePrice)}`,
+    },
+  );
+  const others = economy.marketAssets.filter(
+    (a) => a.id !== 'stk_story_company' && !a.isStoryLinked,
+  );
+  const tx: ShowbizBankTransaction = {
+    id: `sb_tx_ipo_list_${now}`,
+    account: 'company',
+    type: 'income',
+    title: `IPO Niêm yết sàn chứng khoán — Mã ${cleanTicker} (${cleanName})`,
+    amountUsd: ipoProceedsUsd,
+    note: `Huy động 12% vốn chào sàn ở định giá ${formatUsd(elig.valuationUsd, { compact: true })} · Giá IPO ${formatUsd(ipoSharePrice)}`,
+    createdAt: now,
+  };
+  const nextFounderEquity = Math.max(
+    45,
+    Number(((economy.companyFounderEquityPct ?? 100) * 0.88).toFixed(1)),
+  );
+
+  return {
+    ok: true,
+    stock: brandStock,
+    ipoProceedsUsd,
+    nextEconomy: {
+      ...economy,
+      companyTicker: cleanTicker,
+      companyIsPublicListed: true,
+      companyIpoListedAt: now,
+      companyInitialSharePriceUsd: ipoSharePrice,
+      companyPrivateValuationUsd: elig.valuationUsd,
+      companyFounderEquityPct: nextFounderEquity,
+      companyBalanceUsd: Number((economy.companyBalanceUsd + ipoProceedsUsd).toFixed(2)),
+      marketAssets: [brandStock, ...others],
+      transactions: [tx, ...economy.transactions].slice(0, 120),
+      lastMarketRefreshAt: now,
+      lastMarketSummary: `IPO Lịch sử! ${cleanName} (${cleanTicker}) chính thức lên sàn ở mức ${formatUsd(ipoSharePrice)}/cp.`,
+    },
+  };
+}
+
 export function foundMainShowbizCompany(
   state: ArkState,
   phone: ShowbizPhoneState,
@@ -1091,10 +1567,11 @@ export function foundMainShowbizCompany(
   input?: {
     companyName?: string;
     ticker?: string;
+    industry?: ShowbizCompanyIndustry;
     seedCapitalFromPersonalUsd?: number;
-    source?: 'story' | 'manual';
+    source?: 'story' | 'manual' | 'starting_profile';
   },
-): { ok: true; nextEconomy: ShowbizEconomyState; stock: ShowbizMarketAsset } | { ok: false; error: string } {
+): { ok: true; nextEconomy: ShowbizEconomyState; privateValuationUsd: number } | { ok: false; error: string } {
   const mc = getShowbizMcProfile(state);
   const defaultMeta = makeCompanyTicker(mc.name || mc.realName);
   const cleanName = (input?.companyName || defaultMeta.companyName)
@@ -1108,7 +1585,7 @@ export function foundMainShowbizCompany(
   )
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '')
-    .slice(0, 6) || defaultMeta.ticker;
+    .slice(0, 5) || defaultMeta.ticker;
 
   const seedTransfer =
     typeof input?.seedCapitalFromPersonalUsd === 'number' &&
@@ -1125,70 +1602,64 @@ export function foundMainShowbizCompany(
   }
 
   const now = Date.now();
-  const initialPriceUsd = computeInitialBrandSharePriceUsd(
-    state,
-    { ...phone, economy },
-    cleanName,
-  );
-  const brandStock = buildMainCompanyBrandStockAsset(
-    state,
-    { ...phone, economy },
-    {
-      companyName: cleanName,
-      ticker: cleanTicker,
-      initialPriceUsd,
-      driverNote: `Vừa thành lập công ty · Giá IPO khởi điểm ${formatUsd(initialPriceUsd)}`,
-    },
-  );
-
+  const industry: ShowbizCompanyIndustry = input?.industry || 'multi_industry';
+  const charterCapital = Math.max(250_000, seedTransfer || 500_000);
+  // Private Company by default: NEVER auto-list on the public stock exchange until explicit IPO!
   const others = economy.marketAssets.filter(
     (a) => a.id !== 'stk_story_company' && !a.isStoryLinked,
   );
+
   const nextTransactions = [...economy.transactions];
   if (seedTransfer > 0) {
     nextTransactions.unshift(
       {
-        id: `sb_tx_ipo_in_${now}`,
+        id: `sb_tx_found_in_${now}`,
         account: 'company',
         type: 'income',
         title: `Góp vốn điều lệ thành lập ${cleanName}`,
         amountUsd: seedTransfer,
-        note: `Mã niêm yết ${cleanTicker} · IPO ${formatUsd(initialPriceUsd)}`,
+        note: `Công ty Tư nhân (${cleanTicker}) · ${COMPANY_INDUSTRY_LABELS[industry]}`,
         createdAt: now + 1,
       },
       {
-        id: `sb_tx_ipo_out_${now}`,
+        id: `sb_tx_found_out_${now}`,
         account: 'personal',
         type: 'expense',
         title: `Góp vốn sáng lập ${cleanName}`,
         amountUsd: -seedTransfer,
-        note: 'Chuyển vốn thành lập công ty riêng',
+        note: 'Chuyển vốn thành lập công ty tư nhân riêng',
         createdAt: now,
       },
     );
   }
 
+  const draftEco: ShowbizEconomyState = {
+    ...economy,
+    companyName: cleanName,
+    companyFounded: true,
+    companyFoundedAt: economy.companyFoundedAt || now,
+    companyTicker: cleanTicker,
+    companyIndustry: industry,
+    companyCharterCapitalUsd: charterCapital,
+    companyIsPublicListed: false,
+    companyFounderEquityPct: economy.companyFounderEquityPct ?? 100,
+    companyFundingRounds: economy.companyFundingRounds || [],
+    companyFoundedSource: input?.source || 'manual',
+    personalBalanceUsd: Number((economy.personalBalanceUsd - seedTransfer).toFixed(2)),
+    companyBalanceUsd: Number((economy.companyBalanceUsd + seedTransfer).toFixed(2)),
+    marketAssets: others,
+    transactions: nextTransactions.slice(0, 120),
+  };
+
+  const privateValuationUsd = computePrivateCompanyValuation(state, phone, draftEco);
+
   return {
     ok: true,
-    stock: brandStock,
+    privateValuationUsd,
     nextEconomy: {
-      ...economy,
-      companyName: cleanName,
-      companyFounded: true,
-      companyFoundedAt: economy.companyFoundedAt || now,
-      companyTicker: cleanTicker,
-      companyInitialSharePriceUsd: initialPriceUsd,
-      companyFoundedSource: input?.source || 'manual',
-      personalBalanceUsd: Number(
-        (economy.personalBalanceUsd - seedTransfer).toFixed(2),
-      ),
-      companyBalanceUsd: Number(
-        (economy.companyBalanceUsd + seedTransfer).toFixed(2),
-      ),
-      marketAssets: [brandStock, ...others],
-      transactions: nextTransactions.slice(0, 120),
-      lastMarketRefreshAt: now,
-      lastMarketSummary: `Chính thức mở giao dịch ${cleanTicker} (${cleanName}) ở mức khởi điểm ${formatUsd(initialPriceUsd)}.`,
+      ...draftEco,
+      companyPrivateValuationUsd: privateValuationUsd,
+      lastMarketSummary: `Đã thành lập Công ty Tư nhân ${cleanName} (${cleanTicker}) · Định giá nội bộ ${formatUsd(privateValuationUsd, { compact: true })} (chưa IPO lên sàn).`,
     },
   };
 }
@@ -1282,12 +1753,39 @@ export function createInitialShowbizEconomyState(
 ): ShowbizEconomyState {
   const now = Date.now();
   const mc = getShowbizMcProfile(state);
-  const companyDetection = detectMainCompanyFoundedInStory(state, phone);
-  const defaultMeta = makeCompanyTicker(
-    companyDetection.detectedCompanyName || mc.name || mc.realName,
+  const startingCo = state.player?.startingCompany;
+  const hasStartingCompany = Boolean(
+    startingCo && startingCo.enabled && startingCo.name?.trim(),
   );
-  const companyName = companyDetection.detectedCompanyName || defaultMeta.companyName;
-  const ticker = makeCompanyTicker(companyName).ticker;
+  const companyDetection = detectMainCompanyFoundedInStory(state, phone);
+  const isFounded = hasStartingCompany || companyDetection.founded;
+  const defaultMeta = makeCompanyTicker(
+    (hasStartingCompany ? startingCo?.name : companyDetection.detectedCompanyName) ||
+      mc.name ||
+      mc.realName,
+  );
+  const companyName = hasStartingCompany
+    ? startingCo!.name.trim().slice(0, 80)
+    : companyDetection.detectedCompanyName || defaultMeta.companyName;
+  const rawStartingTicker = hasStartingCompany
+    ? String(startingCo?.ticker || '')
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '')
+        .slice(0, 5)
+    : '';
+  const ticker =
+    rawStartingTicker.length >= 2
+      ? rawStartingTicker
+      : makeCompanyTicker(companyName).ticker;
+  const companyIndustry: ShowbizCompanyIndustry =
+    hasStartingCompany && startingCo?.industry
+      ? startingCo.industry
+      : 'record_label';
+  const charterCapitalUsd = hasStartingCompany
+    ? Math.max(10_000, Math.round(Number(startingCo?.charterCapitalUsd || 250_000)))
+    : companyDetection.founded
+      ? 85_000
+      : 0;
   const clockStamp = getStoryClockStamp(state.memory?.storyClock);
   const initTurnCount = (state.turns || []).length;
   const initDailyCycleKey = `${clockStamp.dayKey}::t${initTurnCount}`;
@@ -1303,10 +1801,6 @@ export function createInitialShowbizEconomyState(
   const melon = buildInitialChartBoard('melon', state, phone, storyCandidates);
   const albums = buildInitialChartBoard('albums', state, phone, storyCandidates);
 
-  const initialBrandPrice = companyDetection.founded
-    ? computeInitialBrandSharePriceUsd(state, phone, companyName)
-    : undefined;
-
   const baseGlobalAssets: ShowbizMarketAsset[] = MARKET_ASSET_SEEDS.map((s) => {
     const history = makeInitialHistory(s.basePriceUsd, `${s.id}_${mc.realName}`, s.volatility);
     const prevPriceUsd = history[history.length - 2] || s.basePriceUsd;
@@ -1317,24 +1811,17 @@ export function createInitialShowbizEconomyState(
       name: s.name,
       kind: s.kind,
       sector: s.sector,
+      ...(s.cryptoSector ? { cryptoSector: s.cryptoSector } : {}),
       priceUsd,
       prevPriceUsd,
-      changePct: Number((((priceUsd - prevPriceUsd) / prevPriceUsd) * 100).toFixed(2)),
+      changePct: Number((((priceUsd - prevPriceUsd) / Math.max(0.0000001, prevPriceUsd)) * 100).toFixed(2)),
       history,
     };
   });
 
-  // Chỉ niêm yết cổ phiếu thương hiệu của Main khi đã thành lập công ty trong truyện/save (giá khởi điểm $2–$8)
-  const marketAssets: ShowbizMarketAsset[] = companyDetection.founded
-    ? [
-        buildMainCompanyBrandStockAsset(state, phone, {
-          companyName,
-          ticker,
-          initialPriceUsd: initialBrandPrice,
-        }),
-        ...baseGlobalAssets,
-      ]
-    : baseGlobalAssets;
+  // Công ty mới thành lập mặc định là CÔNG TY TƯ NHÂN (Private Company, chưa IPO).
+  // Tuyệt đối không tự động niêm yết mã cổ phiếu của Main lên sàn chứng khoán công khai cho đến khi đủ điều kiện & bấm Đăng ký IPO!
+  const marketAssets: ShowbizMarketAsset[] = baseGlobalAssets;
 
   const cardDigits = String(1000 + (stableHash(mc.realName || 'main') % 9000));
 
@@ -1357,42 +1844,45 @@ export function createInitialShowbizEconomyState(
       note: 'Chuẩn bị trang phục & phòng thu',
       createdAt: now - 3600_000 * 9,
     },
-    ...(companyDetection.founded
+    ...(isFounded
       ? [
           {
             id: `sb_tx_init_3_${now}`,
             account: 'company' as const,
             type: 'income' as const,
-            title: 'Vốn hoạt động & doanh thu ban đầu của công ty',
-            amountUsd: 85000,
-            note: `Tài khoản doanh nghiệp ${companyName}`,
+            title: hasStartingCompany
+              ? `Góp vốn điều lệ khởi lập ${companyName} (${ticker})`
+              : 'Vốn hoạt động & doanh thu ban đầu của công ty',
+            amountUsd: charterCapitalUsd,
+            note: `${COMPANY_INDUSTRY_LABELS[companyIndustry]} · Công ty tư nhân (chưa IPO)`,
             createdAt: now - 3600_000 * 28,
           },
         ]
       : []),
   ];
 
-  const starterVentures: ShowbizBusinessVenture[] = companyDetection.founded
-    ? [
-        {
-          id: `sb_biz_init_1_${now}`,
-          name: `Studio & Production ${mc.name}`,
-          category: 'venue_studio',
-          account: 'company',
-          investedUsd: 45000,
-          valuationUsd: 51500,
-          monthlyYieldPct: 10.5,
-          riskLevel: 'low',
-          status: 'active',
-          cyclesSettled: 1,
-          totalProfitUsd: 4725,
-          lastCycleNetUsd: 4725,
-          lastStoryImpact: 'Lịch thu âm và hợp tác nội bộ ổn định',
-          createdAt: now - 86400_000 * 14,
-          updatedAt: now - 3600_000 * 12,
-        },
-      ]
-    : [];
+  const starterVentures: ShowbizBusinessVenture[] =
+    companyDetection.founded && !hasStartingCompany
+      ? [
+          {
+            id: `sb_biz_init_1_${now}`,
+            name: `Studio & Production ${mc.name}`,
+            category: 'venue_studio',
+            account: 'company',
+            investedUsd: 45000,
+            valuationUsd: 51500,
+            monthlyYieldPct: 10.5,
+            riskLevel: 'low',
+            status: 'active',
+            cyclesSettled: 1,
+            totalProfitUsd: 4725,
+            lastCycleNetUsd: 4725,
+            lastStoryImpact: 'Lịch thu âm và hợp tác nội bộ ổn định',
+            createdAt: now - 86400_000 * 14,
+            updatedAt: now - 3600_000 * 12,
+          },
+        ]
+      : [];
 
   const playerAssets = state.player?.assets;
   const seededRealEstate = normalizeRealEstateList(playerAssets?.realEstate || []);
@@ -1408,6 +1898,10 @@ export function createInitialShowbizEconomyState(
       ? Number(playerAssets.cashUsd.toFixed(2))
       : 128400;
 
+  const initialPrivateValuation = isFounded
+    ? Math.max(Math.round(charterCapitalUsd * 1.45), 250_000)
+    : 0;
+
   return {
     billboard,
     billboardDaily,
@@ -1419,15 +1913,22 @@ export function createInitialShowbizEconomyState(
     marketAssets,
     holdings: [],
     personalBalanceUsd: initialPersonalBalance,
-    companyBalanceUsd: companyDetection.founded ? 85000 : 0,
+    companyBalanceUsd: isFounded ? charterCapitalUsd : 0,
     companyName,
-    companyFounded: companyDetection.founded,
-    ...(companyDetection.founded
+    companyFounded: isFounded,
+    companyIsPublicListed: false,
+    ...(isFounded
       ? {
           companyFoundedAt: now,
           companyTicker: ticker,
-          companyInitialSharePriceUsd: initialBrandPrice,
-          companyFoundedSource: companyDetection.source || 'story',
+          companyIndustry,
+          companyCharterCapitalUsd: charterCapitalUsd,
+          companyPrivateValuationUsd: initialPrivateValuation,
+          companyFounderEquityPct: 100,
+          companyFundingRounds: [],
+          companyFoundedSource: hasStartingCompany
+            ? 'starting_profile'
+            : companyDetection.source || 'story',
         }
       : {}),
     bankCardLast4: cardDigits,
@@ -1446,9 +1947,9 @@ export function createInitialShowbizEconomyState(
     lastMarketRefreshAt: now,
     lastStorySyncTurnCount: (state.turns || []).length,
     lastChartSummary: 'Đồng bộ dữ liệu Billboard Hot 100, BXH Khu vực & nghệ sĩ trong save.',
-    lastMarketSummary: companyDetection.founded
-      ? `Đang niêm yết ${ticker} (${formatUsd(initialBrandPrice || 3.5)}) cùng cổ phiếu giải trí quốc tế & Coin.`
-      : 'Cập nhật cổ phiếu giải trí quốc tế & Coin (cổ phiếu thương hiệu riêng mở sau khi thành lập công ty).',
+    lastMarketSummary: isFounded
+      ? `${companyName} đang vận hành dưới mô hình Công ty Tư nhân (Định giá nội bộ ${formatUsd(initialPrivateValuation)} · Chưa IPO). Sàn gồm cổ phiếu quốc tế & 30+ đồng Coin.`
+      : 'Cập nhật cổ phiếu giải trí quốc tế & 30+ đồng Coin (công ty riêng vận hành tư nhân trước khi IPO).',
   };
 }
 
@@ -1491,6 +1992,10 @@ export function ensureShowbizEconomyState(
           isForeignCreatorForRegion(`${e.artist || ''} ${e.title || ''}`, region),
       );
 
+    const startingCo = state.player?.startingCompany;
+    const hasStartingCompany = Boolean(
+      startingCo && startingCo.enabled && startingCo.name?.trim(),
+    );
     const companyDetection = detectMainCompanyFoundedInStory(state, phone);
     const hasExistingBrandStock = existingMarketAssets.some(
       (a) => a.id === 'stk_story_company' || a.isStoryLinked,
@@ -1499,32 +2004,116 @@ export function ensureShowbizEconomyState(
       (h) => h.assetId === 'stk_story_company' && h.quantity > 0,
     );
     const isCompanyFounded = Boolean(
-      existing.companyFounded === true || companyDetection.founded || hasBrandHolding,
+      existing.companyFounded === true ||
+        hasStartingCompany ||
+        companyDetection.founded ||
+        hasBrandHolding,
+    );
+    // Chỉ mở niêm yết sàn chứng khoán khi người chơi đã chủ động IPO (hoặc save cũ đang nắm giữ cổ phiếu stk_story_company)
+    const isPublicListed = Boolean(
+      isCompanyFounded && (existing.companyIsPublicListed === true || hasBrandHolding),
     );
 
-    let reconciledMarketAssets = existingMarketAssets;
-    let resolvedCompanyName = existing.companyName;
-    let resolvedCompanyTicker = existing.companyTicker;
+    const mcForSeeds = getShowbizMcProfile(state);
+    const seedById = new Map(MARKET_ASSET_SEEDS.map((s) => [s.id, s]));
+    const existingById = new Map<string, ShowbizMarketAsset>();
+    let reconciledMarketAssets: ShowbizMarketAsset[] = existingMarketAssets.map((a) => {
+      const matchedSeed = seedById.get(a.id);
+      const enriched: ShowbizMarketAsset = {
+        ...a,
+        ...(matchedSeed?.cryptoSector && !a.cryptoSector
+          ? { cryptoSector: matchedSeed.cryptoSector }
+          : {}),
+      };
+      existingById.set(a.id, enriched);
+      return enriched;
+    });
+
+    // Tự động bổ sung đầy đủ 30+ đồng Coin thực tế (AI/DePIN, Layer 1, DeFi/RWA, Meme) & cổ phiếu toàn cầu vào save cũ
+    for (const s of MARKET_ASSET_SEEDS) {
+      if (!existingById.has(s.id)) {
+        const history = makeInitialHistory(
+          s.basePriceUsd,
+          `${s.id}_${mcForSeeds.realName}`,
+          s.volatility,
+        );
+        const prevPriceUsd = history[history.length - 2] || s.basePriceUsd;
+        const priceUsd = history[history.length - 1] || s.basePriceUsd;
+        reconciledMarketAssets.push({
+          id: s.id,
+          symbol: s.symbol,
+          name: s.name,
+          kind: s.kind,
+          sector: s.sector,
+          ...(s.cryptoSector ? { cryptoSector: s.cryptoSector } : {}),
+          priceUsd,
+          prevPriceUsd,
+          changePct: Number(
+            (((priceUsd - prevPriceUsd) / Math.max(0.0000001, prevPriceUsd)) * 100).toFixed(2),
+          ),
+          history,
+        });
+      }
+    }
+
+    let resolvedCompanyName =
+      existing.companyName ||
+      (hasStartingCompany ? startingCo!.name.trim().slice(0, 80) : '') ||
+      companyDetection.detectedCompanyName ||
+      existing.companyName;
+    let resolvedCompanyTicker =
+      existing.companyTicker ||
+      (hasStartingCompany && startingCo?.ticker
+        ? startingCo.ticker.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5)
+        : undefined);
     let resolvedInitialSharePrice = existing.companyInitialSharePriceUsd;
     let resolvedFoundedAt = existing.companyFoundedAt;
     let resolvedFoundedSource = existing.companyFoundedSource;
+    const resolvedCompanyIndustry: ShowbizCompanyIndustry =
+      existing.companyIndustry ||
+      (hasStartingCompany && startingCo?.industry ? startingCo.industry : 'record_label');
+    const resolvedCharterCapital =
+      existing.companyCharterCapitalUsd ||
+      (hasStartingCompany
+        ? Math.max(10_000, Math.round(Number(startingCo?.charterCapitalUsd || 250_000)))
+        : isCompanyFounded
+          ? Math.max(85_000, Math.round(existing.companyBalanceUsd || 85_000))
+          : 0);
+    let resolvedCompanyCash = Number.isFinite(existing.companyBalanceUsd)
+      ? existing.companyBalanceUsd
+      : 0;
+    if (
+      hasStartingCompany &&
+      !existing.companyFounded &&
+      resolvedCompanyCash <= 0 &&
+      resolvedCharterCapital > 0
+    ) {
+      resolvedCompanyCash = resolvedCharterCapital;
+    }
 
-    if (!isCompanyFounded) {
-      // Chưa thành lập công ty: không hiển thị / không mở giao dịch mã cổ phiếu thương hiệu của Main
+    if (!isCompanyFounded || !isPublicListed) {
+      // Chưa thành lập hoặc đang là Công ty Tư nhân (chưa IPO): tuyệt đối KHÔNG hiển thị cổ phiếu của Main trên sàn công khai
       if (hasExistingBrandStock) {
-        reconciledMarketAssets = existingMarketAssets.filter(
+        reconciledMarketAssets = reconciledMarketAssets.filter(
           (a) => a.id !== 'stk_story_company' && !a.isStoryLinked,
         );
       }
+      if (isCompanyFounded && !resolvedFoundedAt) {
+        resolvedFoundedAt = Date.now();
+        resolvedFoundedSource =
+          resolvedFoundedSource ||
+          (hasStartingCompany ? 'starting_profile' : companyDetection.source || 'story');
+      }
+      if (isCompanyFounded && !resolvedCompanyTicker) {
+        resolvedCompanyTicker = makeCompanyTicker(resolvedCompanyName).ticker;
+      }
     } else if (!hasExistingBrandStock) {
-      // Vừa phát hiện thành lập công ty trong truyện -> mở niêm yết ở mức giá khởi điểm $2–$8
+      // Đã đăng ký IPO công khai nhưng chưa có mã cổ phiếu trong danh sách
       resolvedCompanyName =
         companyDetection.detectedCompanyName || existing.companyName;
-      resolvedInitialSharePrice = computeInitialBrandSharePriceUsd(
-        state,
-        phone,
-        resolvedCompanyName,
-      );
+      resolvedInitialSharePrice =
+        resolvedInitialSharePrice ||
+        computeInitialBrandSharePriceUsd(state, phone, resolvedCompanyName);
       const brandAsset = buildMainCompanyBrandStockAsset(state, phone, {
         companyName: resolvedCompanyName,
         ticker: resolvedCompanyTicker,
@@ -1532,16 +2121,31 @@ export function ensureShowbizEconomyState(
       });
       resolvedCompanyTicker = brandAsset.symbol;
       resolvedFoundedAt = resolvedFoundedAt || Date.now();
-      resolvedFoundedSource = resolvedFoundedSource || companyDetection.source || 'story';
-      reconciledMarketAssets = [brandAsset, ...existingMarketAssets];
+      resolvedFoundedSource = resolvedFoundedSource || companyDetection.source || 'manual';
+      reconciledMarketAssets = [brandAsset, ...reconciledMarketAssets];
     }
 
-    const sanitizedExisting: ShowbizEconomyState = {
+    const baseSanitized: ShowbizEconomyState = {
       ...existing,
       companyName: resolvedCompanyName,
       companyFounded: isCompanyFounded,
+      companyIsPublicListed: isPublicListed,
       ...(resolvedFoundedAt ? { companyFoundedAt: resolvedFoundedAt } : {}),
       ...(resolvedCompanyTicker ? { companyTicker: resolvedCompanyTicker } : {}),
+      ...(isCompanyFounded
+        ? {
+            companyIndustry: resolvedCompanyIndustry,
+            companyCharterCapitalUsd: resolvedCharterCapital,
+            companyFounderEquityPct:
+              typeof existing.companyFounderEquityPct === 'number' &&
+              Number.isFinite(existing.companyFounderEquityPct)
+                ? existing.companyFounderEquityPct
+                : 100,
+            companyFundingRounds: Array.isArray(existing.companyFundingRounds)
+              ? existing.companyFundingRounds
+              : [],
+          }
+        : {}),
       ...(resolvedInitialSharePrice
         ? { companyInitialSharePriceUsd: resolvedInitialSharePrice }
         : {}),
@@ -1582,15 +2186,24 @@ export function ensureShowbizEconomyState(
       personalBalanceUsd: Number.isFinite(existing.personalBalanceUsd)
         ? existing.personalBalanceUsd
         : 50_000,
-      companyBalanceUsd: Number.isFinite(existing.companyBalanceUsd)
-        ? existing.companyBalanceUsd
-        : 0,
+      companyBalanceUsd: resolvedCompanyCash,
       realEstate: Array.isArray(existing.realEstate) ? existing.realEstate : [],
       garage: Array.isArray(existing.garage) ? existing.garage : [],
       equipmentCatalog: Array.isArray(existing.equipmentCatalog)
         ? existing.equipmentCatalog
         : [],
     };
+
+    const sanitizedExisting: ShowbizEconomyState = isCompanyFounded
+      ? {
+          ...baseSanitized,
+          companyPrivateValuationUsd: computePrivateCompanyValuation(
+            state,
+            phone,
+            baseSanitized,
+          ),
+        }
+      : baseSanitized;
 
     if (
       state.player?.assets &&
@@ -2562,11 +3175,9 @@ export function inferStudioGearMetadata(item: PersonalStudioEquipmentItem): {
         ? Math.min(20, tierScore + 6)
         : Math.max(1, Math.round(tierScore * 0.4));
 
-  // Với save cũ chưa có cờ equippedInStudio: tự động coi phòng thu gốc (category === 'studio') là đang lắp, còn thiết bị lẻ có thể bấm lắp vào phòng thu
+  // Passive Studio Buff: mọi thiết bị phòng thu đã mua/sở hữu đều mặc định tự động lắp đặt & áp dụng vào chất lượng nhạc (chỉ tắt nếu người dùng chủ động tháo).
   const isEquipped =
-    typeof item.equippedInStudio === 'boolean'
-      ? item.equippedInStudio
-      : item.category === 'studio';
+    typeof item.equippedInStudio === 'boolean' ? item.equippedInStudio : true;
 
   return {
     slotType,
@@ -2611,9 +3222,9 @@ export interface ShowbizStudioMetrics {
 }
 
 export function computeShowbizStudioMetrics(
-  economy: ShowbizEconomyState,
+  economy?: ShowbizEconomyState | null,
 ): ShowbizStudioMetrics {
-  const list = economy.equipmentCatalog || [];
+  const list = economy?.equipmentCatalog || [];
   const equippedItems: ShowbizStudioMetrics['equippedItems'] = [];
   const unequippedItems: ShowbizStudioMetrics['unequippedItems'] = [];
 
@@ -2674,7 +3285,7 @@ export function computeShowbizStudioMetrics(
             : 'Home Demo Setup';
 
   return {
-    studioName: economy.studioName?.trim() || 'Phòng thu Studio riêng',
+    studioName: economy?.studioName?.trim() || 'Phòng thu Studio riêng',
     equippedItems,
     unequippedItems,
     equippedCount: equippedItems.length,
@@ -2687,6 +3298,72 @@ export function computeShowbizStudioMetrics(
     masterScore,
     arrangementScore,
     tierLabel,
+  };
+}
+
+export interface ShowbizPassiveStudioBuff {
+  studioName: string;
+  tierLabel: string;
+  equippedCount: number;
+  equippedNames: string[];
+  audioQualityScore: number;
+  vocalClarityScore: number;
+  mixScore: number;
+  masterScore: number;
+  arrangementScore: number;
+  /** Hệ số nhân stream/views khởi điểm tự động từ dàn thiết bị Studio (1.00x -> 1.48x) */
+  streamMultiplier: number;
+  /** Điểm cộng chuyên môn / giới phê bình từ thiết bị Studio (0 -> +18) */
+  criticScoreBonus: number;
+  /** Tóm tắt hiệu ứng âm thanh & đánh giá chuyên môn tự động áp dụng cho sản phẩm */
+  effectSummary: string;
+}
+
+/**
+ * Passive Studio Buff: Tự động áp dụng toàn bộ thiết bị phòng thu đã mua & trang bị trong Studio
+ * (micro, soundcard, loa kiểm âm, phần mềm mixing/mastering, cách âm...) vào mọi bản phát hành nhạc
+ * mà không cần chọn file .wav hay gắn thiết bị thủ công.
+ */
+export function computePassiveStudioBuff(
+  economy?: ShowbizEconomyState | null,
+): ShowbizPassiveStudioBuff {
+  const metrics = computeShowbizStudioMetrics(economy);
+  const equippedNames = metrics.equippedItems.map((it) => it.name);
+  const qualityDelta = Math.max(0, metrics.audioQualityScore - 48);
+  const streamMultiplier = Number(
+    Math.min(1.48, 1 + qualityDelta * 0.0085 + Math.min(8, metrics.equippedCount) * 0.01).toFixed(2),
+  );
+  const criticScoreBonus = Math.min(
+    18,
+    Math.round(
+      qualityDelta * 0.25 +
+        Math.max(0, metrics.mixScore - 45) * 0.08 +
+        Math.max(0, metrics.masterScore - 44) * 0.08,
+    ),
+  );
+  const effectParts: string[] = [];
+  if (metrics.vocalClarityScore >= 65) effectParts.push('Vocal sạch & dày');
+  if (metrics.mixScore >= 65) effectParts.push('Mix cân bằng');
+  if (metrics.masterScore >= 65) effectParts.push('Master chuẩn streaming -14 LUFS');
+  if (metrics.arrangementScore >= 65) effectParts.push('Phối khí giàu chiều sâu');
+  const effectSummary =
+    metrics.equippedCount === 0
+      ? 'Phòng thu cơ bản (mua thêm thiết bị Studio để tự động kích hoạt buff âm thanh & điểm chuyên môn).'
+      : `${metrics.tierLabel} · ${effectParts.length > 0 ? effectParts.join(' · ') : 'Chất âm sạch ổn định'} (+${Math.round((streamMultiplier - 1) * 100)}% lực đẩy stream, +${criticScoreBonus} điểm chuyên môn).`;
+
+  return {
+    studioName: metrics.studioName,
+    tierLabel: metrics.tierLabel,
+    equippedCount: metrics.equippedCount,
+    equippedNames,
+    audioQualityScore: metrics.audioQualityScore,
+    vocalClarityScore: metrics.vocalClarityScore,
+    mixScore: metrics.mixScore,
+    masterScore: metrics.masterScore,
+    arrangementScore: metrics.arrangementScore,
+    streamMultiplier,
+    criticScoreBonus,
+    effectSummary,
   };
 }
 
@@ -2989,9 +3666,9 @@ export function buyShowbizStudioEquipment(
     mixBonus: inferred.mixBonus,
     masterBonus: inferred.masterBonus,
     arrangementBonus: inferred.arrangementBonus,
-    // Mặc định đặt ở kho thiết bị để người dùng mở Phòng thu Studio lắp đặt (hoặc nhận cờ equippedInStudio nếu truyền vào)
+    // Passive Studio Buff: thiết bị phòng thu mua xong tự động lắp đặt & kích hoạt buff cho mọi bản nhạc
     equippedInStudio:
-      typeof item.equippedInStudio === 'boolean' ? item.equippedInStudio : false,
+      typeof item.equippedInStudio === 'boolean' ? item.equippedInStudio : true,
   };
   const remainingBalance = Math.max(0, Number((balance - price).toFixed(2)));
   const tx: ShowbizBankTransaction = {
@@ -3650,17 +4327,24 @@ export function refreshShowbizChartsAndMarket(
           ? 0.006
           : 0;
 
+  const sectorWaveHash = stableHash(`crypto_wave_${signal.dayKey}_${signal.turnCount}`);
+  const aiDepinWave = (((sectorWaveHash % 101) - 38) / 1000) * 1.15; // thiên hướng sóng AI & GPU DePIN sôi động
+  const layer1Wave = ((((sectorWaveHash >> 3) % 81) - 38) / 1000) * 0.85;
+  const defiRwaWave = ((((sectorWaveHash >> 6) % 75) - 35) / 1000) * 0.75;
+  const memeEntWave = ((((sectorWaveHash >> 9) % 141) - 68) / 1000) * 1.25;
+
   const nextMarketAssets =
     scope === 'charts'
       ? base.marketAssets
       : base.marketAssets.map((asset, idx) => {
           const seedMeta = MARKET_ASSET_SEEDS.find((s) => s.id === asset.id);
+          const resolvedCryptoSector = asset.cryptoSector || seedMeta?.cryptoSector;
           const vol = seedMeta?.volatility ?? (asset.kind === 'crypto' ? 0.065 : 0.048);
           const h = stableHash(`${asset.symbol}_${now}_${signal.dayKey}_${idx}`);
           const noise = (((h % 2001) / 1000) - 1) * vol; // -vol..+vol
           let bias = 0;
           if (asset.isStoryLinked) {
-            // Cổ phiếu thương hiệu Main: biến động sát theo danh tiếng, thành tích BXH, hợp đồng và diễn biến truyện
+            // Cổ phiếu thương hiệu Main (chỉ tồn tại sau khi IPO): biến động sát theo danh tiếng, thành tích BXH, hợp đồng & truyện
             bias +=
               sentiment.showbizBoost * 0.9 +
               chartMomentum +
@@ -3674,12 +4358,18 @@ export function refreshShowbizChartsAndMarket(
           }
           if (asset.kind === 'crypto') {
             bias += sentiment.cryptoBias;
+            if (resolvedCryptoSector === 'ai_depin') bias += aiDepinWave;
+            else if (resolvedCryptoSector === 'layer1') bias += layer1Wave;
+            else if (resolvedCryptoSector === 'defi_rwa') bias += defiRwaWave;
+            else if (resolvedCryptoSector === 'meme_ent') bias += memeEntWave;
           }
-          const deltaPct = Math.max(-0.14, Math.min(0.18, noise + bias));
+          const deltaPct = Math.max(-0.18, Math.min(0.24, noise + bias));
           const prevPriceUsd = asset.priceUsd;
-          const rawNext = Math.max(0.5, prevPriceUsd * (1 + deltaPct));
-          const priceUsd = Number(rawNext.toFixed(rawNext >= 10 ? 2 : 2));
-          const changePct = Number((((priceUsd - prevPriceUsd) / Math.max(0.01, prevPriceUsd)) * 100).toFixed(2));
+          const rawNext = Math.max(0.000001, prevPriceUsd * (1 + deltaPct));
+          const priceUsd = roundMarketPrice(rawNext);
+          const changePct = Number(
+            (((priceUsd - prevPriceUsd) / Math.max(0.0000001, prevPriceUsd)) * 100).toFixed(2),
+          );
           const history = [...(asset.history || [prevPriceUsd]).slice(-11), priceUsd];
 
           let storyDriver = asset.storyDriver;
@@ -3700,6 +4390,28 @@ export function refreshShowbizChartsAndMarket(
                   : driverParts.length > 0
                     ? `Ổn định · ${driverParts.join(' · ')}`
                     : sentiment.summaryReason;
+          } else if (asset.kind === 'crypto' && Math.abs(changePct) >= 3.2) {
+            if (resolvedCryptoSector === 'ai_depin') {
+              storyDriver =
+                changePct > 0
+                  ? 'Sóng AI & hạ tầng GPU DePIN hút mạnh dòng tiền toàn cầu'
+                  : 'Nhóm AI & DePIN điều chỉnh sau nhịp tăng nóng';
+            } else if (resolvedCryptoSector === 'defi_rwa') {
+              storyDriver =
+                changePct > 0
+                  ? 'Dòng vốn tổ chức đổ vào DeFi & tài sản RWA'
+                  : 'Áp lực chốt lời ngắn hạn nhóm DeFi / RWA';
+            } else if (resolvedCryptoSector === 'meme_ent') {
+              storyDriver =
+                changePct > 0
+                  ? 'Cộng đồng FOMO đẩy sóng Meme & Giải trí bứt phá'
+                  : 'Nhóm Meme đảo chiều biên độ mạnh';
+            } else {
+              storyDriver =
+                changePct > 0
+                  ? 'Dòng tiền tổ chức kéo sóng Layer 1 tăng tốc'
+                  : 'Áp lực chốt lời ngắn hạn trên thị trường Crypto';
+            }
           } else if (Math.abs(changePct) >= 3.5) {
             storyDriver =
               changePct > 0
@@ -3709,6 +4421,7 @@ export function refreshShowbizChartsAndMarket(
 
           return {
             ...asset,
+            ...(resolvedCryptoSector ? { cryptoSector: resolvedCryptoSector } : {}),
             prevPriceUsd,
             priceUsd,
             changePct,
@@ -3717,6 +4430,16 @@ export function refreshShowbizChartsAndMarket(
           };
         });
 
+  const nextPrivateVal = base.companyFounded
+    ? computePrivateCompanyValuation(state, phone, {
+        ...base,
+        billboard: nextBillboard,
+        billboardDaily: nextBillboardDaily,
+        melon: nextMelon,
+        albums: nextAlbums,
+      })
+    : base.companyPrivateValuationUsd;
+
   return {
     ...base,
     billboard: nextBillboard,
@@ -3724,6 +4447,9 @@ export function refreshShowbizChartsAndMarket(
     melon: nextMelon,
     albums: nextAlbums,
     marketAssets: nextMarketAssets,
+    ...(typeof nextPrivateVal === 'number'
+      ? { companyPrivateValuationUsd: nextPrivateVal }
+      : {}),
     ...(scope !== 'market'
       ? {
           lastChartRefreshAt: now,
@@ -4542,10 +5268,12 @@ export function launchShowbizBusinessVenture(
           fashionHouseName: resolvedHouse.brandName,
         }
       : {}),
+    ...(input.category === 'fashion_brand' ? { isCollection: true } : {}),
     ...(cleanItems && cleanItems.length > 0
       ? {
           items: cleanItems.map((it) => ({
             ...it,
+            editionTier: it.editionTier || 'gr',
             ...(resolvedHouse && !it.fashionHouseId
               ? {
                   fashionHouseId: resolvedHouse.brandId,
@@ -4741,6 +5469,7 @@ export function addProductItemToShowbizVenture(
     ...item,
     id: item.id || `vitem_${now}_${Math.random().toString(36).slice(2, 6)}`,
     name: cleanName,
+    editionTier: item.editionTier || 'gr',
     unitPriceUsd,
     unitCostUsd,
     batchQty,
@@ -5352,6 +6081,7 @@ export function computeShowbizNetWorthSummary(economy: ShowbizEconomyState): {
   portfolioCostUsd: number;
   portfolioPnlUsd: number;
   businessEquityUsd: number;
+  founderEquityValueUsd: number;
   realEstateValueUsd: number;
   garageValueUsd: number;
   equipmentValueUsd: number;
@@ -5372,6 +6102,17 @@ export function computeShowbizNetWorthSummary(economy: ShowbizEconomyState): {
   const businessEquityUsd = economy.ventures
     .filter((v) => v.status !== 'exited')
     .reduce((sum, v) => sum + v.valuationUsd, 0);
+
+  // Khi công ty đang là Tư nhân (chưa IPO), phần cổ phần sáng lập của Main được cộng thẳng vào Tổng tài sản ròng
+  const founderEquityValueUsd =
+    economy.companyFounded && !economy.companyIsPublicListed
+      ? Number(
+          (
+            Math.max(0, Number(economy.companyPrivateValuationUsd || 0)) *
+            (Math.max(1, Math.min(100, Number(economy.companyFounderEquityPct ?? 100))) / 100)
+          ).toFixed(2),
+        )
+      : 0;
 
   const realEstateValueUsd = Number(
     (economy.realEstate || [])
@@ -5396,7 +6137,13 @@ export function computeShowbizNetWorthSummary(economy: ShowbizEconomyState): {
   portfolioCostUsd = Number(portfolioCostUsd.toFixed(2));
   const portfolioPnlUsd = Number((portfolioValueUsd - portfolioCostUsd).toFixed(2));
   const totalNetWorthUsd = Number(
-    (cashUsd + portfolioValueUsd + businessEquityUsd + personalAssetsValueUsd).toFixed(2),
+    (
+      cashUsd +
+      portfolioValueUsd +
+      businessEquityUsd +
+      founderEquityValueUsd +
+      personalAssetsValueUsd
+    ).toFixed(2),
   );
 
   return {
@@ -5405,10 +6152,373 @@ export function computeShowbizNetWorthSummary(economy: ShowbizEconomyState): {
     portfolioCostUsd,
     portfolioPnlUsd,
     businessEquityUsd: Number(businessEquityUsd.toFixed(2)),
+    founderEquityValueUsd,
     realEstateValueUsd,
     garageValueUsd,
     equipmentValueUsd,
     personalAssetsValueUsd,
     totalNetWorthUsd,
+  };
+}
+
+// ============================================================================
+// 2-WAY STORY "SOLD OUT" SYNC & BATCH COLLECTION LAUNCH BUZZ
+// ============================================================================
+
+const SOLD_OUT_STORY_RE =
+  /(?:sold\s*out|cháy\s*hàng|hết\s*sạch|bán\s*sạch|bán\s*hết\s*(?:sạch|toàn\s*bộ|ngay\s*lập\s*tức|trong\s*vài)|cạn\s*kho|out\s*of\s*stock|clean\s*sweep|hết\s*nhẵn|hết\s*hàng\s*toàn\s*bộ)/i;
+
+function normalizeMatchToken(s: string): string {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Đồng bộ tức thì 2 chiều khi chính văn xác nhận một mẫu sản phẩm hoặc toàn bộ BST đã "sold out / cháy hàng / hết sạch".
+ * Cập nhật soldQty = batchQty (100%), gắn nhãn SOLD OUT, và cộng thẳng 100% doanh thu & lợi nhuận ròng còn lại vào tài khoản Công ty/Cá nhân kèm sao kê tự động.
+ */
+export function syncVentureSoldOutFromStory(
+  state: ArkState,
+  economy: ShowbizEconomyState,
+  storyTextOverride?: string,
+): {
+  nextEconomy: ShowbizEconomyState;
+  soldOutEvents: Array<{ ventureName: string; itemNames: string[]; netRevenueUsd: number }>;
+} {
+  const turns = state.turns || [];
+  const latestTurn = turns[turns.length - 1];
+  const rawText = (
+    storyTextOverride ??
+    [latestTurn?.user || '', latestTurn?.assistant || ''].join('\n')
+  ).trim();
+
+  if (!rawText || !SOLD_OUT_STORY_RE.test(rawText)) {
+    return { nextEconomy: economy, soldOutEvents: [] };
+  }
+
+  const activeVentures = (economy.ventures || []).filter(
+    (v) => v.status === 'active' && Array.isArray(v.items) && v.items.length > 0,
+  );
+  if (activeVentures.length === 0) {
+    return { nextEconomy: economy, soldOutEvents: [] };
+  }
+
+  const normalizedText = normalizeMatchToken(rawText);
+  const settledKeys = new Set<string>(economy.settledStorySoldOutKeys || []);
+  const turnSignature = `t${turns.length}`;
+  const now = Date.now();
+
+  let personalDelta = 0;
+  let companyDelta = 0;
+  const newTransactions: ShowbizBankTransaction[] = [];
+  const soldOutEvents: Array<{
+    ventureName: string;
+    itemNames: string[];
+    netRevenueUsd: number;
+  }> = [];
+
+  const nextVentures = (economy.ventures || []).map((venture) => {
+    if (venture.status !== 'active' || !Array.isArray(venture.items) || venture.items.length === 0) {
+      return venture;
+    }
+
+    const ventureNorm = normalizeMatchToken(venture.name);
+    const dropCodeNorm = normalizeMatchToken(venture.dropCode || '');
+    const houseNorm = normalizeMatchToken(venture.fashionHouseName || '');
+    const ventureMentioned =
+      (ventureNorm.length >= 4 && normalizedText.includes(ventureNorm)) ||
+      (dropCodeNorm.length >= 3 && normalizedText.includes(dropCodeNorm)) ||
+      (houseNorm.length >= 4 && normalizedText.includes(houseNorm)) ||
+      (activeVentures.length === 1 &&
+        /(?:bst|bộ\s*sưu\s*tập|collection|drop|giày|sneaker|áo|quần|hoodie|jacket|mẫu\s*thiết\s*kế)/i.test(
+          rawText,
+        ));
+
+    const matchedItemIds = new Set<string>();
+    for (const item of venture.items) {
+      if (item.soldQty >= item.batchQty) continue;
+      const itemNorm = normalizeMatchToken(item.name);
+      const itemWords = itemNorm.split(' ').filter((w) => w.length >= 3);
+      const exactItemHit = itemNorm.length >= 4 && normalizedText.includes(itemNorm);
+      const partialItemHit =
+        itemWords.length >= 2 &&
+        itemWords.filter((w) => normalizedText.includes(w)).length >=
+          Math.min(2, itemWords.length);
+      if (exactItemHit || partialItemHit) {
+        matchedItemIds.add(item.id);
+      }
+    }
+
+    // Nếu câu truyện nhắc cả BST/drop "sold out toàn bộ" -> chốt 100% toàn bộ sản phẩm con chưa bán hết trong BST
+    const isFullCollectionSoldOut =
+      ventureMentioned &&
+      (matchedItemIds.size === 0 ||
+        /(?:toàn\s*bộ|tất\s*cả|cả\s*bst|cả\s*bộ\s*sưu\s*tập|full\s*drop|all\s*items|cả\s*bộ)/i.test(
+          rawText,
+        ));
+
+    if (!isFullCollectionSoldOut && matchedItemIds.size === 0) {
+      return venture;
+    }
+
+    let ventureRevAdded = 0;
+    let ventureGrossProfitAdded = 0;
+    const hitNames: string[] = [];
+
+    const updatedItems = venture.items.map((item) => {
+      const shouldSettle =
+        (isFullCollectionSoldOut || matchedItemIds.has(item.id)) &&
+        item.soldQty < item.batchQty;
+      if (!shouldSettle) return item;
+
+      const dedupeKey = `${venture.id}::${item.id}::soldout`;
+      if (settledKeys.has(dedupeKey)) return item;
+      settledKeys.add(dedupeKey);
+
+      const remainingQty = Math.max(0, item.batchQty - item.soldQty);
+      const itemRevenue = Number((remainingQty * item.unitPriceUsd).toFixed(2));
+      const itemCost = Number((remainingQty * item.unitCostUsd).toFixed(2));
+      ventureRevAdded += itemRevenue;
+      ventureGrossProfitAdded += itemRevenue - itemCost;
+      hitNames.push(`${item.name} (${item.batchQty}/${item.batchQty})`);
+
+      return {
+        ...item,
+        soldQty: item.batchQty,
+        soldOut: true,
+        soldOutAt: now,
+      };
+    });
+
+    if (hitNames.length === 0 || ventureRevAdded <= 0) {
+      return venture;
+    }
+
+    // Chiết khấu sàn / vận hành 8% khi quyết toán cháy hàng trực tiếp từ truyện
+    const feeUsd = Number((ventureRevAdded * 0.08).toFixed(2));
+    const netCreditUsd = Number((ventureRevAdded - feeUsd).toFixed(2));
+    const netProfitDelta = Number((ventureGrossProfitAdded - feeUsd).toFixed(2));
+
+    if (venture.account === 'company') companyDelta += netCreditUsd;
+    else personalDelta += netCreditUsd;
+
+    const allItemsSoldOut = updatedItems.every((it) => it.soldQty >= it.batchQty);
+
+    newTransactions.push({
+      id: `sb_tx_soldout_${venture.id}_${turnSignature}_${now}`,
+      account: venture.account,
+      type: 'business_profit',
+      title: `SOLD OUT từ truyện · ${venture.name}`,
+      amountUsd: netCreditUsd,
+      note: `Cháy hàng 100%: ${hitNames.slice(0, 3).join(', ')}${hitNames.length > 3 ? ` +${hitNames.length - 3} mẫu` : ''} · Doanh thu ${formatUsd(ventureRevAdded)} (đã trừ phí 8%)`,
+      createdAt: now,
+    });
+
+    soldOutEvents.push({
+      ventureName: venture.name,
+      itemNames: hitNames,
+      netRevenueUsd: netCreditUsd,
+    });
+
+    return {
+      ...venture,
+      items: updatedItems,
+      soldOut: allItemsSoldOut,
+      ...(allItemsSoldOut ? { soldOutAt: now } : {}),
+      totalRevenueUsd: Number(((venture.totalRevenueUsd || 0) + ventureRevAdded).toFixed(2)),
+      totalProfitUsd: Number((venture.totalProfitUsd + netProfitDelta).toFixed(2)),
+      lastCycleRevenueUsd: ventureRevAdded,
+      lastCycleNetUsd: netCreditUsd,
+      valuationUsd: Number(
+        Math.max(venture.valuationUsd, venture.valuationUsd + netCreditUsd * 0.45).toFixed(2),
+      ),
+      lastStoryImpact: `🔥 SOLD OUT 100% xác nhận từ chính văn: ${hitNames.slice(0, 2).join(', ')} (+${formatUsd(netCreditUsd)} đã về quỹ)`,
+      updatedAt: now,
+    };
+  });
+
+  if (soldOutEvents.length === 0) {
+    return { nextEconomy: economy, soldOutEvents: [] };
+  }
+
+  return {
+    soldOutEvents,
+    nextEconomy: {
+      ...economy,
+      personalBalanceUsd: Number((economy.personalBalanceUsd + personalDelta).toFixed(2)),
+      companyBalanceUsd: Number((economy.companyBalanceUsd + companyDelta).toFixed(2)),
+      ventures: nextVentures,
+      transactions: [...newTransactions, ...economy.transactions].slice(0, 120),
+      settledStorySoldOutKeys: Array.from(settledKeys).slice(-120),
+    },
+  };
+}
+
+/**
+ * Tạo gói truyền thông đồng loạt cho nút "Mở bán toàn bộ BST":
+ * Sinh phản hồi đầy đủ cho TẤT CẢ các mẫu con trong BST (kèm phân hạng GR / Limited / Collab) trên MXH, Threads, X và Reddit,
+ * đồng thời tạo lời dẫn sẵn sàng đẩy sang truyện chính.
+ */
+export function buildBatchCollectionLaunchBuzz(
+  state: ArkState,
+  phone: ShowbizPhoneState,
+  venture: ShowbizBusinessVenture,
+  mcName: string,
+  mcHandle: string,
+): {
+  nextPhone: ShowbizPhoneState;
+  storyBridgePrompt: string;
+} {
+  const now = Date.now();
+  const items = Array.isArray(venture.items) ? venture.items : [];
+  const totalUnits = items.reduce((s, it) => s + it.batchQty, 0);
+  const houseLabel = venture.fashionHouseName || venture.name;
+  const itemSummaryLines = items.map((it, idx) => {
+    const tierLabel = FASHION_EDITION_TIER_LABELS[it.editionTier || 'gr'];
+    return `${idx + 1}. ${it.name} [${tierLabel}] — ${formatUsd(it.unitPriceUsd)} (${it.batchQty.toLocaleString('vi-VN')} sp)`;
+  });
+  const shortHighlights = items
+    .slice(0, 4)
+    .map((it) => `${it.name} (${FASHION_EDITION_TIER_LABELS[it.editionTier || 'gr']}, ${formatUsd(it.unitPriceUsd)})`)
+    .join(' · ');
+
+  const clockStamp = getStoryClockStamp(state.memory?.storyClock);
+  const clockLabel = clockStamp.dateLabel;
+  const clockDayKey = clockStamp.dayKey;
+
+  const newSocialPost: ShowbizPhonePost = {
+    id: `sb_post_bst_launch_${venture.id}_${now}`,
+    authorId: 'mc',
+    authorName: mcName,
+    authorHandle: mcHandle,
+    authorRole: 'main',
+    verified: true,
+    isMc: true,
+    content: `🔥 CHÍNH THỨC MỞ BÁN TOÀN BỘ BST "${venture.name}" (${venture.dropCode || 'FULL DROP'}) — ${houseLabel}!\nTổng ${items.length} thiết kế (${totalUnits.toLocaleString('vi-VN')} sản phẩm):\n${itemSummaryLines.join('\n')}\nĐã mở giỏ hàng toàn cầu. Các bạn chấm mẫu nào nhất?`,
+    likes: 18_400 + items.length * 4_200,
+    shares: 3_600 + items.length * 950,
+    likedByMc: false,
+    createdAt: now,
+    storyDateLabel: clockLabel,
+    ...(venture.coverImageData ? { imageData: venture.coverImageData } : {}),
+    ...(venture.coverThumbData ? { coverThumbData: venture.coverThumbData } : {}),
+    comments: items.slice(0, 6).map((it, idx) => {
+      const tier = it.editionTier || 'gr';
+      const tierHint =
+        tier === 'limited'
+          ? 'bản Limited này chắc bay màu trong 30 giây mất!'
+          : tier === 'collab'
+            ? 'bản Collab phối chi tiết đỉnh thật sự, phải săn bằng được!'
+            : 'bản GR giá dễ tiếp cận mà form đẹp điên!';
+      return {
+        id: `sb_c_bst_${venture.id}_${idx}_${now}`,
+        authorId: `fan_bst_${idx}_${now}`,
+        authorName: ['Hypebeast Watch', 'Minh Khôi Style', 'Seoul Streetwear Daily', 'Linh Chi', 'Sneakerhead VN', 'K-Fashion Insider'][idx % 6],
+        authorHandle: ['@hypewatch', '@khoistyle', '@seoulstreet', '@linhchi.fit', '@sneakervn', '@kfashion_in'][idx % 6],
+        authorGroup: idx % 2 === 0 ? 'brand' : 'fan',
+        text: `Đã ngắm sẵn ${it.name} (${formatUsd(it.unitPriceUsd)}) — ${tierHint}`,
+        likes: 340 + idx * 120,
+        createdAt: now + idx * 1000,
+        isMc: false,
+      };
+    }),
+  };
+
+  const newThreadPost: ShowbizThreadsPost = {
+    id: `sb_thread_bst_${venture.id}_${now}`,
+    authorTag: '@drop_radar_global',
+    authorBadge: 'Fashion Drop Radar',
+    targetName: mcName,
+    targetHandle: mcHandle,
+    marketTag: 'global',
+    triggerKind: 'story_buzz',
+    content: `Full lineup BST "${venture.name}" của ${mcName} vừa lên kệ toàn bộ ${items.length} mẫu: ${shortHighlights}${items.length > 4 ? ` và ${items.length - 4} mẫu khác` : ''}. Web đang báo traffic tăng vọt, anh em kịp checkout mẫu nào chưa?`,
+    likes: 4_850 + items.length * 900,
+    reposts: 1_120 + items.length * 240,
+    likedByMc: false,
+    createdAt: now,
+    storyDateLabel: clockLabel,
+    storyDayKey: clockDayKey,
+    replies: items.slice(0, 4).map((it, idx) => ({
+      id: `sb_tr_bst_${venture.id}_${idx}_${now}`,
+      authorTag: ['@tainguyen', '@yunapark', '@jaydenla', '@sorakim'][idx % 4],
+      authorName: ['Tài Nguyễn', 'Yuna Park', 'Jayden LA', 'Sora Kim'][idx % 4],
+      tone: 'spotter',
+      text: `Mình chốt đơn ${it.name} ngay phút đầu, thấy số lượng ${it.batchQty} chiếc tụt nhanh kinh khủng!`,
+      likes: 185 + idx * 45,
+      createdAt: now + idx * 1000,
+      storyDateLabel: clockLabel,
+    })),
+  };
+
+  const dropTag = `#${(venture.dropCode || 'DROP').replace(/[^a-zA-Z0-9]/g, '')}`;
+  const newXPost: ShowbizXPost = {
+    id: `sb_x_bst_${venture.id}_${now}`,
+    authorName: 'Hype & Retail Insider',
+    authorHandle: '@hyperetail_news',
+    authorRole: 'Truyền thông Thời trang',
+    verified: true,
+    category: 'trending',
+    content: `🚨 DROP ALERT: ${mcName} vừa mở bán toàn bộ BST "${venture.name}" (${items.length} mẫu / ${totalUnits.toLocaleString('en-US')} sản phẩm) dưới tên ${houseLabel}. Điểm nhấn: ${shortHighlights}. ${dropTag}`,
+    hashtags: [dropTag, '#FashionDrop'],
+    likes: 12_900 + items.length * 2_100,
+    retweets: 3_400 + items.length * 600,
+    quotes: 640 + items.length * 120,
+    views: 280_000 + items.length * 65_000,
+    likedByMc: false,
+    retweetedByMc: false,
+    storyDateLabel: clockLabel,
+    storyDayKey: clockDayKey,
+    createdAt: now,
+    replies: items.slice(0, 4).map((it, idx) => ({
+      id: `sb_xr_bst_${venture.id}_${idx}_${now}`,
+      authorName: ['Archive Collector', 'Resell Monitor', 'LA Stylist', 'Tokyo Drip'][idx % 4],
+      authorHandle: ['@archive_col', '@resell_mon', '@lastylist', '@tokyodrip'][idx % 4],
+      text: `${it.name} (${FASHION_EDITION_TIER_LABELS[it.editionTier || 'gr']}) đang cháy hàng điên đảo trên các hội nhóm resell.`,
+      likes: 210 + idx * 70,
+      createdAt: now + idx * 1000,
+      storyDateLabel: clockLabel,
+    })),
+  };
+
+  const newRedditPost: ShowbizRedditPost = {
+    id: `sb_rd_bst_${venture.id}_${now}`,
+    subreddit: 'r/streetwear',
+    flair: 'Drop Megathread',
+    title: `[MEGATHREAD] ${mcName} — "${venture.name}" Full ${items.length}-Piece Collection Drop Discussion`,
+    authorHandle: 'u/archive_drop_tracker',
+    body: `Toàn bộ ${items.length} thiết kế trong BST "${venture.name}" (${houseLabel}) vừa chính thức mở bán:\n\n${itemSummaryLines.join('\n')}\n\nMọi người đánh giá chất liệu, giá retail và độ hiếm của từng mẫu (GR / Limited / Collab) trong BST này thế nào?`,
+    upvotes: 1_850 + items.length * 320,
+    upvoteRatio: 0.94,
+    userVote: 0,
+    storyDateLabel: clockLabel,
+    storyDayKey: clockDayKey,
+    createdAt: now,
+    comments: items.slice(0, 4).map((it, idx) => ({
+      id: `sb_rdc_bst_${venture.id}_${idx}_${now}`,
+      authorHandle: ['u/fitcheck_daily', 'u/seoul_resell', 'u/denim_head_99', 'u/runway_critic'][idx % 4],
+      text: `Cá nhân thấy ${it.name} (${formatUsd(it.unitPriceUsd)} · ${FASHION_EDITION_TIER_LABELS[it.editionTier || 'gr']}) là điểm nhấn ăn tiền nhất cả BST. Chúc anh em cop thành công!`,
+      upvotes: 145 + idx * 40,
+      createdAt: now + idx * 1000,
+      storyDateLabel: clockLabel,
+    })),
+  };
+
+  const storyBridgePrompt = `[MỞ BÁN TOÀN BỘ BST THỜI TRANG] ${mcName} chính thức mở bán toàn bộ Bộ sưu tập "${venture.name}" (${houseLabel}) gồm đầy đủ ${items.length} thiết kế (${totalUnits.toLocaleString('vi-VN')} sản phẩm):\n${itemSummaryLines.join('\n')}\nHãy miêu tả phản ứng của truyền thông, giới mộ điệu, lượt săn mua từng mẫu (từ bản GR đến bản Limited/Collab) và tốc độ tiêu thụ thực tế trên thị trường!`;
+
+  return {
+    storyBridgePrompt,
+    nextPhone: {
+      ...phone,
+      posts: [newSocialPost, ...(phone.posts || [])].slice(0, 45),
+      threadsPosts: [newThreadPost, ...(phone.threadsPosts || [])].slice(0, 45),
+      xPosts: [newXPost, ...(phone.xPosts || [])].slice(0, 45),
+      redditPosts: [newRedditPost, ...(phone.redditPosts || [])].slice(0, 45),
+    },
   };
 }

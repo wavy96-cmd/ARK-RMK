@@ -2579,3 +2579,228 @@ export function runShowbizDiagnostics(
 
   return items;
 }
+
+export interface ParsedBatchEpTrack {
+  trackNumber: number;
+  title: string;
+  featuredArtist: string;
+  lyrics: string;
+}
+
+const LYRIC_SECTION_TAG_RE =
+  /^\[?\s*(?:intro|outro|verse|chorus|pre[\s-]*chorus|post[\s-]*chorus|hook|bridge|rap|interlude|skit|refrain|break|drop|instrumental|solo|beat\s*switch|part|điệp\s*khúc|đoạn|mở\s*đầu|kết|ver|v\d)(?:\s*\d*[a-z]?)?(?:\s*[:\-–—].*)?\s*\]?$/i;
+
+function extractFeatFromTrackTitle(rawTitle: string): {
+  title: string;
+  featuredArtist: string;
+} {
+  let clean = rawTitle
+    .replace(/^["'“”‘’*#\-–—\s]+|["'“”‘’*\s]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  let featuredArtist = '';
+
+  const parenMatch = clean.match(
+    /\s*[\(\[]\s*(?:feat\.?|ft\.?|featuring|with|x)\s+([^\)\]]+)\s*[\)\]]\s*$/i,
+  );
+  if (parenMatch) {
+    featuredArtist = parenMatch[1].trim().slice(0, 64);
+    clean = clean.slice(0, parenMatch.index).trim();
+  } else {
+    const inlineMatch = clean.match(/\s+(?:feat\.?|ft\.?|featuring)\s+(.+)$/i);
+    if (inlineMatch) {
+      featuredArtist = inlineMatch[1].trim().slice(0, 64);
+      clean = clean.slice(0, inlineMatch.index).trim();
+    }
+  }
+
+  return {
+    title: clean.slice(0, 88),
+    featuredArtist,
+  };
+}
+
+function tryMatchTrackHeaderLine(line: string): {
+  titleRaw: string;
+  inlineBody?: string;
+} | null {
+  const trimmed = line.trim();
+  if (!trimmed || trimmed.length > 140) return null;
+  if (LYRIC_SECTION_TAG_RE.test(trimmed)) return null;
+
+  // 1) "Track 1: Tên bài", "Bài 02 - Tên bài", "Song 3. Tên bài", "#1 Tên bài"
+  const explicitPrefix = trimmed.match(
+    /^(?:[*_#\s]*)(?:track|bài|bai|song|ca\s*khúc|ca\s*khuc|no\.?|#)\s*0*(\d{1,2})\s*(?:[:.\-–—\)\]]+|\s+)(.+)$/i,
+  );
+  if (explicitPrefix) {
+    const rest = explicitPrefix[2].trim();
+    if (rest && !LYRIC_SECTION_TAG_RE.test(rest)) {
+      return { titleRaw: rest };
+    }
+  }
+
+  // 2) "1. Tên bài", "01) Tên bài", "2 - Tên bài", "3: Tên bài"
+  const numberedPrefix = trimmed.match(
+    /^(?:[*_#\s]*)0*(\d{1,2})\s*(?:[.\)\]]|\s+[-–—:]\s*|\s*:\s*)\s*(.+)$/,
+  );
+  if (numberedPrefix) {
+    const num = Number(numberedPrefix[1]);
+    const rest = numberedPrefix[2].trim();
+    if (num >= 1 && num <= 40 && rest && !LYRIC_SECTION_TAG_RE.test(rest)) {
+      return { titleRaw: rest };
+    }
+  }
+
+  // 3) Markdown heading: "## Tên bài" hoặc "### Tên bài"
+  const headingMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
+  if (headingMatch) {
+    const rest = headingMatch[1].trim();
+    if (rest && !LYRIC_SECTION_TAG_RE.test(rest)) {
+      return { titleRaw: rest };
+    }
+  }
+
+  // 4) Tiêu đề đặt trong ngoặc vuông [Tên bài] (đã loại trừ [Verse 1], [Chorus], [Hook]...)
+  const bracketTitle = trimmed.match(/^\[([^\[\]]{2,96})\]$/);
+  if (bracketTitle) {
+    const inside = bracketTitle[1].trim();
+    if (inside && !LYRIC_SECTION_TAG_RE.test(inside) && !/^\d+:\d+$/.test(inside)) {
+      return { titleRaw: inside };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Bộ phân tích "Nhập nhanh danh sách bài & Lyric gộp" (Batch Track Parser) cho EP / Mixtape / Album.
+ * Hỗ trợ:
+ * - Track 1: Tên bài / Bài 1 - Tên bài / 1. Tên bài / 01) Tên bài / [Tên bài] / ## Tên bài
+ * - Hoặc chia bằng dòng phân cách "---" / "==="
+ * - Tự động giữ nguyên toàn bộ [Verse], [Chorus], [Hook], [Bridge]... bên trong lyric của từng bài
+ * - Tự động tách (ft. X) / (feat. X) vào trường featuredArtist
+ */
+export function parseBatchEpTracksFromText(rawText: string): ParsedBatchEpTrack[] {
+  const normalized = String(rawText || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .trim();
+  if (!normalized) return [];
+
+  const lines = normalized.split('\n');
+  const rawBlocks: Array<{ titleRaw: string; lyricLines: string[] }> = [];
+
+  // Bước 1: Quét theo dòng tiêu đề rõ ràng (Track 1:, 1., 01), [Tên bài], ## Tên bài)
+  let currentBlock: { titleRaw: string; lyricLines: string[] } | null = null;
+  let pendingSeparator = false;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    // Đường phân cách giữa các bài: --- hoặc === hoặc ***
+    if (/^[-=*_~]{3,}$/.test(trimmed)) {
+      if (currentBlock) {
+        rawBlocks.push(currentBlock);
+        currentBlock = null;
+      }
+      pendingSeparator = true;
+      continue;
+    }
+
+    const headerMatch = tryMatchTrackHeaderLine(line);
+    if (headerMatch) {
+      if (currentBlock) {
+        rawBlocks.push(currentBlock);
+      }
+      currentBlock = {
+        titleRaw: headerMatch.titleRaw,
+        lyricLines: headerMatch.inlineBody ? [headerMatch.inlineBody] : [],
+      };
+      pendingSeparator = false;
+      continue;
+    }
+
+    if (pendingSeparator && trimmed) {
+      // Dòng đầu tiên sau dấu "---" được hiểu là tên bài mới nếu không phải tag lyric
+      if (!LYRIC_SECTION_TAG_RE.test(trimmed)) {
+        currentBlock = {
+          titleRaw: trimmed,
+          lyricLines: [],
+        };
+        pendingSeparator = false;
+        continue;
+      }
+      pendingSeparator = false;
+    }
+
+    if (currentBlock) {
+      currentBlock.lyricLines.push(line);
+    } else if (trimmed) {
+      // Nếu người dùng dán kiểu chưa có tiêu đề rõ ở dòng đầu tiên, lấy dòng đầu tiên làm tên bài đầu
+      if (!LYRIC_SECTION_TAG_RE.test(trimmed) && trimmed.length <= 96) {
+        currentBlock = {
+          titleRaw: trimmed,
+          lyricLines: [],
+        };
+      } else {
+        currentBlock = {
+          titleRaw: 'Track 1',
+          lyricLines: [line],
+        };
+      }
+    }
+  }
+
+  if (currentBlock) {
+    rawBlocks.push(currentBlock);
+  }
+
+  // Bước 2: Nếu chỉ ra 1 khối nhưng bên trong có nhiều đoạn ngăn bởi 2+ dòng trống & mỗi đoạn bắt đầu bằng 1 dòng ngắn không phải section tag -> tách thông minh
+  let finalBlocks = rawBlocks;
+  if (finalBlocks.length <= 1) {
+    const chunks = normalized
+      .split(/\n{3,}/)
+      .map((c) => c.trim())
+      .filter(Boolean);
+    if (chunks.length >= 2) {
+      const candidateBlocks: Array<{ titleRaw: string; lyricLines: string[] }> = [];
+      let allLookLikeTracks = true;
+      for (const ch of chunks) {
+        const chLines = ch.split('\n');
+        const firstLine = (chLines[0] || '').trim();
+        if (!firstLine || firstLine.length > 96 || LYRIC_SECTION_TAG_RE.test(firstLine)) {
+          allLookLikeTracks = false;
+          break;
+        }
+        const matched = tryMatchTrackHeaderLine(firstLine);
+        candidateBlocks.push({
+          titleRaw: matched ? matched.titleRaw : firstLine,
+          lyricLines: chLines.slice(1),
+        });
+      }
+      if (allLookLikeTracks && candidateBlocks.length >= 2) {
+        finalBlocks = candidateBlocks;
+      }
+    }
+  }
+
+  return finalBlocks
+    .map((blk, idx): ParsedBatchEpTrack | null => {
+      const { title, featuredArtist } = extractFeatFromTrackTitle(blk.titleRaw);
+      const cleanLyrics = blk.lyricLines
+        .join('\n')
+        .replace(/^\n+|\n+$/g, '')
+        .slice(0, 4200);
+      const finalTitle = title || `Track ${idx + 1}`;
+      return {
+        trackNumber: idx + 1,
+        title: finalTitle,
+        featuredArtist,
+        lyrics: cleanLyrics,
+      };
+    })
+    .filter((item): item is ParsedBatchEpTrack => Boolean(item))
+    .slice(0, 30);
+}
+

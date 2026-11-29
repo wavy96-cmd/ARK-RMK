@@ -1273,20 +1273,20 @@ function estimateContinuousSceneMinutes(
     activities.push('chuẩn bị');
   }
   if (
-    /(?:thu\s*âm|mix\s*nhạc|master\s*nhạc|tập\s*nhảy|luyện\s*thanh|soundcheck|chạy\s*sân\s*khấu)/i.test(
+    /(?:thu\s*âm|phòng\s*thu|mix\s*nhạc|master\s*nhạc|tập\s*nhảy|luyện\s*thanh|soundcheck|chạy\s*sân\s*khấu|cuộc\s*họp|họp\s*(?:báo|ekip|nhóm|đối\s*tác|công\s*ty)|đàm\s*phán)/i.test(
       narrationOnly,
     )
   ) {
-    minutes += 18;
+    minutes = Math.max(minutes + 22, 32);
     hasHeavyPhysicalActivity = true;
-    activities.push('phòng thu / tập luyện');
+    activities.push('phòng thu / họp / tập luyện');
   }
   if (
-    /(?:chụp\s*hình|chụp\s*ảnh|phỏng\s*vấn|đi\s*thảm\s*đỏ|biểu\s*diễn\s*trên\s*sân\s*khấu|livestream)/i.test(
+    /(?:chụp\s*hình|chụp\s*ảnh|quay\s*mv|phỏng\s*vấn|đi\s*thảm\s*đỏ|biểu\s*diễn|concert|show\s*diễn|livestream)/i.test(
       narrationOnly,
     )
   ) {
-    minutes += 16;
+    minutes = Math.max(minutes + 24, 35);
     hasHeavyPhysicalActivity = true;
     activities.push('lịch trình / sân khấu');
   }
@@ -1295,7 +1295,7 @@ function estimateContinuousSceneMinutes(
       narrationOnly,
     )
   ) {
-    minutes += 28;
+    minutes = Math.max(minutes + 28, 35);
     hasHeavyPhysicalActivity = true;
     activities.push('di chuyển xa');
   } else if (
@@ -1319,10 +1319,11 @@ function estimateContinuousSceneMinutes(
     minutes = Math.max(minutes + 4, 10);
   }
 
-  // Quiet in-place turns (chatting, listening to music, eating): strictly 5–30 minutes!
-  // Active physical travel / studio / live show turns: capped at 60 minutes max.
+  // Quiet in-place turns (chatting, listening to music, eating): strictly 5–30 minutes (at least +5m, never 0m!)
+  // Active physical travel / studio / meetings / live show turns: 30–60 minutes max.
+  const minAllowed = hasHeavyPhysicalActivity ? 30 : 5;
   const maxAllowed = hasHeavyPhysicalActivity ? 60 : 30;
-  const clamped = Math.max(5, Math.min(maxAllowed, Math.round(minutes)));
+  const clamped = Math.max(minAllowed, Math.min(maxAllowed, Math.round(minutes)));
 
   let reason = isNpcCutscene ? 'Cắt cảnh NPC' : 'Diễn biến liên tục';
   if (activities.length > 0) {
@@ -1405,31 +1406,41 @@ export function advanceStoryClockFromTurn(
       safeCandidate.month !== baseClock.month ||
       safeCandidate.day !== baseClock.day;
 
-    // HARD TIME-JUMP GUARD:
+    // HARD TIME-JUMP GUARD (Single Source of Truth):
     // Without an explicit player multi-day time-skip command:
-    // 1) NEVER jump more than 1 day (> 1440 minutes).
-    // 2) NEVER change calendar day unless naturally rolling past 23:59 (baseClock.hour >= 22) or an explicit overnight sleep transition occurred.
+    // 1) STRICTLY BLOCK any jump > 24 hours (> 1440 minutes).
+    // 2) NEVER change calendar day unless naturally rolling past 23:59 (baseClock.hour >= 22 && actualDelta <= 180)
+    //    or an explicit overnight sleep transition occurred (which itself is capped <= 14 hours).
+    // 3) NEVER freeze at 0 minutes or < 5 minutes — every completed story turn must advance at least +5 minutes!
     const violatesMultiDayGuard =
       !userRequestedMultiDay && actualDelta > 1440;
+    const violatesOvernightCap =
+      !userRequestedMultiDay && isOvernight && actualDelta > 14 * 60;
     const violatesUnintendedDayJump =
       !userRequestedMultiDay &&
       crossedDay &&
       !isOvernight &&
       !(baseClock.hour >= 22 && actualDelta <= 180);
 
-    if (violatesMultiDayGuard || violatesUnintendedDayJump || actualDelta <= 0) {
+    if (
+      violatesMultiDayGuard ||
+      violatesOvernightCap ||
+      violatesUnintendedDayJump ||
+      actualDelta < 5
+    ) {
       const safeContinuous = estimateContinuousSceneMinutes(rawUser, rawAi);
+      const safeMins = Math.max(5, safeContinuous.minutes);
       const fallbackClock: StoryClockState = {
-        ...addMinutesToClock(baseClock, safeContinuous.minutes),
+        ...addMinutesToClock(baseClock, safeMins),
         initialized: true,
-        lastDeltaMinutes: safeContinuous.minutes,
+        lastDeltaMinutes: safeMins,
         lastAdvanceReason: safeContinuous.reason,
         lastTurnIndex: options.turnIndex,
         updatedAt: Date.now(),
       };
       return {
         nextClock: fallbackClock,
-        deltaMinutes: safeContinuous.minutes,
+        deltaMinutes: safeMins,
         reason: safeContinuous.reason,
       };
     }
@@ -1437,7 +1448,7 @@ export function advanceStoryClockFromTurn(
     const finalClock: StoryClockState = {
       ...safeCandidate,
       initialized: true,
-      lastDeltaMinutes: Math.max(1, Math.round(deltaMinutes || actualDelta)),
+      lastDeltaMinutes: Math.max(5, Math.round(deltaMinutes || actualDelta)),
       lastAdvanceReason: reason,
       lastTurnIndex: options.turnIndex,
       updatedAt: Date.now(),
@@ -1482,7 +1493,7 @@ export function advanceStoryClockFromTurn(
       });
       const diff =
         clockToEpochMinutes(candidate) - clockToEpochMinutes(baseClock);
-      if (diff >= 1 && diff <= 60 * 24 * 365 * 5) {
+      if (diff >= 5 && diff <= 60 * 24 * 365 * 5) {
         return applyTimeJumpGuard(
           candidate,
           diff,
@@ -1494,7 +1505,7 @@ export function advanceStoryClockFromTurn(
   }
 
   // 3b. Clock-only time alignment (HH:mm or X giờ Y) ONLY from stripped narration (NO dialogue/plans/flashbacks)
-  // AND strictly capped to small realistic forward alignment (<= 120 min on normal turns) so mentioning
+  // AND strictly capped to small realistic forward alignment (5..120 min on normal turns) so mentioning
   // "9 giờ sáng" in an evening scene can NEVER jump +12h into the next day!
   const explicitEnd = extractExplicitDateTimeFromText(
     `${cleanUserAction}\n${cleanAiNarration}`,
@@ -1510,7 +1521,7 @@ export function advanceStoryClockFromTurn(
       forwardDiff += 1440;
     }
     const maxForwardAlign = userRequestedSkip ? 12 * 60 : 120;
-    if (forwardDiff >= 1 && forwardDiff <= maxForwardAlign) {
+    if (forwardDiff >= 5 && forwardDiff <= maxForwardAlign) {
       const candidate = addMinutesToClock(baseClock, forwardDiff);
       return applyTimeJumpGuard(
         candidate,
@@ -1521,7 +1532,7 @@ export function advanceStoryClockFromTurn(
     }
   }
 
-  // 4. Continuous scene / dialogue / action progression (5–30m for chat/music/eating, never frozen, never absurd jump)
+  // 4. Continuous scene / dialogue / action progression (+5–30m for chat/music/eating, +30–60m for studio/shows, never frozen, never absurd jump)
   const continuous = estimateContinuousSceneMinutes(rawUser, rawAi);
   return applyTimeJumpGuard(
     addMinutesToClock(baseClock, continuous.minutes),
@@ -1534,7 +1545,7 @@ export function advanceStoryClockFromTurn(
 /**
  * Reconciles an optional AI-reported elapsed duration or explicit clock time against the pre-turn clock
  * so AI Memory/State Sync can refine timing without ever double-counting, moving backwards,
- * or bypassing the Time-Jump Guard on normal turns.
+ * freezing below +5 minutes, or bypassing the >24h Time-Jump Guard on normal turns.
  */
 export function reconcileAiClockUpdate(
   preTurnClock: StoryClockState,
@@ -1564,13 +1575,13 @@ export function reconcileAiClockUpdate(
       let diff = targetDayMins - curDayMins;
       if (diff < 0) diff += 1440;
       const maxExplicitDiff = allowOvernight ? 12 * 60 : 90;
-      if (diff >= 1 && diff <= maxExplicitDiff) {
+      if (diff >= 5 && diff <= maxExplicitDiff) {
         const nextCandidate = addMinutesToClock(base, diff);
         const crossedDay =
           nextCandidate.year !== base.year ||
           nextCandidate.month !== base.month ||
           nextCandidate.day !== base.day;
-        if (!crossedDay || allowOvernight || base.hour >= 22) {
+        if (!crossedDay || allowOvernight || (base.hour >= 22 && diff <= 180)) {
           return {
             ...nextCandidate,
             initialized: true,
@@ -1588,16 +1599,16 @@ export function reconcileAiClockUpdate(
   if (
     typeof aiUpdate.elapsedMinutes === 'number' &&
     Number.isFinite(aiUpdate.elapsedMinutes) &&
-    aiUpdate.elapsedMinutes >= 1
+    aiUpdate.elapsedMinutes >= 5
   ) {
     const rawMins = Math.round(aiUpdate.elapsedMinutes);
     const maxAllowedElapsed = allowMultiDay
       ? 60 * 24 * 365 * 5
       : allowOvernight
-        ? 1440
+        ? 14 * 60
         : 60;
-    // Reject hallucinated multi-hour / multi-day AI estimates on normal turns so deterministic clock holds
-    if (rawMins > maxAllowedElapsed) {
+    // Reject hallucinated multi-hour / >24h AI estimates on normal turns so deterministic clock holds
+    if (rawMins > maxAllowedElapsed || (!allowMultiDay && rawMins > 1440)) {
       return null;
     }
     const nextCandidate = addMinutesToClock(base, rawMins);
@@ -1605,7 +1616,7 @@ export function reconcileAiClockUpdate(
       nextCandidate.year !== base.year ||
       nextCandidate.month !== base.month ||
       nextCandidate.day !== base.day;
-    if (crossedDay && !allowOvernight && !allowMultiDay && base.hour < 22) {
+    if (crossedDay && !allowOvernight && !allowMultiDay && !(base.hour >= 22 && rawMins <= 180)) {
       return null;
     }
     return {

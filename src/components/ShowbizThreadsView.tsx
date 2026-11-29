@@ -21,7 +21,7 @@ import type {
   ShowbizThreadsReplyTone,
 } from '../types/ark';
 import { formatCompactMediaCount } from '../utils/showbizMediaEngine';
-import { getShowbizMcProfile } from '../utils/showbizPhone';
+import { getActiveSocialIdentity, getShowbizMcProfile } from '../utils/showbizPhone';
 import {
   buildThreadsStoryBridgePrompt,
   ensureStarterThreadsFeed,
@@ -96,8 +96,10 @@ export const ShowbizThreadsView: React.FC<ShowbizThreadsViewProps> = React.memo(
     const [marketFilter, setMarketFilter] = useState<
       'all' | 'us_uk' | 'kpop' | 'asia_jc' | 'eu_us' | 'wavy'
     >('all');
+    const [visibleCount, setVisibleCount] = useState(12);
 
     const mc = useMemo(() => getShowbizMcProfile(state), [state]);
+    const activeSocial = useMemo(() => getActiveSocialIdentity(state), [state]);
 
     const pendingRapidLikes = useMemo(
       () =>
@@ -327,9 +329,10 @@ export const ShowbizThreadsView: React.FC<ShowbizThreadsViewProps> = React.memo(
       const stamp = getStoryClockStamp(state.memory?.storyClock);
       const now = Date.now();
       const stageName = getCleanMcStageName(state);
-      const shortHandle =
-        mc.handle && mc.handle.startsWith('@')
-          ? mc.handle
+      const shortHandle = activeSocial.isClone
+        ? activeSocial.handle
+        : mc.officialHandle && mc.officialHandle.startsWith('@')
+          ? mc.officialHandle
           : `@${stageName.toLowerCase().replace(/[^a-z0-9_]+/g, '') || 'wavy'}`;
 
       const mcReply: ShowbizThreadsReply = {
@@ -337,7 +340,8 @@ export const ShowbizThreadsView: React.FC<ShowbizThreadsViewProps> = React.memo(
         authorTag: shortHandle,
         tone: 'mc',
         text,
-        likes: 34 + (now % 70),
+        likes: activeSocial.isClone ? 2 + (now % 9) : 34 + (now % 70),
+        ...(activeSocial.isClone ? { isCloneAccount: true } : {}),
         createdAt: now,
         storyDateLabel: stamp.dateLabel,
       };
@@ -424,7 +428,11 @@ export const ShowbizThreadsView: React.FC<ShowbizThreadsViewProps> = React.memo(
                 {
                   id: `ev_th_mc_${Date.now()}`,
                   kind: 'social' as const,
-                  summary: `Threads (${post.authorTag}: "${String(post.content || '').slice(0, 75)}") — ${stageName} bình luận thật: "${text}" → Phản hồi: ${replyPreview}`,
+                  summary: `Threads (${post.authorTag}: "${String(post.content || '').slice(0, 75)}") — ${
+                    activeSocial.isClone
+                      ? `[NICK CLONE ẨN DANH ${activeSocial.displayName} ${activeSocial.handle}]`
+                      : stageName
+                  } bình luận thật: "${text}" → Phản hồi: ${replyPreview}`,
                   storyDateLabel: liveClockStr,
                   createdAt: Date.now(),
                 },
@@ -457,21 +465,23 @@ export const ShowbizThreadsView: React.FC<ShowbizThreadsViewProps> = React.memo(
       const stamp = getStoryClockStamp(state.memory?.storyClock);
       const now = Date.now();
       const stageName = getCleanMcStageName(state);
-      const shortHandle =
-        mc.handle && mc.handle.startsWith('@')
-          ? mc.handle
+      const shortHandle = activeSocial.isClone
+        ? activeSocial.handle
+        : mc.officialHandle && mc.officialHandle.startsWith('@')
+          ? mc.officialHandle
           : `@${stageName.toLowerCase().replace(/[^a-z0-9_]+/g, '') || 'wavy'}`;
 
       const newPost: ShowbizThreadsPost = {
         id: `th_mc_post_${now}`,
         authorTag: shortHandle,
-        authorBadge: 'Chính chủ',
+        authorBadge: activeSocial.isClone ? 'Tài khoản ẩn danh' : 'Chính chủ',
         triggerKind: 'mc_post',
-        marketTag: 'wavy',
+        ...(activeSocial.isClone ? {} : { marketTag: 'wavy' as const }),
         content,
-        likes: 95 + (now % 240),
-        reposts: 14 + (now % 45),
+        likes: activeSocial.isClone ? 6 + (now % 24) : 95 + (now % 240),
+        reposts: activeSocial.isClone ? 1 + (now % 5) : 14 + (now % 45),
         likedByMc: true,
+        ...(activeSocial.isClone ? { isCloneAccount: true } : {}),
         replies: [],
         createdAt: now,
         storyClockMinutes: stamp.clockMinutes,
@@ -626,7 +636,11 @@ export const ShowbizThreadsView: React.FC<ShowbizThreadsViewProps> = React.memo(
                   handlePublishMcThread();
                 }
               }}
-              placeholder={`Đăng suy nghĩ nhanh lên Threads với tư cách ${mc.handle}...`}
+              placeholder={
+                activeSocial.isClone
+                  ? `Đăng ẩn danh lên Threads bằng Nick Clone ${activeSocial.handle}...`
+                  : `Đăng suy nghĩ nhanh lên Threads với tư cách ${activeSocial.handle}...`
+              }
               className="min-h-[38px] min-w-0 flex-1 rounded-xl bg-[#0c1322] px-3 text-xs text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none focus:ring-rose-400/45"
             />
             <button
@@ -648,7 +662,7 @@ export const ShowbizThreadsView: React.FC<ShowbizThreadsViewProps> = React.memo(
               Chưa có chủ đề nào trong mục lọc này. Bấm <strong>Quét Threads mới</strong> để cập nhật thêm tin nóng!
             </div>
           )}
-          {filteredPosts.map((post) => {
+          {filteredPosts.slice(0, visibleCount).map((post) => {
             const safeReplies = post.replies || [];
             const isExpanded = Boolean(expandedIds[post.id]);
             const visibleReplies = isExpanded
@@ -779,7 +793,13 @@ export const ShowbizThreadsView: React.FC<ShowbizThreadsViewProps> = React.memo(
                     </div>
                   )}
                   {visibleReplies.map((rep) => {
-                    const toneMeta = TONE_LABELS[rep.tone] || TONE_LABELS.rumor;
+                    const isCloneRep = Boolean(rep.isCloneAccount);
+                    const toneMeta = isCloneRep
+                      ? {
+                          label: 'Cư dân mạng',
+                          cls: 'bg-violet-500/20 text-violet-200 ring-1 ring-inset ring-violet-400/35',
+                        }
+                      : TONE_LABELS[rep.tone] || TONE_LABELS.rumor;
                     return (
                       <div
                         key={rep.id}
@@ -787,7 +807,11 @@ export const ShowbizThreadsView: React.FC<ShowbizThreadsViewProps> = React.memo(
                       >
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
                           <div className="flex items-center gap-1.5">
-                            <span className="text-[11px] font-bold text-sky-200">
+                            <span
+                              className={`text-[11px] font-bold ${
+                                isCloneRep ? 'text-violet-200' : 'text-sky-200'
+                              }`}
+                            >
                               {rep.authorTag}
                             </span>
                             <span
@@ -843,7 +867,11 @@ export const ShowbizThreadsView: React.FC<ShowbizThreadsViewProps> = React.memo(
                           handleSubmitReply(post);
                         }
                       }}
-                      placeholder={`Trả lời trong chủ đề này (${mc.handle})...`}
+                      placeholder={
+                        activeSocial.isClone
+                          ? `Trả lời ẩn danh (${activeSocial.handle})...`
+                          : `Trả lời trong chủ đề này (${activeSocial.handle})...`
+                      }
                       className="min-h-[34px] min-w-0 flex-1 rounded-lg bg-[#0c1322] px-2.5 text-[11.5px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.07] focus:outline-none focus:ring-sky-400/45"
                     />
                     <button
@@ -859,6 +887,15 @@ export const ShowbizThreadsView: React.FC<ShowbizThreadsViewProps> = React.memo(
               </article>
             );
           })}
+          {filteredPosts.length > visibleCount && (
+            <button
+              type="button"
+              onClick={() => setVisibleCount((c) => c + 12)}
+              className="w-full rounded-xl bg-[#131d2f]/90 py-2.5 text-xs font-semibold text-sky-200 ring-1 ring-inset ring-white/[0.08] transition-colors hover:bg-[#1a2842]"
+            >
+              Xem thêm chủ đề ({filteredPosts.length - visibleCount} còn lại)
+            </button>
+          )}
         </div>
       </div>
     );

@@ -4394,7 +4394,60 @@ export function generateCelebrityRelationshipComments(
     ],
   };
 
-  const lines = scriptsByStatus[rec.status] || scriptsByStatus.rumored_dating;
+  const effectivePartner = rec.partnerName ? rec.partnerName : 'người yêu hiện tại';
+  const thirdParty = rec.scandalThirdPartyName?.trim() || 'người thứ ba bí ẩn';
+  const dramaType = rec.dramaType;
+
+  const scriptsByDrama: Partial<Record<NonNullable<ShowbizCelebrityRelationshipRecord['dramaType']>, string[]>> = {
+    affair_cheating: [
+      `Khoan đã, ${rec.artistName} đang có ${effectivePartner} rồi mà dính nghi vấn ngoại tình với ${thirdParty} thật á?! Chấn động cõi mạng luôn 🤯`,
+      `Thương ${effectivePartner} quá trời, nếu tin đồn người thứ ba này là thật thì hình tượng ${rec.artistName} sụp đổ hoàn toàn!`,
+      `Từ từ mấy ní ơi, xem kỹ bằng chứng ảnh chụp rồi hãy chửi ${rec.artistName}, showbiz đầy vụ cắt ghép dựng chuyện.`,
+      `Nếu đúng là phản bội ${effectivePartner} để qua lại sau lưng với ${thirdParty} thì fan lâu năm như tôi cũng xin phép quay xe gấp.`,
+      `Bùng nổ rồi! Từ khóa về ${rec.artistName} và nghi vấn ngoại tình đang chiếm trọn Top 1 Hot Search các nền tảng 🔥`,
+      `Ê nhưng nhìn mốc thời gian trùng khớp giữa ${rec.artistName} và ${thirdParty} thấy hơi rén nha, ekip sao giờ này vẫn im re vậy?`,
+      `Chờ phía ${rec.artistName} và ${effectivePartner} lên tiếng đính chính chứ tin bóc phốt kiểu này đánh thẳng vào nhân phẩm luôn rồi.`,
+      `Nhãn hàng đang hợp tác với ${rec.artistName} chắc đang họp khẩn trong đêm rồi đó, dính phốt ngoại tình là dễ bay hợp đồng lắm.`,
+      `Ai tung tin này có tung thêm clip hay tin nhắn đối chứng không, chứ nửa vời thế này cộng đồng mạng cãi nhau tới sáng luôn 👀`,
+      `Đang là cặp đôi được ngưỡng mộ cùng ${effectivePartner} mà tự dưng nổ ra drama người thứ ba, quá sốc luôn!`,
+      `Fan của ${effectivePartner} đang tràn vào bài viết đòi ${rec.artistName} giải thích rõ ràng kìa.`,
+      `Nếu chỉ là bị hãm hại bôi nhọ thì công ty ${rec.artistName} nên khởi kiện ngay lập tức, im lặng càng khiến dư luận nghi ngờ.`,
+    ],
+    breakup_rift: [
+      `Ủa thật hả mọi người? ${rec.artistName} và ${effectivePartner} bị nghi rạn nứt chia tay bí mật từ bao giờ vậy?!`,
+      `Thảo nào dạo này không thấy ${rec.artistName} nhắc tên hay tương tác gì với ${effectivePartner} trên MXH nữa…`,
+      `Hôm qua vừa thấy tin đồn đường ai nấy đi, hy vọng chỉ là trục trặc nhỏ hoặc báo lá cải thêu dệt thôi 😥`,
+      `Cặp đôi ${rec.artistName} & ${effectivePartner} đi với nhau bao lâu nay mà chia tay thật thì tiếc đứt ruột luôn á.`,
+      `Soi lại lịch trình 2 tháng gần đây đi, hai người né xuất hiện chung ở mọi sự kiện lớn luôn rồi kìa 👀`,
+      `Chuyện tình cảm trong showbiz áp lực lắm, lịch trình dày đặc xa nhau liên miên nên rạn nứt cũng dễ hiểu.`,
+      `Chưa có thông báo chính thức từ ${rec.artistName} hay ${effectivePartner} thì đừng vội đồn chia tay, tội người trong cuộc.`,
+      `Bài đồn rạn nứt này đang leo top thảo luận nhanh kinh khủng, phóng viên chắc đang bao vây hỏi quản lý rồi.`,
+      `Nếu chia tay trong êm đẹp để giữ hình ảnh chung thì chắc hai bên sẽ đợi qua đợt quảng bá dự án rồi mới công bố.`,
+      `Fan couple đang hoang mang cực độ luôn, mong ${rec.artistName} sớm đăng gì đó dập tan tin đồn.`,
+      `Cũng có thể chỉ đang giận dỗi hoặc muốn giữ kín đời tư thôi, netizen đừng đẩy drama đi quá xa.`,
+      `Mỗi lần cặp sao nổi tiếng im ắng vài tuần là y như rằng rộ tin đồn chia tay bí mật, đợi chính chủ lên tiếng vậy.`,
+    ],
+    other_scandal: [
+      `Trời ơi lại nổ drama lớn liên quan tới ${rec.artistName} rồi!! Chuyện này mà thật thì ảnh hưởng sự nghiệp cực nặng luôn 😱`,
+      `Đọc bài bóc phốt đời tư của ${rec.artistName} xong đứng hình mấy giây, ekip PR quả này xử lý căng rồi đây.`,
+      `Bình tĩnh chờ bằng chứng xác thực đã mọi người ơi, dạo này nhiều tài khoản ẩn danh tung tin giật gân câu view lắm.`,
+      `Nếu công ty không ra văn bản làm rõ trong 24 giờ tới là làn sóng tẩy chay sẽ lan sang cả các dự án sắp ra mắt của ${rec.artistName}.`,
+      `Khán giả đang chia hai phe tranh cãi nảy lửa dưới bài bóc phốt về ${rec.artistName}, bên bênh bên đòi sự thật.`,
+      `Đang giữ hình tượng sạch đẹp bỗng dưng vướng lùm xùm đời tư kiểu này, đúng là showbiz không biết trước điều gì.`,
+      `Nhìn tốc độ chia sẻ bài này trên Threads với X là biết đêm nay giới giải trí lại mất ngủ rồi 🔥`,
+      `Ai theo dõi ${rec.artistName} lâu năm sẽ thấy vụ này có nhiều chi tiết mâu thuẫn, khoan vội kết tội.`,
+      `Các nhãn hàng chắc chắn đang theo dõi sát phản ứng dư luận quanh lùm xùm của ${rec.artistName} lúc này.`,
+      `Vụ bóc phốt này mà có thêm ảnh hoặc bằng chứng thực tế thì khó mà ém nhẹm được như mấy tin đồn bình thường.`,
+      `Hóng văn bản phản hồi chính thức từ phía đại diện ${rec.artistName}, chứ để cộng đồng mạng suy diễn thêm là nát hình ảnh.`,
+      `Trà showbiz hôm nay đậm quá, mới mở điện thoại lên đã thấy tên ${rec.artistName} phủ sóng khắp bảng tin.`,
+    ],
+  };
+
+  const lines =
+    (dramaType && dramaType !== 'dating_hint' && scriptsByDrama[dramaType]) ||
+    (rec.scandalBadgeLabel && scriptsByDrama.other_scandal) ||
+    scriptsByStatus[rec.status] ||
+    scriptsByStatus.rumored_dating;
   const freshCandidates = excludeTexts && excludeTexts.size > 0
     ? lines.filter((line) => !excludeTexts.has(line.trim().toLowerCase()))
     : lines;

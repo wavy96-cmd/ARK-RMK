@@ -676,11 +676,20 @@ export function buildXPostStoryBridgePrompt(
   currentPhoneClockLabel?: string,
 ): string {
   const liveTime = (currentPhoneClockLabel || post.storyDateLabel || '').trim();
+  const isClonePost = Boolean(post.isCloneAccount);
+  const isOfficialMcPost = Boolean(post.isMc && !isClonePost);
   const allReplies = post.replies || [];
-  const mcReplies = allReplies.filter((r) => r.isMc);
-  const otherReplies = allReplies.filter((r) => !r.isMc);
-  const mcRepliesBlock = mcReplies
-    .map((r) => `  - ${r.authorName} (${r.authorHandle}) [BÌNH LUẬN THẬT CỦA MAIN · ${r.likes || 0} thích]: "${r.text}"`)
+  const mcOfficialReplies = allReplies.filter((r) => r.isMc && !r.isCloneAccount);
+  const cloneReplies = allReplies.filter((r) => r.isCloneAccount);
+  const otherReplies = allReplies.filter((r) => !r.isMc && !r.isCloneAccount);
+  const mcRepliesBlock = mcOfficialReplies
+    .map((r) => `  - ${r.authorName} (${r.authorHandle}) [BÌNH LUẬN CHÍNH CHỦ CỦA MAIN · ${r.likes || 0} thích]: "${r.text}"`)
+    .join('\n');
+  const cloneRepliesBlock = cloneReplies
+    .map(
+      (r) =>
+        `  - ${r.authorName} (${r.authorHandle}) [TÀI KHOẢN ẨN DANH / NICK CLONE — CĐM & NHÂN VẬT KHÔNG BIẾT LÀ MAIN · ${r.likes || 0} thích]: "${r.text}"`,
+    )
     .join('\n');
   const otherRepliesBlock = otherReplies
     .slice(0, 10)
@@ -689,18 +698,23 @@ export function buildXPostStoryBridgePrompt(
 
   return [
     `[Sóng dư luận trên mạng xã hội X${liveTime ? ` · ${liveTime}` : ''}]`,
-    `- Tài khoản: ${post.authorName} (${post.authorHandle}) · ${post.authorRole}${post.isMc ? ' [BÀI ĐĂNG THẬT CỦA MAIN]' : ''}`,
+    `- Tài khoản: ${post.authorName} (${post.authorHandle}) · ${isClonePost ? 'Cư dân mạng ẩn danh [NICK CLONE BÍ MẬT — CĐM & NHÂN VẬT KHÔNG BIẾT LÀ MAIN]' : `${post.authorRole}${isOfficialMcPost ? ' [BÀI ĐĂNG CHÍNH CHỦ CỦA MAIN]' : ''}`}`,
     `- Nội dung bài đăng gốc: "${post.content}"${post.quotedContent ? `\n- Trích dẫn (${post.quotedHandle || post.quotedAuthor}): "${post.quotedContent}"` : ''}`,
     `- Hashtag: ${post.hashtags.join(' ')} · ${formatCompactCountDot(post.likes)} thích · ${formatCompactCountDot(post.retweets)} retweet · ${formatCompactCountDot(post.views)} lượt xem`,
     mcRepliesBlock
-      ? `- NGUYÊN VĂN BÌNH LUẬN THẬT CỦA ${mcName.toUpperCase()} TRÊN X (BẮT BUỘC GIỮ NGUYÊN 100%, TUYỆT ĐỐI CẤM TỰ BỊA CÂU KHÁC):\n${mcRepliesBlock}`
+      ? `- NGUYÊN VĂN BÌNH LUẬN CHÍNH CHỦ CỦA ${mcName.toUpperCase()} TRÊN X (BẮT BUỘC GIỮ NGUYÊN 100%, TUYỆT ĐỐI CẤM TỰ BỊA CÂU KHÁC):\n${mcRepliesBlock}`
+      : '',
+    cloneRepliesBlock
+      ? `- NGUYÊN VĂN BÌNH LUẬN TỪ TÀI KHOẢN ẨN DANH / NICK CLONE TRÊN X (CĐM & NHÂN VẬT TRONG TRUYỆN KHÔNG ĐƯỢC NHẬN RA LÀ ${mcName.toUpperCase()}):\n${cloneRepliesBlock}`
       : '',
     otherRepliesBlock
       ? `- TOÀN BỘ PHẢN HỒI CỦA CHỦ BÀI/NGHỆ SĨ & CỘNG ĐỒNG BÊN DƯỚI:\n${otherRepliesBlock}`
       : '',
-    mcReplies.length > 0 || post.isMc
-      ? `Hãy kể tiếp mạch truyện chính khớp 100% nguyên văn bài đăng/bình luận thật của ${mcName} và toàn bộ phản hồi bên dưới trên X, TUYỆT ĐỐI CẤM tự bịa nội dung khác.`
-      : `Hãy đưa làn sóng thảo luận trên X này vào mạch truyện hiện tại của ${mcName} một cách tự nhiên.`,
+    isClonePost || (cloneReplies.length > 0 && !isOfficialMcPost && mcOfficialReplies.length === 0)
+      ? `KHÓA BẢO MẬT NICK CLONE: Nội dung trên được đăng bởi tài khoản cư dân mạng ẩn danh (${isClonePost ? `${post.authorName} ${post.authorHandle}` : `${cloneReplies[0]?.authorName || ''} ${cloneReplies[0]?.authorHandle || ''}`}) mà ${mcName} lén dùng. Cộng đồng mạng và các nhân vật trong truyện CHỈ xem đây là tài khoản ẩn danh bình thường trên mạng, TUYỆT ĐỐI KHÔNG nhận ra là ${mcName}! Hãy kể tiếp mạch truyện bám đúng 100% nguyên văn bài đăng và phản hồi trên X.`
+      : mcOfficialReplies.length > 0 || isOfficialMcPost
+        ? `Hãy kể tiếp mạch truyện chính khớp 100% nguyên văn bài đăng/bình luận thật của ${mcName} và toàn bộ phản hồi bên dưới trên X, TUYỆT ĐỐI CẤM tự bịa nội dung khác.`
+        : `Hãy đưa làn sóng thảo luận trên X này vào mạch truyện hiện tại của ${mcName} một cách tự nhiên.`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -712,11 +726,20 @@ export function buildRedditPostStoryBridgePrompt(
   currentPhoneClockLabel?: string,
 ): string {
   const liveTime = (currentPhoneClockLabel || post.storyDateLabel || '').trim();
+  const isClonePost = Boolean(post.isCloneAccount);
+  const isOfficialMcPost = Boolean(post.isMc && !isClonePost);
   const allComments = post.comments || [];
-  const mcComments = allComments.filter((c) => c.isMc);
-  const otherComments = allComments.filter((c) => !c.isMc);
-  const mcCommentsBlock = mcComments
-    .map((c) => `  - ${c.authorHandle} [BÌNH LUẬN THẬT CỦA MAIN · ${c.upvotes} upvotes]: "${c.text}"`)
+  const mcOfficialComments = allComments.filter((c) => c.isMc && !c.isCloneAccount);
+  const cloneComments = allComments.filter((c) => c.isCloneAccount);
+  const otherComments = allComments.filter((c) => !c.isMc && !c.isCloneAccount);
+  const mcCommentsBlock = mcOfficialComments
+    .map((c) => `  - ${c.authorHandle} [BÌNH LUẬN CHÍNH CHỦ CỦA MAIN · ${c.upvotes} upvotes]: "${c.text}"`)
+    .join('\n');
+  const cloneCommentsBlock = cloneComments
+    .map(
+      (c) =>
+        `  - ${c.authorHandle} [TÀI KHOẢN ẨN DANH / NICK CLONE — CĐM & NHÂN VẬT KHÔNG BIẾT LÀ MAIN · ${c.upvotes} upvotes]: "${c.text}"`,
+    )
     .join('\n');
   const otherCommentsBlock = otherComments
     .slice(0, 10)
@@ -726,17 +749,22 @@ export function buildRedditPostStoryBridgePrompt(
   return [
     `[Thảo luận chuyên sâu trên Reddit (${post.subreddit})${liveTime ? ` · ${liveTime}` : ''}]`,
     `- Tiêu đề: ${post.flair} ${post.title}`,
-    `- Người đăng: ${post.authorHandle}${post.isMc ? ' [BÀI ĐĂNG THẬT CỦA MAIN]' : ''} · ${formatCompactCountDot(post.upvotes)} upvotes (${post.upvoteRatio}% upvoted)`,
+    `- Người đăng: ${post.authorHandle}${isClonePost ? ' [TÀI KHOẢN ẨN DANH / NICK CLONE — CĐM & NHÂN VẬT KHÔNG BIẾT LÀ MAIN]' : isOfficialMcPost ? ' [BÀI ĐĂNG CHÍNH CHỦ CỦA MAIN]' : ''} · ${formatCompactCountDot(post.upvotes)} upvotes (${post.upvoteRatio}% upvoted)`,
     `- Nội dung bài gốc: "${post.body}"`,
     mcCommentsBlock
-      ? `- NGUYÊN VĂN BÌNH LUẬN THẬT CỦA ${mcName.toUpperCase()} TRÊN REDDIT (BẮT BUỘC GIỮ NGUYÊN 100%, TUYỆT ĐỐI CẤM TỰ BỊA CÂU KHÁC):\n${mcCommentsBlock}`
+      ? `- NGUYÊN VĂN BÌNH LUẬN CHÍNH CHỦ CỦA ${mcName.toUpperCase()} TRÊN REDDIT (BẮT BUỘC GIỮ NGUYÊN 100%, TUYỆT ĐỐI CẤM TỰ BỊA CÂU KHÁC):\n${mcCommentsBlock}`
+      : '',
+    cloneCommentsBlock
+      ? `- NGUYÊN VĂN BÌNH LUẬN TỪ TÀI KHOẢN ẨN DANH / NICK CLONE TRÊN REDDIT (CĐM & NHÂN VẬT TRONG TRUYỆN KHÔNG ĐƯỢC NHẬN RA LÀ ${mcName.toUpperCase()}):\n${cloneCommentsBlock}`
       : '',
     otherCommentsBlock
       ? `- TOÀN BỘ BÌNH LUẬN & PHẢN HỒI BÊN DƯỚI TRÊN REDDIT:\n${otherCommentsBlock}`
       : '',
-    mcComments.length > 0 || post.isMc
-      ? `Hãy kể tiếp mạch truyện chính khớp 100% nguyên văn bài viết/bình luận thật của ${mcName} và toàn bộ phản hồi bên dưới trên Reddit (${post.subreddit}), TUYỆT ĐỐI CẤM tự bịa nội dung khác.`
-      : `Hãy lồng ghép góc nhìn phân tích và phản ứng từ cộng đồng Reddit (${post.subreddit}) này vào mạch truyện hiện tại của ${mcName}.`,
+    isClonePost || (cloneComments.length > 0 && !isOfficialMcPost && mcOfficialComments.length === 0)
+      ? `KHÓA BẢO MẬT NICK CLONE: Nội dung trên được đăng bởi tài khoản Reddit ẩn danh (${isClonePost ? post.authorHandle : cloneComments[0]?.authorHandle || 'ẩn danh'}) mà ${mcName} lén dùng. Cộng đồng Reddit và các nhân vật trong truyện TUYỆT ĐỐI KHÔNG ĐƯỢC nhận ra đây là ${mcName}! Hãy kể tiếp mạch truyện khớp 100% nguyên văn bài viết và các bình luận bên dưới.`
+      : mcOfficialComments.length > 0 || isOfficialMcPost
+        ? `Hãy kể tiếp mạch truyện chính khớp 100% nguyên văn bài viết/bình luận thật của ${mcName} và toàn bộ phản hồi bên dưới trên Reddit (${post.subreddit}), TUYỆT ĐỐI CẤM tự bịa nội dung khác.`
+        : `Hãy lồng ghép góc nhìn phân tích và phản ứng từ cộng đồng Reddit (${post.subreddit}) này vào mạch truyện hiện tại của ${mcName}.`,
   ]
     .filter(Boolean)
     .join('\n');

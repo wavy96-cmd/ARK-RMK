@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
+  Building2,
   CalendarClock,
   ChevronDown,
   ChevronUp,
@@ -27,8 +28,10 @@ import {
 import type {
   ArkState,
   CharacterPersonalAssets,
+  CharacterStartingCompany,
   CharacterStartingStats,
   DramaLevel,
+  ShowbizCompanyIndustry,
   ShowbizRegionId,
   ViewName,
   WorldGenreId,
@@ -158,6 +161,22 @@ export function WorldSetupView({
   const [mcStartingStats, setMcStartingStats] = useState<
     CharacterStartingStats | undefined
   >(state.player?.startingStats);
+  const [mcCompanyEnabled, setMcCompanyEnabled] = useState<boolean>(
+    Boolean(state.player?.startingCompany?.enabled),
+  );
+  const [mcCompanyName, setMcCompanyName] = useState<string>(
+    state.player?.startingCompany?.name || '',
+  );
+  const [mcCompanyTicker, setMcCompanyTicker] = useState<string>(
+    state.player?.startingCompany?.ticker || '',
+  );
+  const [mcCompanyIndustry, setMcCompanyIndustry] =
+    useState<ShowbizCompanyIndustry>(
+      state.player?.startingCompany?.industry || 'record_label',
+    );
+  const [mcCompanyCapital, setMcCompanyCapital] = useState<string>(
+    String(state.player?.startingCompany?.charterCapitalUsd || 500000),
+  );
   const [mcAssets, setMcAssets] = useState<CharacterPersonalAssets>(() =>
     normalizePersonalAssets(state.player?.assets),
   );
@@ -488,6 +507,11 @@ export function WorldSetupView({
     setMcAvatarData('');
     setMcRegion(undefined);
     setMcStartingStats(undefined);
+    setMcCompanyEnabled(false);
+    setMcCompanyName('');
+    setMcCompanyTicker('');
+    setMcCompanyIndustry('record_label');
+    setMcCompanyCapital('500000');
     setMcAssets(createEmptyPersonalAssets(0));
     setCharPresetNotice(null);
     setNpcs([]);
@@ -519,6 +543,28 @@ export function WorldSetupView({
         avatarData: mcAvatarData,
         region: mcRegion,
         startingStats: mcStartingStats,
+        startingCompany:
+          mcCompanyEnabled && mcCompanyName.trim()
+            ? {
+                enabled: true,
+                name: mcCompanyName.trim().slice(0, 80),
+                ticker:
+                  mcCompanyTicker
+                    .toUpperCase()
+                    .replace(/[^A-Z0-9]/g, '')
+                    .slice(0, 5) ||
+                  mcCompanyName
+                    .toUpperCase()
+                    .replace(/[^A-Z0-9]/g, '')
+                    .slice(0, 4)
+                    .padEnd(3, 'X'),
+                industry: mcCompanyIndustry,
+                charterCapitalUsd: Math.max(
+                  10_000,
+                  Math.round(Number(mcCompanyCapital.replace(/[^0-9]/g, '')) || 500_000),
+                ),
+              }
+            : undefined,
         assets: mcAssets,
         startingNpcs: npcs,
         worldName,
@@ -572,6 +618,13 @@ export function WorldSetupView({
       setMcAvatarData(safeAvatar || '');
       setMcRegion(character.region || parsed.preset.meta?.region);
       setMcStartingStats(character.startingStats);
+      setMcCompanyEnabled(Boolean(character.startingCompany?.enabled));
+      setMcCompanyName(character.startingCompany?.name || '');
+      setMcCompanyTicker(character.startingCompany?.ticker || '');
+      setMcCompanyIndustry(character.startingCompany?.industry || 'record_label');
+      setMcCompanyCapital(
+        String(character.startingCompany?.charterCapitalUsd || 500000),
+      );
       setMcAssets(normalizePersonalAssets(character.assets));
       if (Array.isArray(startingNpcs) && startingNpcs.length > 0) {
         setNpcs(startingNpcs);
@@ -669,6 +722,29 @@ export function WorldSetupView({
         ...(mcAvatarData.trim() ? { avatarData: mcAvatarData.trim() } : {}),
         ...(mcRegion ? { region: mcRegion } : {}),
         ...(mcStartingStats ? { startingStats: mcStartingStats } : {}),
+        ...(mcCompanyEnabled && mcCompanyName.trim()
+          ? {
+              startingCompany: {
+                enabled: true,
+                name: mcCompanyName.trim().slice(0, 80),
+                ticker:
+                  mcCompanyTicker
+                    .toUpperCase()
+                    .replace(/[^A-Z0-9]/g, '')
+                    .slice(0, 5) ||
+                  mcCompanyName
+                    .toUpperCase()
+                    .replace(/[^A-Z0-9]/g, '')
+                    .slice(0, 4)
+                    .padEnd(3, 'X'),
+                industry: mcCompanyIndustry,
+                charterCapitalUsd: Math.max(
+                  10_000,
+                  Math.round(Number(mcCompanyCapital.replace(/[^0-9]/g, '')) || 500_000),
+                ),
+              } satisfies CharacterStartingCompany,
+            }
+          : {}),
         ...(hasAssets ? { assets: normalizedAssets } : {}),
         absentAtStart: mcAbsentAtStart,
       },
@@ -1571,6 +1647,104 @@ export function WorldSetupView({
                   startingStats={mcStartingStats}
                   onChangeStartingStats={setMcStartingStats}
                 />
+
+                {/* Optional Starting Company / Label / Brand at Character Creation */}
+                <div className="rounded-xl border border-amber-400/25 bg-amber-500/[0.05] p-3.5 space-y-3">
+                  <label className="flex items-start justify-between gap-3 cursor-pointer">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <Building2 className="h-4 w-4 text-amber-300 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-amber-100">
+                          Sở hữu Công ty / Hãng đĩa / Thương hiệu riêng ngay từ đầu
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
+                          Tự động khởi tạo Công ty Tư nhân (chưa IPO) trong Ngân hàng → Tab Công ty và đưa vai trò CEO/Founder vào bối cảnh ngay lượt 1.
+                        </p>
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={mcCompanyEnabled}
+                      onChange={(e) => setMcCompanyEnabled(e.target.checked)}
+                      className="mt-1 h-4 w-4 rounded border-slate-600 bg-slate-900 accent-amber-400 shrink-0"
+                    />
+                  </label>
+
+                  {mcCompanyEnabled && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-amber-400/15">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                          Tên công ty / thương hiệu
+                        </label>
+                        <input
+                          type="text"
+                          value={mcCompanyName}
+                          onChange={(e) => setMcCompanyName(e.target.value)}
+                          placeholder="VD: Wavy Records / Midnight Studio"
+                          maxLength={80}
+                          className="w-full rounded-lg border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                          Mã viết tắt / Ticker (3–5 ký tự)
+                        </label>
+                        <input
+                          type="text"
+                          value={mcCompanyTicker}
+                          onChange={(e) =>
+                            setMcCompanyTicker(
+                              e.target.value
+                                .toUpperCase()
+                                .replace(/[^A-Z0-9]/g, '')
+                                .slice(0, 5),
+                            )
+                          }
+                          placeholder="VD: WAVY"
+                          maxLength={5}
+                          className="w-full rounded-lg border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-xs font-mono uppercase text-amber-200 placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                          Lĩnh vực hoạt động
+                        </label>
+                        <select
+                          value={mcCompanyIndustry}
+                          onChange={(e) =>
+                            setMcCompanyIndustry(
+                              e.target.value as ShowbizCompanyIndustry,
+                            )
+                          }
+                          className="w-full rounded-lg border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-xs text-slate-100 focus:border-amber-400/60 focus:outline-none"
+                        >
+                          <option value="record_label">
+                            Hãng thu âm / Quản lý nghệ sĩ
+                          </option>
+                          <option value="fashion_streetwear">
+                            Thời trang & Streetwear
+                          </option>
+                          <option value="media">Truyền thông</option>
+                          <option value="multi_industry">Đa ngành</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                          Vốn điều lệ khởi đầu (USD)
+                        </label>
+                        <input
+                          type="number"
+                          min={10000}
+                          step={50000}
+                          value={mcCompanyCapital}
+                          onChange={(e) => setMcCompanyCapital(e.target.value)}
+                          placeholder="500000"
+                          className="w-full rounded-lg border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-xs font-mono text-emerald-200 placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
 
                 {/* Personal Assets Block (Net Worth, Cash, BĐS, Garage, Studio/Catalog) */}
                 <CharacterPersonalAssetsEditor

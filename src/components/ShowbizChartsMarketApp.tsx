@@ -38,6 +38,7 @@ import type {
   ArkState,
   ShowbizBankAccountMode,
   ShowbizCelebrityRelationshipRecord,
+  ShowbizCryptoSector,
   ShowbizEconomyState,
   ShowbizInstagramAccountCategory,
   ShowbizInstagramRankEntry,
@@ -55,6 +56,7 @@ import {
   addTrackToShowbizChart,
   computeInitialBrandSharePriceUsd,
   computeShowbizNetWorthSummary,
+  CRYPTO_SECTOR_LABELS,
   executeShowbizMarketTrade,
   formatSignedPct,
   formatUsd,
@@ -64,6 +66,14 @@ import {
   refreshShowbizChartsAndMarket,
   syncBillboardDailyByStoryCycle,
 } from '../utils/showbizEconomy';
+
+function formatAssetUnitPrice(price: number): string {
+  if (!Number.isFinite(price)) return '$0.00';
+  if (price >= 10) return formatUsd(price);
+  if (price >= 1) return `$${price.toFixed(3)}`;
+  if (price >= 0.01) return `$${price.toFixed(4)}`;
+  return `$${price.toFixed(6)}`;
+}
 import { useResolvedMediaUrl } from '../hooks/useResolvedMediaUrl';
 import { normalizeCharacterKey } from '../utils/characterUtils';
 import {
@@ -736,12 +746,22 @@ export const ShowbizChartsMarketApp: React.FC<ShowbizChartsMarketAppProps> = Rea
     [state, phone, companyNameDraft, economy.companyName, defaultCompanyMeta.companyName],
   );
 
-  // Trade ticket state
+  // Trade ticket state & Crypto Search/Sector/Pagination
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [tradeSide, setTradeSide] = useState<'buy' | 'sell'>('buy');
   const [tradeAccount, setTradeAccount] =
     useState<ShowbizBankAccountMode>('personal');
   const [tradeQtyDraft, setTradeQtyDraft] = useState<string>('10');
+  const [cryptoQuery, setCryptoQuery] = useState<string>('');
+  const [cryptoSectorFilter, setCryptoSectorFilter] = useState<
+    ShowbizCryptoSector | 'all'
+  >('all');
+  const [marketVisibleCount, setMarketVisibleCount] = useState<number>(12);
+  const deferredCryptoQuery = useDeferredValue(cryptoQuery);
+
+  useEffect(() => {
+    setMarketVisibleCount(12);
+  }, [subTab, cryptoSectorFilter, deferredCryptoQuery]);
 
   useEffect(() => {
     if (!companyFounded && tradeAccount === 'company') {
@@ -1220,10 +1240,24 @@ export const ShowbizChartsMarketApp: React.FC<ShowbizChartsMarketAppProps> = Rea
       return economy.marketAssets.filter((a) => a.kind === 'stock');
     }
     if (subTab === 'crypto') {
-      return economy.marketAssets.filter((a) => a.kind === 'crypto');
+      const q = deferredCryptoQuery.trim().toLowerCase();
+      return economy.marketAssets.filter((a) => {
+        if (a.kind !== 'crypto') return false;
+        if (
+          cryptoSectorFilter !== 'all' &&
+          a.cryptoSector !== cryptoSectorFilter
+        ) {
+          return false;
+        }
+        if (q) {
+          const hay = `${a.symbol} ${a.name} ${a.sector} ${a.cryptoSector ? CRYPTO_SECTOR_LABELS[a.cryptoSector] : ''}`.toLowerCase();
+          return hay.includes(q);
+        }
+        return true;
+      });
     }
     return [];
-  }, [economy.marketAssets, subTab]);
+  }, [economy.marketAssets, subTab, cryptoSectorFilter, deferredCryptoQuery]);
 
   const handleRefresh = () => {
     if (subTab === 'instagram') {
@@ -1405,7 +1439,11 @@ export const ShowbizChartsMarketApp: React.FC<ShowbizChartsMarketAppProps> = Rea
           ? '2'
           : asset.priceUsd >= 50
             ? '10'
-            : '50';
+            : asset.priceUsd >= 1
+              ? '50'
+              : asset.priceUsd >= 0.01
+                ? '500'
+                : '50000';
     setTradeQtyDraft(defaultQty);
   };
 
@@ -1423,9 +1461,8 @@ export const ShowbizChartsMarketApp: React.FC<ShowbizChartsMarketAppProps> = Rea
     onUpdateEconomy(() => res.nextEconomy);
     setFoundFormOpen(false);
     setSeedCapitalDraft(0);
-    setSelectedAssetId(res.stock.id);
     onShowBanner?.(
-      `Đã thành lập ${res.nextEconomy.companyName} và niêm yết ${res.stock.symbol} ở giá khởi điểm ${formatUsd(res.stock.priceUsd)}.`,
+      `Đã thành lập Công ty Tư nhân ${res.nextEconomy.companyName} (Định giá nội bộ ${formatUsd(res.privateValuationUsd)} · Chưa IPO). Bạn có thể quản lý gọi vốn & đăng ký IPO tại Ngân hàng → Tab Công ty.`,
       'info',
     );
   };
@@ -3028,7 +3065,32 @@ export const ShowbizChartsMarketApp: React.FC<ShowbizChartsMarketAppProps> = Rea
             </div>
           </div>
 
-          {/* Company IPO Gate Card (Brand stock only lists after company is founded) */}
+          {/* Company IPO Gate Card: Private Company vs Not Founded */}
+          {subTab === 'stock' && companyFounded && !economy.companyIsPublicListed && (
+            <div className="rounded-2xl border border-indigo-400/25 bg-[#10182b]/95 p-3 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-200 min-w-0">
+                  <Building2 className="h-3.5 w-3.5 shrink-0 text-indigo-300" />
+                  <span className="truncate">
+                    {economy.companyName} ({economy.companyTicker || 'CO'}) — Công ty Tư nhân (Chưa IPO)
+                  </span>
+                </div>
+                <span className="shrink-0 rounded-md bg-indigo-500/20 px-2 py-0.5 text-[10px] font-bold text-indigo-200 border border-indigo-400/30">
+                  Private
+                </span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-slate-300">
+                Định giá nội bộ hiện tại:{' '}
+                <strong className="text-emerald-300 tabular-nums">
+                  {formatUsd(economy.companyPrivateValuationUsd || 0)}
+                </strong>{' '}
+                (Main nắm <strong>{economy.companyFounderEquityPct ?? 100}%</strong> cổ phần). Mã{' '}
+                <strong>{economy.companyTicker || 'riêng'}</strong> sẽ chỉ xuất hiện công khai trên sàn chứng khoán này sau khi bạn đạt cột mốc doanh nghiệp và bấm{' '}
+                <strong>Đăng ký IPO</strong> trong mục <strong>Ngân hàng → Công ty</strong>.
+              </p>
+            </div>
+          )}
+
           {subTab === 'stock' && !companyFounded && (
             <div className="space-y-2.5 rounded-2xl border border-amber-400/22 bg-[#11192a]/95 p-3">
               <div className="flex flex-wrap items-start justify-between gap-2">
@@ -3036,17 +3098,11 @@ export const ShowbizChartsMarketApp: React.FC<ShowbizChartsMarketAppProps> = Rea
                   <div className="flex items-center gap-1.5 text-xs font-bold text-amber-200">
                     <Lock className="h-3.5 w-3.5 shrink-0 text-amber-300" />
                     <span className="truncate">
-                      Cổ phiếu thương hiệu của {mc.name} chưa niêm yết
+                      {mc.name} chưa thành lập công ty riêng
                     </span>
                   </div>
                   <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
-                    Mã cổ phiếu riêng chỉ mở giao dịch sau khi bạn thành lập công ty hoặc hãng đĩa trong truyện. Giá IPO khởi điểm dự kiến theo sức ảnh hưởng hiện tại:{' '}
-                    <span className="font-bold text-emerald-300 tabular-nums">
-                      {formatUsd(estimatedIpoUsd)}
-                    </span>{' '}
-                    <span className="text-slate-400">
-                      (tăng/giảm theo BXH, danh tiếng &amp; hợp đồng).
-                    </span>
+                    Khi lập công ty, doanh nghiệp sẽ vận hành dưới dạng <strong>Công ty Tư nhân</strong> trước (gọi vốn Seed/Series A/B, tích lũy định giá nội bộ) rồi mới mở <strong>Đăng ký IPO</strong> lên sàn chứng khoán công khai.
                   </p>
                 </div>
                 <button
@@ -3063,7 +3119,7 @@ export const ShowbizChartsMarketApp: React.FC<ShowbizChartsMarketAppProps> = Rea
                   className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl bg-amber-500/20 px-3 text-[11.5px] font-semibold text-amber-100 ring-1 ring-inset ring-amber-400/35 transition-colors hover:bg-amber-500/30 whitespace-nowrap"
                 >
                   <Building2 className="h-3.5 w-3.5 shrink-0" />
-                  <span>{foundFormOpen ? 'Đóng mẫu' : 'Thành lập công ty'}</span>
+                  <span>{foundFormOpen ? 'Đóng mẫu' : 'Thành lập công ty tư nhân'}</span>
                 </button>
               </div>
 
@@ -3103,7 +3159,7 @@ export const ShowbizChartsMarketApp: React.FC<ShowbizChartsMarketAppProps> = Rea
                       <CurrencyInput
                         value={seedCapitalDraft}
                         onChangeValue={setSeedCapitalDraft}
-                        placeholder="Vốn góp ban đầu từ Cá nhân (tùy chọn, VD: 5.000)"
+                        placeholder="Vốn góp ban đầu từ Cá nhân (tùy chọn, VD: 50.000)"
                         className="min-h-[38px] w-full rounded-xl bg-[#090f1d] px-3 text-xs font-semibold text-slate-100 tabular-nums placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.1] focus:outline-none focus:ring-amber-400/50"
                       />
                     </div>
@@ -3112,12 +3168,64 @@ export const ShowbizChartsMarketApp: React.FC<ShowbizChartsMarketAppProps> = Rea
                       onClick={handleFoundCompany}
                       className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-emerald-500/24 px-3.5 text-xs font-bold text-emerald-50 ring-1 ring-inset ring-emerald-400/45 transition-colors hover:bg-emerald-500/34 whitespace-nowrap"
                     >
-                      <TrendingUp className="h-3.5 w-3.5 shrink-0" />
-                      <span>Mở công ty &amp; IPO {formatUsd(estimatedIpoUsd)}</span>
+                      <Building2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>Mở công ty tư nhân</span>
                     </button>
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Crypto Search & 5 Sector Tabs */}
+          {subTab === 'crypto' && (
+            <div className="space-y-2 rounded-2xl border border-white/[0.08] bg-[#101829]/95 p-3">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={cryptoQuery}
+                  onChange={(e) => setCryptoQuery(e.target.value)}
+                  placeholder="Tìm mã coin, tên dự án hoặc nhóm ngành..."
+                  className="min-h-[36px] w-full rounded-xl bg-[#090f1d] pl-9 pr-8 text-xs text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.09] focus:outline-none focus:ring-amber-400/50"
+                />
+                {cryptoQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setCryptoQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                    aria-label="Xóa tìm kiếm"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                {(
+                  [
+                    ['all', 'Tất cả'],
+                    ['ai_depin', CRYPTO_SECTOR_LABELS.ai_depin],
+                    ['layer1', CRYPTO_SECTOR_LABELS.layer1],
+                    ['defi_rwa', CRYPTO_SECTOR_LABELS.defi_rwa],
+                    ['meme_ent', CRYPTO_SECTOR_LABELS.meme_ent],
+                  ] as const
+                ).map(([secKey, secLabel]) => (
+                  <button
+                    key={secKey}
+                    type="button"
+                    onClick={() => setCryptoSectorFilter(secKey)}
+                    className={`min-h-[30px] whitespace-nowrap rounded-lg px-2.5 text-[11px] font-semibold border transition-colors ${
+                      cryptoSectorFilter === secKey
+                        ? secKey === 'ai_depin'
+                          ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
+                          : 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                        : 'bg-[#090f1d] border-white/[0.08] text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {secLabel}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
@@ -3126,10 +3234,10 @@ export const ShowbizChartsMarketApp: React.FC<ShowbizChartsMarketAppProps> = Rea
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-3.5 py-2.5 text-[11px] font-semibold text-slate-400">
               <span>
                 {subTab === 'stock'
-                  ? companyFounded
-                    ? 'Cổ phiếu Thương hiệu & Tập đoàn Giải trí'
-                    : 'Cổ phiếu các Tập đoàn Giải trí'
-                  : 'Thị trường Coin / Tài sản số'}
+                  ? economy.companyIsPublicListed
+                    ? 'Cổ phiếu Đã IPO & Tập đoàn Giải trí'
+                    : 'Cổ phiếu các Tập đoàn Giải trí Quốc tế'
+                  : `Thị trường Coin / AI & DePIN (${filteredAssets.length} mã)`}
               </span>
               <div className="flex items-center gap-2.5">
                 {subTab === 'stock' && onOpenContracts && (
@@ -3146,7 +3254,12 @@ export const ShowbizChartsMarketApp: React.FC<ShowbizChartsMarketAppProps> = Rea
               </div>
             </div>
             <div className="divide-y divide-white/[0.05]">
-              {filteredAssets.map((asset) => {
+              {filteredAssets.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-400">
+                  Không tìm thấy mã tài sản nào khớp bộ lọc hiện tại.
+                </div>
+              ) : (
+                filteredAssets.slice(0, marketVisibleCount).map((asset) => {
                 const isUp = asset.changePct >= 0;
                 const holding = holdingsByAssetId.get(asset.id);
                 const expanded = selectedAssetId === asset.id;
@@ -3231,7 +3344,7 @@ export const ShowbizChartsMarketApp: React.FC<ShowbizChartsMarketAppProps> = Rea
 
                       <div className="shrink-0 text-right">
                         <div className="text-[13px] font-bold text-slate-50 tabular-nums">
-                          {formatUsd(asset.priceUsd)}
+                          {formatAssetUnitPrice(asset.priceUsd)}
                         </div>
                         <div
                           className={`mt-0.5 inline-flex items-center gap-0.5 text-[11px] font-semibold tabular-nums ${
@@ -3256,7 +3369,7 @@ export const ShowbizChartsMarketApp: React.FC<ShowbizChartsMarketAppProps> = Rea
                             <span className="tabular-nums">
                               Vị thế: <strong>{holding.quantity}</strong>{' '}
                               {asset.symbol} · Giá vốn{' '}
-                              <strong>{formatUsd(holding.avgCostUsd)}</strong>
+                              <strong>{formatAssetUnitPrice(holding.avgCostUsd)}</strong>
                             </span>
                             <span
                               className={`font-semibold tabular-nums ${
@@ -3427,8 +3540,20 @@ export const ShowbizChartsMarketApp: React.FC<ShowbizChartsMarketAppProps> = Rea
                     )}
                   </div>
                 );
-              })}
+              }))}
             </div>
+            {filteredAssets.length > marketVisibleCount && (
+              <button
+                type="button"
+                onClick={() => setMarketVisibleCount((c) => c + 12)}
+                className="flex min-h-[40px] w-full items-center justify-center gap-1.5 border-t border-white/[0.06] bg-white/[0.025] text-xs font-semibold text-amber-200 transition-colors hover:bg-white/[0.06]"
+              >
+                <ChevronDown className="h-3.5 w-3.5" />
+                <span>
+                  Xem thêm ({filteredAssets.length - marketVisibleCount} mã khác)
+                </span>
+              </button>
+            )}
           </div>
         </div>
       )}

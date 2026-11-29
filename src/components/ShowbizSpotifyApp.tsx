@@ -91,6 +91,9 @@ interface ShowbizSpotifyAppProps {
   ) => void;
   onOpenDistributor?: () => void;
   onShowBanner?: (text: string, type?: 'info' | 'err') => void;
+  celebrityFollowersCount?: number;
+  celebrityFollowersUnread?: number;
+  onOpenCelebrityFollowers?: () => void;
 }
 
 const SpotifyTrackCover: React.FC<{
@@ -344,6 +347,9 @@ export const ShowbizSpotifyApp: React.FC<ShowbizSpotifyAppProps> = React.memo(
     onBridgeToStory,
     onOpenDistributor,
     onShowBanner,
+    celebrityFollowersCount = 0,
+    celebrityFollowersUnread = 0,
+    onOpenCelebrityFollowers,
   }) => {
     const stateRef = useRef(state);
     stateRef.current = state;
@@ -1331,7 +1337,26 @@ export const ShowbizSpotifyApp: React.FC<ShowbizSpotifyAppProps> = React.memo(
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              {onOpenCelebrityFollowers && (
+                <button
+                  type="button"
+                  onClick={onOpenCelebrityFollowers}
+                  className="relative inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-amber-500/15 px-2.5 text-[11px] font-semibold text-amber-100 ring-1 ring-inset ring-amber-400/35 transition-colors hover:bg-amber-500/25 whitespace-nowrap"
+                  title="Xem idol K-Pop và người nổi tiếng đang theo dõi Spotify của bạn"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                  <span>Sao theo dõi</span>
+                  {celebrityFollowersCount > 0 && (
+                    <span className="rounded bg-amber-400/20 px-1 py-0.5 text-[10px] font-bold leading-none tabular-nums text-amber-100">
+                      {celebrityFollowersCount}
+                    </span>
+                  )}
+                  {celebrityFollowersUnread > 0 && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-amber-400 shrink-0" />
+                  )}
+                </button>
+              )}
               {onOpenDistributor && (
                 <button
                   type="button"

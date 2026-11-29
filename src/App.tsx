@@ -6835,6 +6835,9 @@ export default function App() {
         ...(payload.mc.startingStats
           ? { startingStats: payload.mc.startingStats }
           : {}),
+        ...(payload.mc.startingCompany?.enabled && payload.mc.startingCompany.name?.trim()
+          ? { startingCompany: payload.mc.startingCompany }
+          : {}),
         ...(payload.mc.assets
           ? { assets: normalizePersonalAssets(payload.mc.assets) }
           : {}),
@@ -7291,6 +7294,9 @@ export default function App() {
           ? { region: ch.region || preset.meta?.region }
           : {}),
         ...(ch.startingStats ? { startingStats: ch.startingStats } : {}),
+        ...(ch.startingCompany?.enabled && ch.startingCompany.name?.trim()
+          ? { startingCompany: ch.startingCompany }
+          : {}),
         assets: normalizePersonalAssets(ch.assets),
         absentAtStart: Boolean(ch.absentAtStart),
       };

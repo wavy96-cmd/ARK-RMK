@@ -103,12 +103,13 @@ export const ShowbizWardrobeAndShopView: React.FC<ShowbizWardrobeAndShopViewProp
     // Custom Wardrobe Item form states
     const [customName, setCustomName] = useState('');
     const [customBrand, setCustomBrand] = useState(economy.companyName || `${mcName} Atelier`);
-    const [customSlot, setCustomSlot] = useState<ShowbizWardrobeSlot>('clothing');
+    const [customSlot, setCustomSlot] = useState<ShowbizWardrobeSlot>('tops');
     const [customMaterial, setCustomMaterial] = useState('');
     const [customColor, setCustomColor] = useState('');
     const [customPrice, setCustomPrice] = useState(0);
     const [customImageUrl, setCustomImageUrl] = useState('');
     const [customAutoEquip, setCustomAutoEquip] = useState(true);
+    const [wardrobePageSize, setWardrobePageSize] = useState(12);
     const customFileInputRef = useRef<HTMLInputElement | null>(null);
 
     // Per-item custom image editor drawer
@@ -145,7 +146,8 @@ export const ShowbizWardrobeAndShopView: React.FC<ShowbizWardrobeAndShopViewProp
     const equippedItems = useMemo(() => wardrobe.filter((w) => w.equipped), [wardrobe]);
     const equippedBySlot = useMemo(() => {
       const map: Record<ShowbizWardrobeSlot, ShowbizWardrobeItem[]> = {
-        clothing: [],
+        tops: [],
+        bottoms: [],
         footwear: [],
         eyewear: [],
         necklace: [],
@@ -154,7 +156,11 @@ export const ShowbizWardrobeAndShopView: React.FC<ShowbizWardrobeAndShopViewProp
         accessory: [],
       };
       for (const it of equippedItems) {
-        map[it.slot].push(it);
+        if (map[it.slot]) {
+          map[it.slot].push(it);
+        } else {
+          map.tops.push(it);
+        }
       }
       return map;
     }, [equippedItems]);
@@ -163,6 +169,15 @@ export const ShowbizWardrobeAndShopView: React.FC<ShowbizWardrobeAndShopViewProp
       if (wardrobeSlotFilter === 'all') return wardrobe;
       return wardrobe.filter((w) => w.slot === wardrobeSlotFilter);
     }, [wardrobe, wardrobeSlotFilter]);
+
+    useEffect(() => {
+      setWardrobePageSize(12);
+    }, [wardrobeSlotFilter]);
+
+    const visibleWardrobe = useMemo(
+      () => filteredWardrobe.slice(0, wardrobePageSize),
+      [filteredWardrobe, wardrobePageSize],
+    );
 
     // Enriched Houses (Main's Maison + 36 real-world houses + any linked custom house)
     const allHouses = useMemo(() => getEnrichedFashionHouses(economy), [economy]);
@@ -725,7 +740,7 @@ export const ShowbizWardrobeAndShopView: React.FC<ShowbizWardrobeAndShopViewProp
               </div>
             ) : (
               <div className="space-y-2">
-                {filteredWardrobe.map((item) => {
+                {visibleWardrobe.map((item) => {
                   const isEditingImg = editingImageItemId === item.id;
                   return (
                     <div
@@ -755,6 +770,8 @@ export const ShowbizWardrobeAndShopView: React.FC<ShowbizWardrobeAndShopViewProp
                             <img
                               src={item.imageUrl}
                               alt={item.name}
+                              loading="lazy"
+                              decoding="async"
                               className="h-full w-full object-cover"
                             />
                           ) : (
@@ -950,6 +967,15 @@ export const ShowbizWardrobeAndShopView: React.FC<ShowbizWardrobeAndShopViewProp
                     </div>
                   );
                 })}
+                {filteredWardrobe.length > visibleWardrobe.length && (
+                  <button
+                    type="button"
+                    onClick={() => setWardrobePageSize((n) => n + 12)}
+                    className="w-full rounded-xl bg-white/[0.06] py-2 text-[11px] font-semibold text-slate-200 ring-1 ring-inset ring-white/10 hover:bg-white/[0.1]"
+                  >
+                    Xem thêm {Math.min(12, filteredWardrobe.length - visibleWardrobe.length)} món đồ (còn {filteredWardrobe.length - visibleWardrobe.length})
+                  </button>
+                )}
               </div>
             )}
           </div>

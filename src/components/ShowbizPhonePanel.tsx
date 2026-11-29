@@ -12,6 +12,7 @@ import {
   Check,
   CheckCheck,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   ClipboardPaste,
   Clock,
@@ -30,6 +31,7 @@ import {
   Landmark,
   Loader2,
   Lock,
+  MapPin,
   MessageCircle,
   MessageSquare,
   Newspaper,
@@ -63,6 +65,7 @@ import { useViewportLazyLoad } from '../hooks/useViewportLazyLoad';
 import { ShowbizArtistProfileView } from './ShowbizArtistProfileView';
 import { ShowbizBankBusinessApp } from './ShowbizBankBusinessApp';
 import { ShowbizBeefApp } from './ShowbizBeefApp';
+import { ShowbizCelebrityFollowersModal } from './ShowbizCelebrityFollowersModal';
 import {
   ShowbizChartsMarketApp,
   type MarketSubTab,
@@ -84,6 +87,9 @@ import type {
   ArkState,
   MemoryManagerConfig,
   ShowbizAccountType,
+  ShowbizCelebrityFollower,
+  ShowbizCelebrityFollowerPlatform,
+  ShowbizCelebrityDramaType,
   ShowbizCelebrityRelationshipRecord,
   ShowbizCelebrityRelationshipStatus,
   ShowbizCommentGroup,
@@ -96,11 +102,15 @@ import type {
   ShowbizPhoneMessage,
   ShowbizPhonePost,
   ShowbizPhoneState,
+  ShowbizSocialCloneAccount,
   ShowbizVisualImageMeta,
   ShowbizWallpaperThemeId,
   StoryClockState,
 } from '../types/ark';
 import {
+  formatCanonicalArtistDisplayName,
+  isAllCapsArtistDisplayName,
+  normalizeCelebrityEntityKey,
   normalizeCharacterKey,
   resolvePortraitRoleTier,
 } from '../utils/characterUtils';
@@ -115,6 +125,11 @@ import {
   type ArtistProfileTarget,
 } from '../utils/showbizArtistProfile';
 import {
+  buildCelebrityShoutoutPost,
+  markCelebrityFollowersSeen,
+  toggleFollowBackCelebrity,
+} from '../utils/showbizCelebrityFollowers';
+import {
   countUnreadContractOffers,
   countUnreadEventInvitations,
   getContractPartnerTypeLabel,
@@ -123,6 +138,7 @@ import {
 } from '../utils/showbizContracts';
 import {
   buildCelebrityRelationshipStoryPrompt,
+  createManualCelebrityRumorRecord,
   getCelebrityRelationshipStatusMeta,
   isInvalidCelebrityRelationshipName,
   publishCelebrityRelationshipPost,
@@ -175,6 +191,7 @@ import {
   generateShowbizIncomingMessagesWithAi,
   generateShowbizNpcPostsWithAi,
   generateTargetedNpcIncomingDmWithAi,
+  getActiveSocialIdentity,
   getShowbizAccountTypeLabel,
   getShowbizCommentGroupLabel,
   getShowbizContactChannelLabel,
@@ -850,14 +867,18 @@ const ShowbizDmContactRow = React.memo(function ShowbizDmContactRow({
                         onlineStatus.storyCondition.kind === 'with_mc'
                           ? 'bg-emerald-500/20 text-emerald-200 ring-emerald-400/40'
                           : onlineStatus.storyCondition.kind ===
-                              'hospitalized_or_injured'
-                            ? 'bg-rose-500/18 text-rose-200 ring-rose-400/35'
-                            : onlineStatus.storyCondition.kind === 'unreachable'
-                              ? 'bg-slate-500/25 text-slate-200 ring-slate-400/35'
+                              'different_location'
+                            ? 'bg-indigo-500/18 text-indigo-200 ring-indigo-400/35'
+                            : onlineStatus.storyCondition.kind ===
+                                'hospitalized_or_injured'
+                              ? 'bg-rose-500/18 text-rose-200 ring-rose-400/35'
                               : onlineStatus.storyCondition.kind ===
-                                  'busy_schedule'
-                                ? 'bg-amber-500/16 text-amber-200 ring-amber-400/30'
-                                : 'bg-violet-500/18 text-violet-200 ring-violet-400/35'
+                                  'unreachable'
+                                ? 'bg-slate-500/25 text-slate-200 ring-slate-400/35'
+                                : onlineStatus.storyCondition.kind ===
+                                    'busy_schedule'
+                                  ? 'bg-amber-500/16 text-amber-200 ring-amber-400/30'
+                                  : 'bg-violet-500/18 text-violet-200 ring-violet-400/35'
                       }`}
                     >
                       {onlineStatus.storyCondition.badgeLabel}
@@ -1296,6 +1317,8 @@ const ShowbizSocialPostRow = React.memo(function ShowbizSocialPostRow({
   mcName,
   mcHandle,
   mcAvatarData,
+  activeSocialName,
+  activeSocialHandle,
   authorContact,
   isReacting,
   isAttachingHere,
@@ -1323,6 +1346,8 @@ const ShowbizSocialPostRow = React.memo(function ShowbizSocialPostRow({
   mcName: string;
   mcHandle: string;
   mcAvatarData?: string;
+  activeSocialName?: string;
+  activeSocialHandle?: string;
   authorContact?: ShowbizPhoneContact;
   isReacting: boolean;
   isAttachingHere: boolean;
@@ -1347,27 +1372,34 @@ const ShowbizSocialPostRow = React.memo(function ShowbizSocialPostRow({
 }) {
   const [localCommentDraft, setLocalCommentDraft] = useState('');
   const isDramaPost = isShowbizDramaPost(post);
-  const accountLabel = post.isMc
+  const isClonePost = Boolean(post.isCloneAccount);
+  const isOfficialMcPost = Boolean(post.isMc && !isClonePost);
+  const displayAuthorName = isOfficialMcPost ? mcName : post.authorName;
+  const displayAuthorHandle = isOfficialMcPost ? mcHandle : post.authorHandle;
+  const displayAuthorAvatar = isOfficialMcPost
+    ? mcAvatarData || post.authorAvatarData
+    : post.authorAvatarData;
+  const accountLabel = isOfficialMcPost
     ? 'Main'
-    : getShowbizAccountTypeLabel(post.authorType);
+    : isClonePost
+      ? 'Cư dân mạng'
+      : getShowbizAccountTypeLabel(post.authorType);
   const fCount =
     post.authorFollowers ??
     authorContact?.followers ??
-    (!post.isMc
+    (!post.isMc && !isClonePost
       ? lookupRealWorldCelebrityFollowers(post.authorName)?.followers
       : undefined);
   const fDelta = post.authorFollowerDelta ?? authorContact?.followerDelta;
 
   const openAuthorProfile = () => {
     onOpenArtistProfile({
-      name: post.isMc ? mcName : post.authorName,
-      handle: post.isMc ? mcHandle : post.authorHandle,
-      contactId: !post.isMc ? post.authorId : undefined,
-      avatarData: post.isMc
-        ? mcAvatarData || post.authorAvatarData
-        : post.authorAvatarData,
-      isMc: Boolean(post.isMc),
-      roleHint: !post.isMc ? accountLabel : undefined,
+      name: displayAuthorName,
+      handle: displayAuthorHandle,
+      contactId: !post.isMc && !isClonePost ? post.authorId : undefined,
+      avatarData: displayAuthorAvatar,
+      isMc: isOfficialMcPost,
+      roleHint: !isOfficialMcPost ? accountLabel : undefined,
     });
   };
 
@@ -1387,16 +1419,12 @@ const ShowbizSocialPostRow = React.memo(function ShowbizSocialPostRow({
             type="button"
             onClick={openAuthorProfile}
             className="shrink-0 rounded-full transition-transform active:scale-95 focus:outline-none focus:ring-2 focus:ring-sky-400/50"
-            title={`Xem trang cá nhân ${post.isMc ? mcName : post.authorName}`}
-            aria-label={`Xem trang cá nhân ${post.isMc ? mcName : post.authorName}`}
+            title={`Xem trang cá nhân ${displayAuthorName}`}
+            aria-label={`Xem trang cá nhân ${displayAuthorName}`}
           >
             <ContactAvatar
-              name={post.isMc ? mcName : post.authorName}
-              avatarData={
-                post.isMc
-                  ? mcAvatarData || post.authorAvatarData
-                  : post.authorAvatarData
-              }
+              name={displayAuthorName}
+              avatarData={displayAuthorAvatar}
               size="sm"
               lazy
             />
@@ -1407,18 +1435,20 @@ const ShowbizSocialPostRow = React.memo(function ShowbizSocialPostRow({
                 type="button"
                 onClick={openAuthorProfile}
                 className="text-left font-bold text-slate-100 hover:text-sky-300 hover:underline focus:outline-none"
-                title={`Xem trang cá nhân ${post.isMc ? mcName : post.authorName}`}
+                title={`Xem trang cá nhân ${displayAuthorName}`}
               >
-                {post.isMc ? mcName : post.authorName}
+                {displayAuthorName}
               </button>
-              {post.verified && (
+              {post.verified && !isClonePost && (
                 <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-sky-400" />
               )}
               <span
                 className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset whitespace-nowrap ${
-                  post.isMc
+                  isOfficialMcPost
                     ? 'bg-sky-500/20 text-sky-200 ring-sky-400/35'
-                    : getAccountBadgeClasses(post.authorType)
+                    : isClonePost
+                      ? 'bg-violet-500/18 text-violet-200 ring-violet-400/35'
+                      : getAccountBadgeClasses(post.authorType)
                 }`}
               >
                 {accountLabel}
@@ -1433,7 +1463,7 @@ const ShowbizSocialPostRow = React.memo(function ShowbizSocialPostRow({
                 onClick={openAuthorProfile}
                 className="truncate text-[11px] text-slate-400 hover:text-sky-300 focus:outline-none"
               >
-                {post.isMc ? mcHandle : post.authorHandle}
+                {displayAuthorHandle}
               </button>
             </div>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500">
@@ -1830,10 +1860,20 @@ const ShowbizSocialPostRow = React.memo(function ShowbizSocialPostRow({
             </button>
           </div>
           {post.comments.map((cm) => {
-            const group = cm.isMc ? 'mc' : cm.authorGroup || 'netizen';
-            const badgeText = cm.isMc
+            const isCloneCm = Boolean(cm.isCloneAccount);
+            const isOfficialMcCm = Boolean(cm.isMc && !isCloneCm);
+            const group = isOfficialMcCm
+              ? 'mc'
+              : isCloneCm
+                ? 'netizen'
+                : cm.authorGroup || 'netizen';
+            const badgeText = isOfficialMcCm
               ? 'Main'
-              : cm.authorBadge || getShowbizCommentGroupLabel(group);
+              : isCloneCm
+                ? 'Cư dân mạng'
+                : cm.authorBadge || getShowbizCommentGroupLabel(group);
+            const cmDisplayName = isOfficialMcCm ? mcName : cm.authorName;
+            const cmDisplayHandle = isOfficialMcCm ? mcHandle : cm.authorHandle;
             return (
               <div
                 key={cm.id}
@@ -1844,32 +1884,38 @@ const ShowbizSocialPostRow = React.memo(function ShowbizSocialPostRow({
                     type="button"
                     onClick={() =>
                       onOpenArtistProfile({
-                        name: cm.isMc ? mcName : cm.authorName,
-                        handle: cm.isMc ? mcHandle : cm.authorHandle,
+                        name: cmDisplayName,
+                        handle: cmDisplayHandle,
                         contactId:
-                          !cm.isMc && cm.authorId && cm.authorId !== 'mc'
+                          !cm.isMc && !isCloneCm && cm.authorId && cm.authorId !== 'mc'
                             ? cm.authorId
                             : undefined,
-                        isMc: Boolean(cm.isMc),
+                        isMc: isOfficialMcCm,
                         roleHint: badgeText,
                       })
                     }
                     className={`text-left font-semibold hover:underline focus:outline-none ${
-                      cm.isMc
+                      isOfficialMcCm
                         ? 'text-sky-300'
-                        : 'text-slate-100 hover:text-sky-300'
+                        : isCloneCm
+                          ? 'text-violet-200 hover:text-violet-100'
+                          : 'text-slate-100 hover:text-sky-300'
                     }`}
-                    title={`Xem trang cá nhân ${cm.isMc ? mcName : cm.authorName}`}
+                    title={`Xem trang cá nhân ${cmDisplayName}`}
                   >
-                    {cm.isMc ? mcName : cm.authorName}
+                    {cmDisplayName}
                   </button>
-                  {(cm.isMc ? mcHandle : cm.authorHandle) && (
+                  {cmDisplayHandle && (
                     <span className="ml-1 text-[10.5px] font-medium text-slate-400">
-                      {cm.isMc ? mcHandle : cm.authorHandle}
+                      {cmDisplayHandle}
                     </span>
                   )}
                   <span
-                    className={`ml-1.5 inline-block rounded px-1.5 py-0.2 align-middle text-[10px] font-medium ring-1 ring-inset ${getCommentBadgeClasses(group)}`}
+                    className={`ml-1.5 inline-block rounded px-1.5 py-0.2 align-middle text-[10px] font-medium ring-1 ring-inset ${
+                      isCloneCm
+                        ? 'bg-violet-500/16 text-violet-200 ring-violet-400/30'
+                        : getCommentBadgeClasses(group)
+                    }`}
                   >
                     {badgeText}
                   </span>
@@ -1899,7 +1945,7 @@ const ShowbizSocialPostRow = React.memo(function ShowbizSocialPostRow({
               submitLocalComment();
             }
           }}
-          placeholder={`Bình luận với tư cách ${mcName} (${mcHandle})...`}
+          placeholder={`Bình luận với tư cách ${activeSocialName || mcName} (${activeSocialHandle || mcHandle})...`}
           className="min-h-[40px] min-w-0 flex-1 rounded-xl bg-[#0d1524] px-3 text-xs text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none focus:ring-sky-400/50"
         />
         <button
@@ -2026,7 +2072,14 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
       state.portraitBank?.portraits,
       phone.customDisplayName,
       phone.customHandle,
+      phone.activeSocialAccountId,
+      phone.cloneAccounts,
     ],
+  );
+  const activeSocial = useMemo(() => getActiveSocialIdentity(state), [state]);
+  const cloneAccounts = useMemo(
+    () => (Array.isArray(phone.cloneAccounts) ? phone.cloneAccounts : []),
+    [phone.cloneAccounts],
   );
   const protectedMainKeys = useMemo(
     () => buildShowbizProtectedMainKeys(state),
@@ -2038,6 +2091,7 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
       mcProfile.handle,
       phone.customDisplayName,
       phone.customHandle,
+      phone.cloneAccounts,
     ],
   );
   const extraWorkTitleKeys = useMemo(
@@ -2201,10 +2255,109 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
   const [dmShareNote, setDmShareNote] = useState('');
   const [socialRosterSearch, setSocialRosterSearch] = useState('');
   const [celebRelExpanded, setCelebRelExpanded] = useState(true);
-  const [celebRelFilter, setCelebRelFilter] = useState<
-    'all' | ShowbizCelebrityRelationshipStatus
-  >('all');
+  const [celebRelFilter, setCelebRelFilter] =
+    useState<ShowbizCelebrityRelationshipStatus>('public_dating');
   const [celebRelSearch, setCelebRelSearch] = useState('');
+  const [celebRelPage, setCelebRelPage] = useState(1);
+  const [visibleSocialPostsCount, setVisibleSocialPostsCount] = useState(12);
+  const [celebFollowersModalPlatform, setCelebFollowersModalPlatform] =
+    useState<ShowbizCelebrityFollowerPlatform | 'all' | null>(null);
+
+  const celebrityFollowersList = useMemo(
+    () => phone.celebrityFollowers || [],
+    [phone.celebrityFollowers],
+  );
+  const socialCelebStats = useMemo(() => {
+    const items = celebrityFollowersList.filter((f) =>
+      f.platforms.includes('social'),
+    );
+    return {
+      total: items.length,
+      unread: items.filter((f) => f.unread).length,
+    };
+  }, [celebrityFollowersList]);
+  const youtubeCelebStats = useMemo(() => {
+    const items = celebrityFollowersList.filter((f) =>
+      f.platforms.includes('youtube'),
+    );
+    return {
+      total: items.length,
+      unread: items.filter((f) => f.unread).length,
+    };
+  }, [celebrityFollowersList]);
+  const spotifyCelebStats = useMemo(() => {
+    const items = celebrityFollowersList.filter((f) =>
+      f.platforms.includes('spotify'),
+    );
+    return {
+      total: items.length,
+      unread: items.filter((f) => f.unread).length,
+    };
+  }, [celebrityFollowersList]);
+
+  const handleOpenCelebrityFollowersModal = useCallback(
+    (platform: ShowbizCelebrityFollowerPlatform | 'all') => {
+      setCelebFollowersModalPlatform(platform);
+      onUpdatePhone((prev) =>
+        markCelebrityFollowersSeen(
+          prev,
+          platform === 'all' ? undefined : platform,
+        ),
+      );
+    },
+    [onUpdatePhone],
+  );
+
+  const handleToggleFollowBackCelebrity = useCallback(
+    (followerId: string) => {
+      onUpdatePhone((prev) => toggleFollowBackCelebrity(prev, followerId));
+    },
+    [onUpdatePhone],
+  );
+
+  const handleInteractWithCelebrityFollower = useCallback(
+    (follower: ShowbizCelebrityFollower) => {
+      let promptToSend = '';
+      onUpdatePhone((prev) => {
+        const res = buildCelebrityShoutoutPost(stateRef.current, prev, follower);
+        promptToSend = res.storyPrompt;
+        return res.nextPhone;
+      });
+      setActiveTab('social');
+      if (promptToSend) {
+        onBridgeToStory(promptToSend, { autoSend: false });
+      }
+      onShowBanner?.(
+        `Đã đăng bài cảm ơn & tương tác với ${follower.name} trên Bảng tin MXH.`,
+        'info',
+      );
+    },
+    [onUpdatePhone, onBridgeToStory, onShowBanner],
+  );
+
+  // Manual Rumor / Wavy Dating Status Drawer
+  const [rumorModalOpen, setRumorModalOpen] = useState(false);
+  const [rumorTargetMode, setRumorTargetMode] = useState<'star' | 'mc'>('star');
+  const [rumorArtistDraft, setRumorArtistDraft] = useState('');
+  const [rumorPartnerDraft, setRumorPartnerDraft] = useState('');
+  const [rumorStatusDraft, setRumorStatusDraft] =
+    useState<ShowbizCelebrityRelationshipStatus>('rumored_dating');
+  const [rumorDramaTypeDraft, setRumorDramaTypeDraft] =
+    useState<ShowbizCelebrityDramaType>('dating_hint');
+  const [rumorDetailDraft, setRumorDetailDraft] = useState('');
+
+  // Nick Clone Account Switcher (inside "Đang cầm máy" top bar)
+  const [cloneSwitcherOpen, setCloneSwitcherOpen] = useState(false);
+  const [cloneCreatorOpen, setCloneCreatorOpen] = useState(false);
+  const [cloneNameDraft, setCloneNameDraft] = useState('');
+  const [cloneHandleDraft, setCloneHandleDraft] = useState('');
+  const [cloneBioDraft, setCloneBioDraft] = useState('');
+  const [cloneColorDraft, setCloneColorDraft] = useState('#7c3aed');
+  const [cloneAvatarDraft, setCloneAvatarDraft] = useState<string | undefined>(
+    undefined,
+  );
+  const cloneAvatarInputRef = useRef<HTMLInputElement | null>(null);
+
   const mountTimestampRef = useRef<number>(Date.now());
   const reloadThreadsProcessedRef = useRef<boolean>(false);
   const [selectedArtistProfile, setSelectedArtistProfile] =
@@ -2253,12 +2406,22 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
 
   const [requestedMarketSubTab, setRequestedMarketSubTab] =
     useState<MarketSubTab | null>(null);
+  const [requestedNewsFilter, setRequestedNewsFilter] = useState<
+    'fashion_week' | null
+  >(null);
   const handleOpenStocks = useCallback(() => {
     setRequestedMarketSubTab('stock');
     setActiveTab('charts_market');
   }, []);
   const handleClearRequestedMarketSubTab = useCallback(() => {
     setRequestedMarketSubTab(null);
+  }, []);
+  const handleOpenFashionWeek = useCallback(() => {
+    setRequestedNewsFilter('fashion_week');
+    setActiveTab('news');
+  }, []);
+  const handleClearRequestedNewsFilter = useCallback(() => {
+    setRequestedNewsFilter(null);
   }, []);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [fixAssistantOpen, setFixAssistantOpen] = useState(false);
@@ -2384,16 +2547,49 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
     );
   }, [socialEcosystemCelebrities, socialRosterSearch]);
 
-  const celebrityRelationships = useMemo(
-    () =>
-      (phone.celebrityRelationships || []).filter(
-        (r) => !isInvalidCelebrityRelationshipName(r.artistName, r.artistRole),
-      ),
-    [phone.celebrityRelationships],
-  );
+  const celebrityRelationships = useMemo(() => {
+    const map = new Map<string, ShowbizCelebrityRelationshipRecord>();
+    for (const r of phone.celebrityRelationships || []) {
+      if (isInvalidCelebrityRelationshipName(r.artistName, r.artistRole)) {
+        continue;
+      }
+      const key =
+        r.isMcRecord || r.id === 'celeb_mc_self'
+          ? '__mc_self__'
+          : normalizeCelebrityEntityKey(r.artistName) || r.id;
+      const cleanName = formatCanonicalArtistDisplayName(r.artistName);
+      const prev = map.get(key);
+      if (!prev) {
+        map.set(key, cleanName !== r.artistName ? { ...r, artistName: cleanName } : r);
+        continue;
+      }
+      const prevHasGroup = /\([^)]+\)/.test(prev.artistName);
+      const curHasGroup = /\([^)]+\)/.test(cleanName);
+      const prevPriority =
+        (prev.sourceOrigin === 'manual' || prev.isManualRumor ? 100 : 0) +
+        (prevHasGroup ? 20 : 0) +
+        (!isAllCapsArtistDisplayName(prev.artistName) ? 10 : 0);
+      const curPriority =
+        (r.sourceOrigin === 'manual' || r.isManualRumor ? 100 : 0) +
+        (curHasGroup ? 20 : 0) +
+        (!isAllCapsArtistDisplayName(r.artistName) ? 10 : 0);
+      const winner = curPriority > prevPriority ? { ...r, artistName: cleanName } : prev;
+      const loser = winner === prev ? r : prev;
+      map.set(key, {
+        ...winner,
+        artistName:
+          prevHasGroup && !/\([^)]+\)/.test(winner.artistName)
+            ? prev.artistName
+            : curHasGroup && !/\([^)]+\)/.test(winner.artistName)
+              ? cleanName
+              : winner.artistName,
+        marketRegion: winner.marketRegion || loser.marketRegion,
+      });
+    }
+    return Array.from(map.values());
+  }, [phone.celebrityRelationships]);
   const celebRelCounts = useMemo(() => {
-    const counts = {
-      all: celebrityRelationships.length,
+    const counts: Record<ShowbizCelebrityRelationshipStatus, number> = {
       public_dating: 0,
       rumored_dating: 0,
       married_engaged: 0,
@@ -2403,20 +2599,62 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
       if (r.status in counts) {
         counts[r.status] += 1;
       }
+      if (
+        r.status !== 'rumored_dating' &&
+        (r.scandalBadgeLabel || (r.dramaType && r.dramaType !== 'dating_hint'))
+      ) {
+        counts.rumored_dating += 1;
+      }
     }
     return counts;
   }, [celebrityRelationships]);
+
+  const CELEB_REL_PAGE_SIZE = 12;
+
   const filteredCelebrityRelationships = useMemo(() => {
     const q = celebRelSearch.trim().toLowerCase();
-    return celebrityRelationships.filter((r) => {
-      if (celebRelFilter !== 'all' && r.status !== celebRelFilter) return false;
-      if (!q) return true;
-      const hay = `${r.artistName} ${r.artistHandle || ''} ${r.partnerName || ''} ${r.headline} ${r.detail}`.toLowerCase();
+    const list = celebrityRelationships.filter((r) => {
+      // Typing in search searches across ALL 4 tabs & all 115+ global stars + Wavy!
+      if (!q) {
+        if (celebRelFilter === 'rumored_dating') {
+          const hasScandalTag = Boolean(
+            r.scandalBadgeLabel || (r.dramaType && r.dramaType !== 'dating_hint'),
+          );
+          if (r.status !== 'rumored_dating' && !hasScandalTag) return false;
+        } else if (r.status !== celebRelFilter) {
+          return false;
+        }
+        return true;
+      }
+      const hay = `${r.artistName} ${r.artistHandle || ''} ${r.partnerName || ''} ${r.scandalThirdPartyName || ''} ${r.scandalBadgeLabel || ''} ${r.artistRole || ''} ${r.marketRegion || ''} ${r.headline} ${r.scandalHeadline || ''} ${r.detail} ${r.scandalDetail || ''}`.toLowerCase();
       return hay.includes(q);
+    });
+    return list.sort((a, b) => {
+      if (a.isMcRecord && !b.isMcRecord) return -1;
+      if (!a.isMcRecord && b.isMcRecord) return 1;
+      if (a.isManualRumor && !b.isManualRumor) return -1;
+      if (!a.isManualRumor && b.isManualRumor) return 1;
+      if (a.sourceOrigin === 'story' && b.sourceOrigin !== 'story') return -1;
+      if (a.sourceOrigin !== 'story' && b.sourceOrigin === 'story') return 1;
+      return (b.updatedAt || 0) - (a.updatedAt || 0);
     });
   }, [celebRelFilter, celebRelSearch, celebrityRelationships]);
 
-  // Auto-sync external celebrity dating/rumor/marriage statuses once per in-game day (and purge junk / expand legacy saves with <30 stars)
+  const celebRelTotalPages = Math.max(
+    1,
+    Math.ceil(filteredCelebrityRelationships.length / CELEB_REL_PAGE_SIZE),
+  );
+  const safeCelebRelPage = Math.min(Math.max(1, celebRelPage), celebRelTotalPages);
+  const pagedCelebrityRelationships = useMemo(() => {
+    const start = (safeCelebRelPage - 1) * CELEB_REL_PAGE_SIZE;
+    return filteredCelebrityRelationships.slice(start, start + CELEB_REL_PAGE_SIZE);
+  }, [filteredCelebrityRelationships, safeCelebRelPage]);
+
+  useEffect(() => {
+    setCelebRelPage(1);
+  }, [celebRelFilter, celebRelSearch]);
+
+  // Auto-sync external celebrity dating/rumor/marriage statuses once per in-game day (and expand legacy saves to 115+ global stars + Wavy's own card)
   const lastCelebRelAutoSyncRef = useRef<string>('');
   useEffect(() => {
     if (!isVisible || !shellReady || activeTab !== 'social') return;
@@ -2424,13 +2662,36 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
     const dayKey = sc
       ? getStoryClockStamp(sc).dayKey
       : `turns_${Math.floor((state.turns?.length || 0) / 4)}`;
-    const hasJunkCards = (phone.celebrityRelationships || []).some((r) =>
+    const rawCelebs = phone.celebrityRelationships || [];
+    const seenEntityKeys = new Set<string>();
+    let hasDuplicateOrAllCaps = false;
+    for (const r of rawCelebs) {
+      if (isAllCapsArtistDisplayName(r.artistName)) {
+        hasDuplicateOrAllCaps = true;
+        break;
+      }
+      const ek =
+        r.isMcRecord || r.id === 'celeb_mc_self'
+          ? '__mc_self__'
+          : normalizeCelebrityEntityKey(r.artistName);
+      if (ek && seenEntityKeys.has(ek)) {
+        hasDuplicateOrAllCaps = true;
+        break;
+      }
+      if (ek) seenEntityKeys.add(ek);
+    }
+    const hasJunkCards = rawCelebs.some((r) =>
       isInvalidCelebrityRelationshipName(r.artistName, r.artistRole),
     );
-    const hasSeed = !hasJunkCards && celebrityRelationships.length >= 30;
+    const hasMcCard = celebrityRelationships.some((r) => r.isMcRecord);
+    const hasSeed =
+      !hasJunkCards &&
+      !hasDuplicateOrAllCaps &&
+      hasMcCard &&
+      celebrityRelationships.length >= 100;
     const syncedAlready =
       hasSeed && phone.lastCelebrityRelationshipDayKey === dayKey;
-    const guardKey = `${dayKey}|${hasSeed ? '1' : '0'}|${hasJunkCards ? 'junk' : 'clean'}`;
+    const guardKey = `${dayKey}|${hasSeed ? '1' : '0'}|${hasJunkCards ? 'junk' : 'clean'}|${hasDuplicateOrAllCaps ? 'dup' : 'uniq'}|${hasMcCard ? 'mc' : 'nomc'}`;
     if (syncedAlready || lastCelebRelAutoSyncRef.current === guardKey) return;
     lastCelebRelAutoSyncRef.current = guardKey;
     onUpdatePhone((prev) => {
@@ -2442,7 +2703,7 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
     });
   }, [
     activeTab,
-    celebrityRelationships.length,
+    celebrityRelationships,
     isVisible,
     onUpdatePhone,
     phone.celebrityRelationships,
@@ -2510,6 +2771,206 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
       }
     },
     [onShowBanner, onUpdatePhone, state],
+  );
+
+  const handleOpenManualRumorModal = useCallback(
+    (prefill?: {
+      mode?: 'star' | 'mc';
+      artistName?: string;
+      partnerName?: string;
+      status?: ShowbizCelebrityRelationshipStatus;
+      dramaType?: ShowbizCelebrityDramaType;
+      detail?: string;
+    }) => {
+      setRumorTargetMode(prefill?.mode || 'star');
+      setRumorArtistDraft(prefill?.artistName || '');
+      setRumorPartnerDraft(prefill?.partnerName || '');
+      setRumorStatusDraft(prefill?.status || 'rumored_dating');
+      setRumorDramaTypeDraft(prefill?.dramaType || 'dating_hint');
+      setRumorDetailDraft(prefill?.detail || '');
+      setRumorModalOpen(true);
+    },
+    [],
+  );
+
+  const handleSubmitManualRumor = useCallback(() => {
+    const isMcTarget = rumorTargetMode === 'mc';
+    const targetName = isMcTarget
+      ? mcProfile.officialName || mcProfile.name
+      : rumorArtistDraft.trim();
+    if (!targetName) {
+      onShowBanner?.('Hãy nhập tên nghệ sĩ muốn tạo tin đồn / cập nhật đời tư.', 'err');
+      return;
+    }
+    const partnerName = rumorPartnerDraft.trim();
+    const isOptionalPartnerDrama =
+      rumorDramaTypeDraft === 'other_scandal' ||
+      rumorDramaTypeDraft === 'breakup_rift';
+    if (
+      rumorStatusDraft !== 'single_private' &&
+      !isOptionalPartnerDrama &&
+      !partnerName
+    ) {
+      onShowBanner?.(
+        rumorDramaTypeDraft === 'affair_cheating'
+          ? 'Hãy nhập tên người thứ ba / đối tượng bị nghi ngoại tình.'
+          : 'Hãy nhập tên đối phương cho trạng thái Hẹn hò / Tin đồn / Kết hôn.',
+        'err',
+      );
+      return;
+    }
+    let createdRecord: ShowbizCelebrityRelationshipRecord | null = null;
+    onUpdatePhone((prev) => {
+      const res = createManualCelebrityRumorRecord(stateRef.current, prev, {
+        artistName: targetName,
+        partnerName: rumorStatusDraft === 'single_private' ? '' : partnerName,
+        status: rumorStatusDraft,
+        dramaType: rumorDramaTypeDraft,
+        detail: rumorDetailDraft.trim(),
+        isMcTarget,
+      });
+      createdRecord = res.record;
+      return {
+        ...res.nextPhone,
+        stateRevision: (prev.stateRevision || 0) + 1,
+      };
+    });
+    const rec = createdRecord as ShowbizCelebrityRelationshipRecord | null;
+    const isScandalDrama =
+      rumorDramaTypeDraft !== 'dating_hint' || Boolean(rec?.scandalBadgeLabel);
+    setCelebRelFilter(
+      isScandalDrama ? 'rumored_dating' : rec?.status || rumorStatusDraft,
+    );
+    setCelebRelSearch('');
+    setCelebRelPage(1);
+    setRumorModalOpen(false);
+    const cloneSuffix = rec?.createdByClone
+      ? ` (tung qua nick ẩn danh ${rec.createdByCloneName || activeSocial.displayName})`
+      : '';
+    onShowBanner?.(
+      isMcTarget
+        ? `Đã cập nhật trạng thái đời tư của ${rec?.artistName || targetName}: ${rec?.scandalBadgeLabel || rec?.statusLabel || ''}${cloneSuffix}.`
+        : `Đã tung tin "${rec?.scandalHeadline || rec?.headline || targetName}" (${rec?.scandalBadgeLabel || rec?.statusLabel || ''})${cloneSuffix}.`,
+      'info',
+    );
+  }, [
+    activeSocial.displayName,
+    mcProfile.name,
+    mcProfile.officialName,
+    onShowBanner,
+    onUpdatePhone,
+    rumorArtistDraft,
+    rumorDetailDraft,
+    rumorDramaTypeDraft,
+    rumorPartnerDraft,
+    rumorStatusDraft,
+    rumorTargetMode,
+  ]);
+
+  const handleSwitchSocialAccount = useCallback(
+    (accountId: string | null) => {
+      const targetClone = accountId
+        ? cloneAccounts.find((c) => c.id === accountId) || null
+        : null;
+      onUpdatePhone((prev) => ({
+        ...prev,
+        activeSocialAccountId: targetClone ? targetClone.id : null,
+        stateRevision: (prev.stateRevision || 0) + 1,
+      }));
+      setCloneSwitcherOpen(false);
+      setCloneCreatorOpen(false);
+      onShowBanner?.(
+        targetClone
+          ? `Đã chuyển sang Nick Clone ẩn danh: ${targetClone.displayName} (${targetClone.handle}) — toàn bộ bài đăng & bình luận MXH sẽ dùng nick này.`
+          : `Đã quay về tài khoản chính thức: ${mcProfile.officialName} (${mcProfile.officialHandle}).`,
+        'info',
+      );
+    },
+    [
+      cloneAccounts,
+      mcProfile.officialHandle,
+      mcProfile.officialName,
+      onShowBanner,
+      onUpdatePhone,
+    ],
+  );
+
+  const handlePickCloneAvatar = useCallback(
+    async (file: File) => {
+      try {
+        const prepared = await prepareChatImageFile(file);
+        if (!prepared.dataUrl) return;
+        const compressed = await compressAvatarSourceTo128(prepared.dataUrl);
+        if (compressed?.dataUrl) {
+          setCloneAvatarDraft(compressed.dataUrl);
+        }
+      } catch {
+        onShowBanner?.('Không thể đọc ảnh đại diện cho Nick Clone.', 'err');
+      }
+    },
+    [onShowBanner],
+  );
+
+  const handleCreateCloneAccount = useCallback(() => {
+    const cleanName = sanitizeShowbizDisplayName(cloneNameDraft);
+    if (!cleanName) {
+      onShowBanner?.('Hãy nhập tên hiển thị cho Nick Clone.', 'err');
+      return;
+    }
+    const rawHandle = cloneHandleDraft.trim() || makeShowbizHandle(cleanName, 0);
+    const cleanHandle =
+      sanitizeShowbizCustomHandle(rawHandle) ||
+      makeShowbizHandle(cleanName, Date.now() % 99);
+    const now = Date.now();
+    const newClone: ShowbizSocialCloneAccount = {
+      id: `sb_clone_${now}_${Math.random().toString(36).slice(2, 6)}`,
+      displayName: cleanName.slice(0, 48),
+      handle: cleanHandle,
+      ...(cloneBioDraft.trim() ? { bio: cloneBioDraft.trim().slice(0, 140) } : {}),
+      ...(cloneAvatarDraft ? { avatarData: cloneAvatarDraft } : {}),
+      avatarColor: cloneColorDraft || '#7c3aed',
+      createdAt: now,
+    };
+    onUpdatePhone((prev) => ({
+      ...prev,
+      cloneAccounts: [newClone, ...(prev.cloneAccounts || [])].slice(0, 16),
+      activeSocialAccountId: newClone.id,
+      stateRevision: (prev.stateRevision || 0) + 1,
+    }));
+    setCloneNameDraft('');
+    setCloneHandleDraft('');
+    setCloneBioDraft('');
+    setCloneAvatarDraft(undefined);
+    setCloneCreatorOpen(false);
+    setCloneSwitcherOpen(false);
+    onShowBanner?.(
+      `Đã tạo & chuyển sang Nick Clone ẩn danh ${newClone.displayName} (${newClone.handle})!`,
+      'info',
+    );
+  }, [
+    cloneAvatarDraft,
+    cloneBioDraft,
+    cloneColorDraft,
+    cloneHandleDraft,
+    cloneNameDraft,
+    onShowBanner,
+    onUpdatePhone,
+  ]);
+
+  const handleDeleteCloneAccount = useCallback(
+    (cloneId: string) => {
+      onUpdatePhone((prev) => ({
+        ...prev,
+        cloneAccounts: (prev.cloneAccounts || []).filter((c) => c.id !== cloneId),
+        activeSocialAccountId:
+          prev.activeSocialAccountId === cloneId
+            ? null
+            : prev.activeSocialAccountId ?? null,
+        stateRevision: (prev.stateRevision || 0) + 1,
+      }));
+      onShowBanner?.('Đã xóa Nick Clone khỏi danh sách.', 'info');
+    },
+    [onShowBanner, onUpdatePhone],
   );
 
   const [openCelebRelCommentsId, setOpenCelebRelCommentsId] = useState<
@@ -2874,18 +3335,20 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
       const curState = stateRef.current;
       const curPhone = curState.showbizPhone || phone;
       const clockLabel = getStoryClockCompactLabel(curState);
+      const socialNow = getActiveSocialIdentity(curState);
       const mcComment: ShowbizMusicComment = {
         id: `sb_rel_mc_${now}_${Math.random().toString(36).slice(2, 6)}`,
-        authorName: mcProfile.name,
-        authorHandle: mcProfile.handle,
-        tone: 'npc',
-        badgeLabel: 'Bạn',
+        authorName: socialNow.displayName,
+        authorHandle: socialNow.handle,
+        tone: socialNow.isClone ? 'netizen' : 'npc',
+        badgeLabel: socialNow.isClone ? 'Độc giả' : 'Bạn',
         text,
         likes: 1,
         likedByMc: true,
         createdAt: now,
         storyTimeLabel: clockLabel,
         isMc: true,
+        ...(socialNow.isClone ? { isCloneAccount: true } : {}),
       };
 
       const existingLocal = resolveCelebRelComments(rec);
@@ -2971,11 +3434,12 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
             authorId: cm.isMc ? 'mc' : cm.id,
             authorName: cm.authorName,
             authorHandle: cm.authorHandle,
-            authorGroup: cm.isMc ? 'mc' : 'netizen',
+            authorGroup: cm.isMc && !cm.isCloneAccount ? 'mc' : 'netizen',
             text: cm.text,
             likes: cm.likes,
             createdAt: cm.createdAt,
             isMc: cm.isMc,
+            ...(cm.isCloneAccount ? { isCloneAccount: true } : {}),
           })),
           createdAt: rec.updatedAt || now,
         };
@@ -6344,14 +6808,15 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
 
     const newPost: ShowbizPhonePost = {
       id: `sb_post_mc_${now}`,
-      authorId: 'mc',
-      authorName: mcProfile.name,
-      authorHandle: mcProfile.handle,
-      authorRole: mcProfile.role,
+      authorId: activeSocial.isClone ? activeSocial.id : 'mc',
+      authorName: activeSocial.displayName,
+      authorHandle: activeSocial.handle,
+      authorRole: activeSocial.isClone ? activeSocial.authorRole : mcProfile.role,
       authorType: 'user',
-      verified: true,
-      authorAvatarData: mcProfile.avatarData,
+      verified: activeSocial.verified,
+      ...(activeSocial.avatarData ? { authorAvatarData: activeSocial.avatarData } : {}),
       isMc: true,
+      ...(activeSocial.isClone ? { isCloneAccount: true } : {}),
       content,
       ...(imageData ? { imageData, imageUpdatedAt: now } : {}),
       ...(resolvedCaption ? { imageCaption: resolvedCaption } : {}),
@@ -6423,7 +6888,11 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
             {
               id: `ev_post_mc_${Date.now()}`,
               kind: 'social' as const,
-              summary: `MXH — ${mcProfile.name} đăng bài thật: "${content.slice(0, 110)}"${replyPreview ? ` → Phản hồi: ${replyPreview}` : ''}`,
+              summary: `MXH — ${
+                activeSocial.isClone
+                  ? `[NICK CLONE ẨN DANH ${activeSocial.displayName} ${activeSocial.handle}]`
+                  : mcProfile.officialName
+              } đăng bài thật: "${content.slice(0, 110)}"${replyPreview ? ` → Phản hồi: ${replyPreview}` : ''}`,
               storyDateLabel: liveClockStr,
               createdAt: Date.now(),
             },
@@ -6704,15 +7173,16 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
     const now = Date.now();
     const mcComment = {
       id: `sb_cm_mc_${now}`,
-      authorId: 'mc',
-      authorName: mcProfile.name,
-      authorHandle: mcProfile.handle,
-      authorGroup: 'mc' as const,
-      authorBadge: 'Main',
+      authorId: activeSocial.isClone ? activeSocial.id : 'mc',
+      authorName: activeSocial.displayName,
+      authorHandle: activeSocial.handle,
+      authorGroup: (activeSocial.isClone ? 'netizen' : 'mc') as 'netizen' | 'mc',
+      ...(activeSocial.isClone ? {} : { authorBadge: 'Main' }),
       text,
       likes: 1,
       createdAt: now,
       isMc: true,
+      ...(activeSocial.isClone ? { isCloneAccount: true } : {}),
     };
     const updatedPost: ShowbizPhonePost = {
       ...post,
@@ -7741,8 +8211,10 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
         mcName={mcProfile.name}
         mcHandle={mcProfile.handle}
         mcAvatarData={mcProfile.avatarData}
+        activeSocialName={activeSocial.displayName}
+        activeSocialHandle={activeSocial.handle}
         authorContact={
-          !post.isMc ? contactById.get(post.authorId) : undefined
+          !post.isMc && !post.isCloneAccount ? contactById.get(post.authorId) : undefined
         }
         isReacting={reactingPostId === post.id}
         isAttachingHere={uploadingImageScope === `post_${post.id}`}
@@ -7771,6 +8243,8 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
       mcProfile.name,
       mcProfile.handle,
       mcProfile.avatarData,
+      activeSocial.displayName,
+      activeSocial.handle,
       contactById,
       reactingPostId,
       uploadingImageScope,
@@ -7985,52 +8459,75 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
             : 'border border-white/[0.08] bg-[#111929]'
         }`}
       >
-        {/* Active Main Identity Strip — 1 ultra-compact horizontal row on mobile (<640px) with expandable stats */}
+        {/* Active Main Identity Strip — with integrated Nick Clone Account Switcher */}
         <div
           className={`space-y-1.5 rounded-xl px-2.5 py-1.5 ring-1 ring-inset sm:space-y-2 sm:py-2 ${
-            mcProfile.isGenericFallback
-              ? 'bg-amber-500/10 ring-amber-400/25'
-              : 'bg-sky-500/10 ring-sky-400/25'
+            activeSocial.isClone
+              ? 'bg-violet-500/14 ring-violet-400/40'
+              : mcProfile.isGenericFallback
+                ? 'bg-amber-500/10 ring-amber-400/25'
+                : 'bg-sky-500/10 ring-sky-400/25'
           }`}
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
               <div className="shrink-0 scale-90 sm:scale-100">
-                <ContactAvatar
-                  name={mcProfile.name}
-                  avatarData={mcProfile.avatarData}
-                  size="sm"
-                  lazy={false}
-                />
+                {activeSocial.isClone && !activeSocial.avatarData ? (
+                  <div
+                    className="flex h-8 w-8 items-center justify-center rounded-full text-xs font-extrabold text-white ring-2 ring-violet-300/60"
+                    style={{ backgroundColor: activeSocial.avatarColor || '#7c3aed' }}
+                  >
+                    {activeSocial.displayName.slice(0, 1).toUpperCase()}
+                  </div>
+                ) : (
+                  <ContactAvatar
+                    name={activeSocial.displayName}
+                    avatarData={activeSocial.avatarData}
+                    size="sm"
+                    lazy={false}
+                  />
+                )}
               </div>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
                   <span className="hidden shrink-0 text-[11px] font-medium text-slate-400 whitespace-nowrap sm:inline">
-                    Đang cầm máy:
+                    {activeSocial.isClone ? 'Nick Clone MXH:' : 'Đang cầm máy:'}
                   </span>
                   <span className="truncate font-bold text-slate-50">
-                    {mcProfile.name}
+                    {activeSocial.displayName}
                   </span>
                   <span
-                    className={`hidden shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ring-1 ring-inset whitespace-nowrap sm:inline-block ${
-                      mcProfile.hasCustomSocialIdentity
-                        ? 'bg-amber-500/18 text-amber-200 ring-amber-400/35'
-                        : 'bg-sky-500/22 text-sky-200 ring-sky-400/35'
+                    className={`shrink-0 rounded px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wide ring-1 ring-inset whitespace-nowrap ${
+                      activeSocial.isClone
+                        ? 'bg-violet-500/28 text-violet-100 ring-violet-300/50'
+                        : mcProfile.hasCustomSocialIdentity
+                          ? 'hidden bg-amber-500/18 text-amber-200 ring-amber-400/35 sm:inline-block'
+                          : 'hidden bg-sky-500/22 text-sky-200 ring-sky-400/35 sm:inline-block'
                     }`}
                   >
-                    {mcProfile.hasCustomSocialIdentity ? 'Tài khoản MXH' : 'Main'}
+                    {activeSocial.isClone
+                      ? 'Ẩn danh'
+                      : mcProfile.hasCustomSocialIdentity
+                        ? 'Tài khoản MXH'
+                        : 'Main'}
                   </span>
-                  <span className="truncate text-[11px] font-medium text-sky-300/90">
-                    {mcProfile.handle}
+                  <span
+                    className={`truncate text-[11px] font-medium ${
+                      activeSocial.isClone ? 'text-violet-200' : 'text-sky-300/90'
+                    }`}
+                  >
+                    {activeSocial.handle}
                   </span>
                 </div>
                 <div className="hidden sm:block">
                   <p className="truncate text-[11px] text-slate-400">
-                    {mcProfile.isGenericFallback
-                      ? 'Chưa gắn thẻ Main trong Ảnh NV/NPC của save này — hãy gắn thẻ "Main" cho nhân vật chính để khóa danh tính.'
-                      : mcProfile.hasCustomSocialIdentity
-                        ? `Đang ẩn tên thật trên MXH · Thẻ Main truyện: ${mcProfile.realName} · Đời thường & Showbiz hiện đại`
-                        : `${mcProfile.sourceLabel}${mcProfile.role ? ` · ${mcProfile.role}` : ''} · Đời thường & Showbiz hiện đại`}
+                    {activeSocial.isClone
+                      ? `Đang ẩn danh bằng Nick Clone trên mọi MXH · Chính chủ: ${mcProfile.officialName} (${mcProfile.officialHandle}) · Ngân hàng/Hợp đồng/Nhạc/DM giữ nick chính`
+                      : mcProfile.isGenericFallback
+                        ? 'Chưa gắn thẻ Main trong Ảnh NV/NPC của save này — hãy gắn thẻ "Main" cho nhân vật chính để khóa danh tính.'
+                        : mcProfile.hasCustomSocialIdentity
+                          ? `Đang ẩn tên thật trên MXH · Thẻ Main truyện: ${mcProfile.realName} · Đời thường & Showbiz hiện đại`
+                          : `${mcProfile.sourceLabel}${mcProfile.role ? ` · ${mcProfile.role}` : ''} · Đời thường & Showbiz hiện đại`}
                   </p>
                   <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-semibold tabular-nums">
                     <span className="text-sky-300">
@@ -8064,6 +8561,37 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
+              {activeSocial.isClone && (
+                <button
+                  type="button"
+                  onClick={() => handleSwitchSocialAccount(null)}
+                  className="inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-lg bg-sky-500/24 px-2 text-[10.5px] font-bold text-sky-100 ring-1 ring-inset ring-sky-400/45 transition-transform duration-75 hover:bg-sky-500/35 active:scale-95 whitespace-nowrap sm:min-h-[34px] sm:px-2.5 sm:text-[11px]"
+                  title="Quay ngay về tài khoản chính thức"
+                >
+                  <RotateCcw className="h-3 w-3 shrink-0" />
+                  <span>Về nick chính</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setCloneSwitcherOpen((v) => !v);
+                  setIdentityEditorOpen(false);
+                }}
+                className={`inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-lg px-2 text-[10.5px] font-semibold ring-1 ring-inset transition-transform duration-75 active:scale-95 whitespace-nowrap sm:min-h-[34px] sm:gap-1.5 sm:px-2.5 sm:text-[11px] ${
+                  cloneSwitcherOpen || activeSocial.isClone
+                    ? 'bg-violet-500/26 text-violet-100 ring-violet-400/50'
+                    : 'bg-[#0d1524]/85 text-slate-200 ring-white/[0.12] hover:bg-[#132036] hover:text-white'
+                }`}
+                title="Chuyển tài khoản MXH hoặc tạo Nick Clone ẩn danh"
+              >
+                <Users className="h-3 w-3 shrink-0" />
+                <span>
+                  {cloneAccounts.length > 0
+                    ? `Đổi nick (${cloneAccounts.length})`
+                    : '+ Nick Clone'}
+                </span>
+              </button>
               <button
                 type="button"
                 onClick={() => setMcProfileExpanded((v) => !v)}
@@ -8087,7 +8615,10 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
               </button>
               <button
                 type="button"
-                onClick={handleToggleIdentityEditor}
+                onClick={() => {
+                  setCloneSwitcherOpen(false);
+                  handleToggleIdentityEditor();
+                }}
                 className={`hidden min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold ring-1 ring-inset transition-transform duration-75 active:scale-95 whitespace-nowrap sm:inline-flex ${
                   identityEditorOpen
                     ? 'bg-sky-500/24 text-sky-100 ring-sky-400/45'
@@ -8100,14 +8631,258 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
             </div>
           </div>
 
+          {/* Account Switcher & Anonymous Nick Clone Manager Drawer */}
+          {cloneSwitcherOpen && (
+            <div className="space-y-2.5 rounded-xl border border-violet-400/30 bg-[#0b1022]/95 p-2.5 sm:p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-violet-100">
+                    Chuyển tài khoản MXH &amp; Nick Clone ẩn danh
+                  </p>
+                  <p className="text-[10.5px] leading-snug text-slate-400">
+                    Nick Clone áp dụng cho Bảng tin MXH, Đời tư Sao, Threads, X, Reddit, Báo &amp; YouTube/Reaction. AI và CĐM sẽ coi là người dùng ẩn danh bình thường. Ngân hàng, Hợp đồng, Phát hành nhạc &amp; DM giữ tài khoản chính.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCloneCreatorOpen((v) => !v)}
+                  className="inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-lg bg-violet-500/28 px-2.5 text-[11px] font-bold text-violet-100 ring-1 ring-inset ring-violet-400/50 hover:bg-violet-500/38"
+                >
+                  <Plus className="h-3.5 w-3.5 shrink-0" />
+                  <span>{cloneCreatorOpen ? 'Ẩn form tạo' : 'Tạo Nick Clone'}</span>
+                </button>
+              </div>
+
+              {/* Account list: Official + Clones */}
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleSwitchSocialAccount(null)}
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left ring-1 ring-inset transition-colors ${
+                    !activeSocial.isClone
+                      ? 'bg-sky-500/18 ring-sky-400/50'
+                      : 'bg-white/[0.03] ring-white/[0.08] hover:bg-white/[0.07]'
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <ContactAvatar
+                      name={mcProfile.officialName}
+                      avatarData={mcProfile.officialAvatarData}
+                      size="sm"
+                      lazy={false}
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-xs font-bold text-white">
+                          {mcProfile.officialName}
+                        </span>
+                        <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                        <span className="rounded bg-sky-500/25 px-1.5 py-0.5 text-[9.5px] font-bold text-sky-200">
+                          Chính chủ
+                        </span>
+                      </div>
+                      <div className="truncate text-[10.5px] text-sky-300/90">
+                        {mcProfile.officialHandle}
+                      </div>
+                    </div>
+                  </div>
+                  {!activeSocial.isClone && (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-sky-500/25 px-2 py-0.5 text-[10px] font-bold text-sky-100">
+                      <Check className="h-3 w-3" />
+                      Đang dùng
+                    </span>
+                  )}
+                </button>
+
+                {cloneAccounts.map((clone) => {
+                  const isCurrent =
+                    activeSocial.isClone && activeSocial.id === clone.id;
+                  return (
+                    <div
+                      key={clone.id}
+                      className={`flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 ring-1 ring-inset transition-colors ${
+                        isCurrent
+                          ? 'bg-violet-500/22 ring-violet-400/55'
+                          : 'bg-white/[0.03] ring-white/[0.08] hover:bg-white/[0.07]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSwitchSocialAccount(clone.id)}
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                      >
+                        {clone.avatarData ? (
+                          <ContactAvatar
+                            name={clone.displayName}
+                            avatarData={clone.avatarData}
+                            size="sm"
+                            lazy={false}
+                          />
+                        ) : (
+                          <div
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-extrabold text-white ring-1 ring-white/20"
+                            style={{ backgroundColor: clone.avatarColor || '#7c3aed' }}
+                          >
+                            {clone.displayName.slice(0, 1).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-xs font-bold text-slate-100">
+                              {clone.displayName}
+                            </span>
+                            <span className="rounded bg-violet-500/25 px-1.5 py-0.5 text-[9.5px] font-bold text-violet-200">
+                              Clone
+                            </span>
+                          </div>
+                          <div className="truncate text-[10.5px] text-violet-300/90">
+                            {clone.handle}
+                            {clone.bio ? ` · ${clone.bio}` : ''}
+                          </div>
+                        </div>
+                      </button>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {isCurrent ? (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-violet-500/30 px-2 py-0.5 text-[10px] font-bold text-violet-100">
+                            <Check className="h-3 w-3" />
+                            Đang dùng
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleSwitchSocialAccount(clone.id)}
+                            className="rounded-lg bg-white/[0.08] px-2 py-1 text-[10px] font-semibold text-slate-200 hover:bg-violet-500/30 hover:text-white"
+                          >
+                            Chuyển
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCloneAccount(clone.id)}
+                          className="rounded-lg p-1 text-slate-400 hover:bg-rose-500/20 hover:text-rose-200"
+                          title="Xóa Nick Clone này"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Create New Clone Inline Form */}
+              {cloneCreatorOpen && (
+                <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#080d1a] p-2.5">
+                  <div className="text-[11px] font-bold text-violet-200">
+                    Tạo Nick Clone ẩn danh mới
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      value={cloneNameDraft}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCloneNameDraft(val);
+                        if (!cloneHandleDraft.trim()) {
+                          setCloneHandleDraft(
+                            sanitizeShowbizCustomHandle(makeShowbizHandle(val, 0)),
+                          );
+                        }
+                      }}
+                      placeholder="Tên hiển thị (VD: Hóng Biến 24h, Bé Mèo Ngủ Muộn...)"
+                      maxLength={48}
+                      className="min-h-[34px] w-full rounded-lg bg-[#11192d] px-2.5 text-xs text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.1] focus:outline-none focus:ring-violet-400/55"
+                    />
+                    <input
+                      type="text"
+                      value={cloneHandleDraft}
+                      onChange={(e) => setCloneHandleDraft(e.target.value)}
+                      placeholder="@handle (VD: @tea_spiller99, @nguoiquaduong...)"
+                      maxLength={32}
+                      className="min-h-[34px] w-full rounded-lg bg-[#11192d] px-2.5 text-xs text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.1] focus:outline-none focus:ring-violet-400/55"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={cloneBioDraft}
+                    onChange={(e) => setCloneBioDraft(e.target.value)}
+                    placeholder="Tiểu sử ngắn tùy chọn (VD: Fan âm nhạc qua đường, hóng showbiz vui vẻ...)"
+                    maxLength={140}
+                    className="min-h-[34px] w-full rounded-lg bg-[#11192d] px-2.5 text-xs text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.1] focus:outline-none focus:ring-violet-400/55"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        ref={cloneAvatarInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = '';
+                          if (f) void handlePickCloneAvatar(f);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => cloneAvatarInputRef.current?.click()}
+                        className="inline-flex min-h-[28px] items-center gap-1 rounded-lg bg-white/[0.06] px-2 text-[10.5px] font-semibold text-slate-200 ring-1 ring-inset ring-white/[0.1] hover:bg-white/[0.12]"
+                      >
+                        <Camera className="h-3 w-3 text-violet-300" />
+                        <span>{cloneAvatarDraft ? 'Đổi ảnh' : 'Ảnh avatar'}</span>
+                      </button>
+                      {cloneAvatarDraft && (
+                        <button
+                          type="button"
+                          onClick={() => setCloneAvatarDraft(undefined)}
+                          className="rounded-md bg-rose-500/20 px-1.5 py-0.5 text-[10px] text-rose-200"
+                        >
+                          Gỡ
+                        </button>
+                      )}
+                      <div className="flex items-center gap-1 pl-1">
+                        {['#7c3aed', '#ec4899', '#0ea5e9', '#10b981', '#f59e0b', '#475569'].map(
+                          (clr) => (
+                            <button
+                              key={clr}
+                              type="button"
+                              onClick={() => setCloneColorDraft(clr)}
+                              className={`h-4 w-4 rounded-full ring-2 transition-transform ${
+                                cloneColorDraft === clr
+                                  ? 'scale-110 ring-white'
+                                  : 'ring-transparent opacity-75 hover:opacity-100'
+                              }`}
+                              style={{ backgroundColor: clr }}
+                              aria-label={`Chọn màu avatar ${clr}`}
+                            />
+                          ),
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleCreateCloneAccount}
+                      className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg bg-violet-500/32 px-3 text-[11px] font-bold text-violet-50 ring-1 ring-inset ring-violet-400/55 hover:bg-violet-500/44"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      <span>Tạo &amp; Chuyển ngay</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {mcProfileExpanded && (
             <div className="space-y-1.5 border-t border-white/[0.08] pt-1.5 sm:hidden">
               <p className="text-[11px] leading-snug text-slate-400">
-                {mcProfile.isGenericFallback
-                  ? 'Chưa gắn thẻ Main trong Ảnh NV/NPC của save này — hãy gắn thẻ "Main" cho nhân vật chính.'
-                  : mcProfile.hasCustomSocialIdentity
-                    ? `Đang ẩn tên thật trên MXH · Main: ${mcProfile.realName}`
-                    : `${mcProfile.sourceLabel}${mcProfile.role ? ` · ${mcProfile.role}` : ''}`}
+                {activeSocial.isClone
+                  ? `Đang dùng Nick Clone ẩn danh (${activeSocial.handle}) · Chính chủ: ${mcProfile.officialName}`
+                  : mcProfile.isGenericFallback
+                    ? 'Chưa gắn thẻ Main trong Ảnh NV/NPC của save này — hãy gắn thẻ "Main" cho nhân vật chính.'
+                    : mcProfile.hasCustomSocialIdentity
+                      ? `Đang ẩn tên thật trên MXH · Main: ${mcProfile.realName}`
+                      : `${mcProfile.sourceLabel}${mcProfile.role ? ` · ${mcProfile.role}` : ''}`}
               </p>
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-semibold tabular-nums">
                 <span className="text-sky-300">
@@ -8139,7 +8914,10 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
               <div className="pt-0.5">
                 <button
                   type="button"
-                  onClick={handleToggleIdentityEditor}
+                  onClick={() => {
+                    setCloneSwitcherOpen(false);
+                    handleToggleIdentityEditor();
+                  }}
                   className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold ring-1 ring-inset transition-transform duration-75 active:scale-95 whitespace-nowrap ${
                     identityEditorOpen
                       ? 'bg-sky-500/24 text-sky-100 ring-sky-400/45'
@@ -9920,15 +10698,18 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
                               'with_mc'
                                 ? 'bg-emerald-500/20 text-emerald-200 ring-emerald-400/40'
                                 : selectedOnlineStatus.storyCondition.kind ===
-                                    'hospitalized_or_injured'
-                                  ? 'bg-rose-500/18 text-rose-200 ring-rose-400/35'
+                                    'different_location'
+                                  ? 'bg-indigo-500/18 text-indigo-200 ring-indigo-400/35'
                                   : selectedOnlineStatus.storyCondition.kind ===
-                                      'unreachable'
-                                    ? 'bg-slate-500/25 text-slate-200 ring-slate-400/35'
+                                      'hospitalized_or_injured'
+                                    ? 'bg-rose-500/18 text-rose-200 ring-rose-400/35'
                                     : selectedOnlineStatus.storyCondition
-                                          .kind === 'busy_schedule'
-                                      ? 'bg-amber-500/16 text-amber-200 ring-amber-400/30'
-                                      : 'bg-violet-500/18 text-violet-200 ring-violet-400/35'
+                                          .kind === 'unreachable'
+                                      ? 'bg-slate-500/25 text-slate-200 ring-slate-400/35'
+                                      : selectedOnlineStatus.storyCondition
+                                            .kind === 'busy_schedule'
+                                        ? 'bg-amber-500/16 text-amber-200 ring-amber-400/30'
+                                        : 'bg-violet-500/18 text-violet-200 ring-violet-400/35'
                             }`}
                           >
                             {selectedOnlineStatus.storyCondition.badgeLabel}
@@ -10039,19 +10820,25 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
                       selectedOnlineStatus.storyCondition.kind === 'with_mc'
                         ? 'border-emerald-400/20 bg-emerald-500/[0.09] text-emerald-100'
                         : selectedOnlineStatus.storyCondition.kind ===
-                            'hospitalized_or_injured'
-                          ? 'border-rose-400/15 bg-rose-500/[0.08] text-rose-100'
+                            'different_location'
+                          ? 'border-indigo-400/20 bg-indigo-500/[0.09] text-indigo-100'
                           : selectedOnlineStatus.storyCondition.kind ===
-                              'unreachable'
-                            ? 'border-slate-400/15 bg-slate-500/[0.12] text-slate-200'
+                              'hospitalized_or_injured'
+                            ? 'border-rose-400/15 bg-rose-500/[0.08] text-rose-100'
                             : selectedOnlineStatus.storyCondition.kind ===
-                                'busy_schedule'
-                              ? 'border-amber-400/15 bg-amber-500/[0.08] text-amber-100'
-                              : 'border-violet-400/15 bg-violet-500/[0.08] text-violet-100'
+                                'unreachable'
+                              ? 'border-slate-400/15 bg-slate-500/[0.12] text-slate-200'
+                              : selectedOnlineStatus.storyCondition.kind ===
+                                  'busy_schedule'
+                                ? 'border-amber-400/15 bg-amber-500/[0.08] text-amber-100'
+                                : 'border-violet-400/15 bg-violet-500/[0.08] text-violet-100'
                     }`}
                   >
                     {selectedOnlineStatus.storyCondition.kind === 'with_mc' ? (
                       <UserCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                    ) : selectedOnlineStatus.storyCondition.kind ===
+                      'different_location' ? (
+                      <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-300" />
                     ) : selectedOnlineStatus.storyCondition.kind ===
                       'busy_schedule' ? (
                       <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 opacity-85" />
@@ -10594,11 +11381,38 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
 
                 <button
                   type="button"
+                  onClick={() => handleOpenCelebrityFollowersModal('social')}
+                  title="Xem idol K-Pop & người nổi tiếng đang theo dõi bạn"
+                  className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-amber-500/15 px-3 text-xs font-semibold text-amber-100 ring-1 ring-inset ring-amber-400/35 transition-colors hover:bg-amber-500/25 whitespace-nowrap"
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  <span>Sao theo dõi</span>
+                  {socialCelebStats.total > 0 && (
+                    <span className="rounded-md bg-amber-400/25 px-1.5 py-0.5 text-[10px] font-bold leading-none text-amber-50 tabular-nums">
+                      {socialCelebStats.total}
+                    </span>
+                  )}
+                  {socialCelebStats.unread > 0 && (
+                    <span className="h-2 w-2 rounded-full bg-amber-400 shrink-0" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => setActiveTab('npc_finder')}
                   className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-cyan-500/16 px-3 text-xs font-semibold text-cyan-100 ring-1 ring-inset ring-cyan-400/32 transition-colors hover:bg-cyan-500/26 whitespace-nowrap"
                 >
                   <Search className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
                   <span>Tìm NPC</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleOpenFashionWeek}
+                  className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-amber-500/16 px-3 text-xs font-semibold text-amber-100 ring-1 ring-inset ring-amber-400/35 transition-colors hover:bg-amber-500/26 whitespace-nowrap"
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  <span>Fashion Week</span>
                 </button>
               </div>
 
@@ -10700,36 +11514,233 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
                     }`}
                   />
                 </button>
-                <button
-                  type="button"
-                  onClick={handleRefreshCelebrityRelationships}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-rose-500/15 px-2 py-1 text-[10px] font-semibold text-rose-200 ring-1 ring-inset ring-rose-400/30 hover:bg-rose-500/25"
-                  title="Cập nhật tin hẹn hò, tin đồn, kết hôn mới theo mốc ngày truyện"
-                >
-                  <RefreshCw className="h-3 w-3 shrink-0" />
-                  <span>Cập nhật theo ngày truyện</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenManualRumorModal({ mode: 'star', status: 'rumored_dating' })}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-amber-500/18 px-2 py-1 text-[10px] font-bold text-amber-100 ring-1 ring-inset ring-amber-400/35 hover:bg-amber-500/28"
+                    title="Chủ động tung tin đồn hẹn hò hoặc cập nhật tình trạng đời tư"
+                  >
+                    <Plus className="h-3 w-3 shrink-0" />
+                    <span>Tạo / Tung tin đồn</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRefreshCelebrityRelationships}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-rose-500/15 px-2 py-1 text-[10px] font-semibold text-rose-200 ring-1 ring-inset ring-rose-400/30 hover:bg-rose-500/25"
+                    title="Đồng bộ đời tư sao theo diễn biến truyện thật (khóa bịa tin đồn)"
+                  >
+                    <RefreshCw className="h-3 w-3 shrink-0" />
+                    <span>Cập nhật theo truyện</span>
+                  </button>
+                </div>
               </div>
 
               {celebRelExpanded && (
                 <>
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  {/* Manual Rumor / Wavy Dating Status Inline Form */}
+                  {rumorModalOpen && (
+                    <div className="space-y-2 rounded-xl border border-amber-400/35 bg-[#120f22] p-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-amber-200">
+                          {rumorTargetMode === 'mc'
+                            ? `Cập nhật hồ sơ đời tư của ${mcProfile.officialName}`
+                            : 'Tạo / Tung tin đồn hoặc cập nhật đời tư sao'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setRumorModalOpen(false)}
+                          className="rounded-md p-0.5 text-slate-400 hover:text-white"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setRumorTargetMode('star')}
+                          className={`rounded-lg px-2 py-1 text-[10px] font-semibold ring-1 ring-inset ${
+                            rumorTargetMode === 'star'
+                              ? 'bg-amber-500/25 text-amber-100 ring-amber-400/45'
+                              : 'bg-white/[0.04] text-slate-300 ring-white/[0.08]'
+                          }`}
+                        >
+                          Sao / NPC khác
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRumorTargetMode('mc')}
+                          className={`rounded-lg px-2 py-1 text-[10px] font-semibold ring-1 ring-inset ${
+                            rumorTargetMode === 'mc'
+                              ? 'bg-sky-500/25 text-sky-100 ring-sky-400/45'
+                              : 'bg-white/[0.04] text-slate-300 ring-white/[0.08]'
+                          }`}
+                        >
+                          Hồ sơ của {mcProfile.officialName} (Main)
+                        </button>
+                      </div>
+                      {activeSocial.isClone && (
+                        <div className="rounded-lg bg-violet-500/15 px-2 py-1 text-[10px] text-violet-200 ring-1 ring-inset ring-violet-400/30">
+                          Đang tung tin ẩn danh bằng Nick Clone <strong>{activeSocial.displayName}</strong> ({activeSocial.handle}) — CĐM &amp; NPC sẽ không nhận ra Main.
+                        </div>
+                      )}
+                      <div className="space-y-1">
+                        <div className="text-[10px] font-semibold text-slate-400">
+                          Loại tin đồn / Drama:
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {(
+                            [
+                              ['dating_hint', 'Tin đồn hẹn hò / Lộ hint'],
+                              ['affair_cheating', 'Nghi vấn ngoại tình / Người thứ 3'],
+                              ['breakup_rift', 'Rạn nứt / Chia tay bí mật'],
+                              ['other_scandal', 'Scandal / Đời tư khác'],
+                            ] as const
+                          ).map(([dKey, dLabel]) => (
+                            <button
+                              key={dKey}
+                              type="button"
+                              onClick={() => {
+                                setRumorDramaTypeDraft(dKey);
+                                if (dKey !== 'dating_hint') {
+                                  setRumorStatusDraft('rumored_dating');
+                                }
+                              }}
+                              className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${
+                                rumorDramaTypeDraft === dKey
+                                  ? dKey === 'affair_cheating'
+                                    ? 'bg-rose-500/30 text-rose-100 ring-rose-400/55'
+                                    : dKey === 'breakup_rift' || dKey === 'other_scandal'
+                                      ? 'bg-amber-500/28 text-amber-100 ring-amber-400/50'
+                                      : 'bg-sky-500/25 text-sky-100 ring-sky-400/45'
+                                  : 'bg-white/[0.04] text-slate-400 ring-white/[0.08]'
+                              }`}
+                            >
+                              {dLabel}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                        {rumorTargetMode === 'star' && (
+                          <input
+                            type="text"
+                            value={rumorArtistDraft}
+                            onChange={(e) => setRumorArtistDraft(e.target.value)}
+                            placeholder="Tên nghệ sĩ (VD: Jennie, Taylor Swift, Sơn Tùng...)"
+                            className="min-h-[32px] w-full rounded-lg bg-[#0b1220] px-2.5 text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.1] focus:outline-none focus:ring-amber-400/50"
+                          />
+                        )}
+                        {rumorStatusDraft !== 'single_private' && (
+                          <input
+                            type="text"
+                            value={rumorPartnerDraft}
+                            onChange={(e) => setRumorPartnerDraft(e.target.value)}
+                            placeholder={
+                              rumorDramaTypeDraft === 'affair_cheating'
+                                ? 'Tên người thứ ba / đối tượng bị nghi ngoại tình...'
+                                : rumorDramaTypeDraft === 'breakup_rift' ||
+                                    rumorDramaTypeDraft === 'other_scandal'
+                                  ? 'Tên nhân vật liên quan (tùy chọn)...'
+                                  : 'Tên đối phương (VD: Wavy, V, Timothée...)'
+                            }
+                            className="min-h-[32px] w-full rounded-lg bg-[#0b1220] px-2.5 text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.1] focus:outline-none focus:ring-amber-400/50"
+                          />
+                        )}
+                      </div>
+                      {rumorDramaTypeDraft === 'dating_hint' && (
+                        <div className="flex flex-wrap gap-1">
+                          {(
+                            [
+                              ['rumored_dating', 'Tin đồn'],
+                              ['public_dating', 'Hẹn hò công khai'],
+                              ['married_engaged', 'Kết hôn / Đính hôn'],
+                              ['single_private', 'Độc thân / Kín tiếng'],
+                            ] as const
+                          ).map(([stKey, stLabel]) => (
+                            <button
+                              key={stKey}
+                              type="button"
+                              onClick={() => setRumorStatusDraft(stKey)}
+                              className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${
+                                rumorStatusDraft === stKey
+                                  ? 'bg-rose-500/25 text-rose-100 ring-rose-400/45'
+                                  : 'bg-white/[0.04] text-slate-400 ring-white/[0.08]'
+                              }`}
+                            >
+                              {stLabel}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {rumorDramaTypeDraft !== 'dating_hint' && (
+                        <p className="text-[10px] leading-snug text-amber-200/85">
+                          Nếu nghệ sĩ đã công khai Hẹn hò / Kết hôn, hệ thống sẽ giữ nguyên bạn đời hiện tại và gắn nhãn cảnh báo scandal kèm luồng bình luận bóc phốt riêng.
+                        </p>
+                      )}
+                      <input
+                        type="text"
+                        value={rumorDetailDraft}
+                        onChange={(e) => setRumorDetailDraft(e.target.value)}
+                        placeholder={
+                          rumorDramaTypeDraft === 'affair_cheating'
+                            ? 'Bằng chứng / bối cảnh nghi vấn ngoại tình (VD: bị bắt gặp vào khách sạn lúc 2h sáng)...'
+                            : rumorDramaTypeDraft === 'breakup_rift'
+                              ? 'Chi tiết rạn nứt / chia tay bí mật (VD: bỏ theo dõi nhau, tháo nhẫn)...'
+                              : rumorDramaTypeDraft === 'other_scandal'
+                                ? 'Nội dung chi tiết vụ scandal / bóc phốt...'
+                                : 'Chi tiết tin đồn / bối cảnh gặp gỡ (tùy chọn)...'
+                        }
+                        className="min-h-[32px] w-full rounded-lg bg-[#0b1220] px-2.5 text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.1] focus:outline-none focus:ring-amber-400/50"
+                      />
+                      <div className="flex justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setRumorModalOpen(false)}
+                          className="rounded-lg bg-white/[0.06] px-2.5 py-1 text-[10.5px] font-semibold text-slate-300"
+                        >
+                          Hủy
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleSubmitManualRumor}
+                          className="inline-flex items-center gap-1 rounded-lg bg-amber-500/28 px-3 py-1 text-[10.5px] font-bold text-amber-50 ring-1 ring-inset ring-amber-400/45 hover:bg-amber-500/38"
+                        >
+                          <Check className="h-3 w-3" />
+                          <span>
+                            {rumorDramaTypeDraft === 'affair_cheating'
+                              ? 'Tung tin Ngoại tình / Scandal'
+                              : rumorDramaTypeDraft === 'breakup_rift'
+                                ? 'Tung tin Rạn nứt'
+                                : rumorDramaTypeDraft === 'other_scandal'
+                                  ? 'Tung Scandal đời tư'
+                                  : 'Lưu vào bảng Đời tư'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Strictly 4 Tabs — "Tất cả" removed for fast, lag-free mobile rendering */}
+                  <div className="grid grid-cols-4 gap-1">
                     {(
                       [
-                        ['all', 'Tất cả', celebRelCounts.all],
                         ['public_dating', 'Hẹn hò', celebRelCounts.public_dating],
                         ['rumored_dating', 'Tin đồn', celebRelCounts.rumored_dating],
                         ['married_engaged', 'Kết hôn', celebRelCounts.married_engaged],
                         ['single_private', 'Độc thân', celebRelCounts.single_private],
                       ] as const
                     ).map(([key, label, count]) => {
-                      const active = celebRelFilter === key;
+                      const active = !celebRelSearch.trim() && celebRelFilter === key;
                       return (
                         <button
                           key={key}
                           type="button"
-                          onClick={() => setCelebRelFilter(key)}
-                          className={`rounded-lg px-2 py-0.5 text-[10px] font-semibold transition-colors tabular-nums ${
+                          onClick={() => {
+                            setCelebRelFilter(key);
+                            setCelebRelSearch('');
+                          }}
+                          className={`rounded-lg px-1.5 py-1 text-center text-[10px] font-semibold transition-colors tabular-nums ${
                             active
                               ? 'bg-sky-500/25 text-sky-100 ring-1 ring-inset ring-sky-400/45'
                               : 'bg-white/[0.04] text-slate-400 hover:bg-white/[0.08] hover:text-slate-200'
@@ -10747,7 +11758,7 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
                       type="text"
                       value={celebRelSearch}
                       onChange={(e) => setCelebRelSearch(e.target.value)}
-                      placeholder="Tìm sao (Kim Kardashian, Kylie, Kendall, Karina, Taylor...)"
+                      placeholder="Tìm xuyên suốt 115+ sao toàn cầu & Main (Taylor, Jennie, Sơn Tùng, Wavy...)"
                       aria-label="Tìm sao trong mục Đời tư & Hẹn hò"
                       className="min-h-[32px] w-full rounded-xl bg-[#0c1322] pr-7 pl-8 text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.07] focus:outline-none focus:ring-rose-400/45"
                     />
@@ -10763,22 +11774,39 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
                     )}
                   </div>
 
+                  {celebRelSearch.trim() && (
+                    <div className="text-[10px] font-medium text-sky-300/90">
+                      Đang tìm xuyên suốt cả 4 mục ({filteredCelebrityRelationships.length} kết quả)
+                    </div>
+                  )}
+
                   {filteredCelebrityRelationships.length === 0 ? (
-                    <p className="py-2 text-center text-[11px] text-slate-400">
-                      Chưa có nghệ sĩ khớp bộ lọc hiện tại. Bấm &ldquo;Cập nhật theo ngày truyện&rdquo; để quét tin mới.
-                    </p>
+                    <div className="space-y-1.5 rounded-xl border border-dashed border-white/[0.1] bg-black/20 px-3 py-3 text-center">
+                      <p className="text-[11px] font-medium text-slate-300">
+                        {celebRelFilter === 'rumored_dating' && !celebRelSearch.trim()
+                          ? 'Hiện chưa có tin đồn hẹn hò nào phát sinh trong mạch truyện.'
+                          : 'Không tìm thấy nghệ sĩ khớp từ khóa.'}
+                      </p>
+                      {celebRelFilter === 'rumored_dating' && !celebRelSearch.trim() && (
+                        <p className="text-[10px] text-slate-400">
+                          Hệ thống đã khóa hoàn toàn việc tự bịa tin đồn ngẫu nhiên. Tin đồn chỉ xuất hiện khi thực sự xảy ra trong truyện hoặc khi bạn chủ động bấm &ldquo;+ Tạo / Tung tin đồn&rdquo;.
+                        </p>
+                      )}
+                    </div>
                   ) : (
+                    <>
                     <div className="max-h-96 space-y-2 overflow-y-auto pr-0.5">
-                      {filteredCelebrityRelationships.map((rec) => {
+                      {pagedCelebrityRelationships.map((rec) => {
                         const meta = getCelebrityRelationshipStatusMeta(rec.status);
                         const artistKey = normalizeCharacterKey(rec.artistName);
                         const celebKey = getCelebRelKey(rec);
                         const matchedCeleb = socialEcosystemCelebrities.find(
                           (c) => normalizeCharacterKey(c.name) === artistKey,
                         );
-                        const avatarSrc =
-                          matchedCeleb?.avatarData ||
-                          phone.artistAvatarUrls?.[artistKey];
+                        const avatarSrc = rec.isMcRecord
+                          ? mcProfile.officialAvatarData
+                          : matchedCeleb?.avatarData ||
+                            phone.artistAvatarUrls?.[artistKey];
                         const effectiveComments = resolveCelebRelComments(rec);
                         const isCommentsOpen = openCelebRelCommentsId === celebKey;
                         const displayCommentCount =
@@ -10788,7 +11816,11 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
                         return (
                           <div
                             key={celebKey}
-                            className="space-y-1.5 rounded-xl bg-[#0c1322] p-2.5 ring-1 ring-inset ring-white/[0.06]"
+                            className={`space-y-1.5 rounded-xl p-2.5 ring-1 ring-inset ${
+                              rec.isMcRecord
+                                ? 'bg-sky-500/[0.08] ring-sky-400/40'
+                                : 'bg-[#0c1322] ring-white/[0.06]'
+                            }`}
                           >
                             <div className="flex items-start gap-2">
                               <button
@@ -10827,41 +11859,88 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
                                   >
                                     {rec.artistName}
                                   </button>
+                                  {rec.isMcRecord && (
+                                    <span className="rounded bg-sky-500/25 px-1.5 py-0.5 text-[9px] font-bold text-sky-100 ring-1 ring-inset ring-sky-400/40">
+                                      Hồ sơ của bạn
+                                    </span>
+                                  )}
                                   <span
                                     className={`rounded px-1.5 py-0.5 text-[9.5px] font-bold leading-none ${meta.badgeClass}`}
                                   >
                                     {meta.shortLabel}
                                   </span>
+                                  {rec.scandalBadgeLabel && (
+                                    <span className="rounded bg-rose-500/30 px-1.5 py-0.5 text-[9.5px] font-bold leading-none text-rose-100 ring-1 ring-inset ring-rose-400/55">
+                                      ⚠ {rec.scandalBadgeLabel}
+                                    </span>
+                                  )}
+                                  {rec.marketRegion && (
+                                    <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[9px] font-semibold text-slate-300">
+                                      {rec.marketRegion}
+                                    </span>
+                                  )}
                                   {rec.isBreakingToday && (
                                     <span className="rounded bg-rose-500/25 px-1.5 py-0.5 text-[9px] font-bold text-rose-100">
                                       Mới hôm nay
                                     </span>
                                   )}
+                                  {rec.isMcRecord && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleOpenManualRumorModal({
+                                          mode: 'mc',
+                                          partnerName: rec.partnerName || '',
+                                          status: rec.status,
+                                          dramaType: rec.dramaType || 'dating_hint',
+                                          detail: rec.scandalDetail || rec.detail || '',
+                                        })
+                                      }
+                                      className="ml-auto inline-flex items-center gap-0.5 rounded-md bg-sky-500/20 px-1.5 py-0.5 text-[9.5px] font-semibold text-sky-200 hover:bg-sky-500/32"
+                                    >
+                                      <Pencil className="h-2.5 w-2.5" />
+                                      <span>Chỉnh</span>
+                                    </button>
+                                  )}
                                 </div>
                                 {rec.partnerName && (
                                   <div className="text-[10.5px] text-slate-300">
-                                    Cùng:{' '}
+                                    {rec.status === 'married_engaged'
+                                      ? 'Vợ/Chồng hiện tại: '
+                                      : rec.status === 'public_dating'
+                                        ? 'Người yêu công khai: '
+                                        : 'Cùng: '}
                                     <span className="font-semibold text-white">
                                       {rec.partnerName}
                                     </span>
                                     {rec.partnerRole ? ` (${rec.partnerRole})` : ''}
                                   </div>
                                 )}
+                                {rec.scandalThirdPartyName && (
+                                  <div className="text-[10.5px] text-rose-200">
+                                    Nhân vật nghi vấn liên quan:{' '}
+                                    <span className="font-bold text-rose-100">
+                                      {rec.scandalThirdPartyName}
+                                    </span>
+                                  </div>
+                                )}
                                 <p className="text-[11px] font-medium leading-snug text-slate-200">
-                                  {rec.headline}
+                                  {rec.scandalHeadline || rec.headline}
                                 </p>
-                                <p className="line-clamp-2 text-[10.5px] leading-snug text-slate-400">
-                                  {rec.detail}
+                                <p className="line-clamp-3 text-[10.5px] leading-snug text-slate-400">
+                                  {rec.scandalDetail || rec.detail}
                                 </p>
                               </div>
                             </div>
                             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.05] pt-1.5">
                               <span className="text-[10px] text-slate-500">
-                                {rec.sourceOrigin === 'story'
-                                  ? 'Cốt truyện'
-                                  : rec.sourceOrigin === 'chart_ecosystem'
-                                    ? 'BXH Showbiz'
-                                    : 'MXH Showbiz'}{' '}
+                                {rec.createdByClone
+                                  ? `Nguồn ẩn danh (${rec.createdByCloneName || 'Cư dân mạng'})`
+                                  : rec.sourceOrigin === 'story'
+                                    ? 'Cốt truyện'
+                                    : rec.sourceOrigin === 'chart_ecosystem'
+                                      ? 'BXH Showbiz'
+                                      : 'MXH Showbiz'}{' '}
                                 · {rec.storyDateLabel || 'Mốc hiện tại'}
                               </span>
                               <div className="flex flex-wrap items-center gap-1.5">
@@ -10950,7 +12029,11 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
                                         handleAddCelebRelComment(rec);
                                       }
                                     }}
-                                    placeholder={`Bình luận tin của ${rec.artistName}...`}
+                                    placeholder={
+                                      activeSocial.isClone
+                                        ? `Bình luận ẩn danh (${activeSocial.displayName}) về ${rec.artistName}...`
+                                        : `Bình luận tin của ${rec.artistName}...`
+                                    }
                                     className="min-h-[32px] min-w-0 flex-1 rounded-lg bg-[#111a2d] px-2.5 text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none focus:ring-rose-400/50"
                                   />
                                   <button
@@ -10967,50 +12050,60 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
                                 </div>
 
                                 <div className="space-y-1.5">
-                                  {effectiveComments.map((cm) => (
-                                    <div
-                                      key={cm.id}
-                                      className={`rounded-lg px-2 py-1.5 text-[11px] ${
-                                        cm.isMc
-                                          ? 'bg-sky-500/12 ring-1 ring-inset ring-sky-400/25'
-                                          : 'bg-white/[0.03]'
-                                      }`}
-                                    >
-                                      <div className="flex flex-wrap items-center justify-between gap-1">
-                                        <div className="flex flex-wrap items-center gap-x-1.5">
-                                          <span
-                                            className={`font-bold ${
-                                              cm.isMc
-                                                ? 'text-sky-200'
-                                                : 'text-slate-100'
-                                            }`}
-                                          >
-                                            {cm.authorName}
-                                          </span>
-                                          <span className="text-[10px] text-slate-500">
-                                            {cm.authorHandle}
-                                          </span>
-                                          {cm.badgeLabel && (
+                                  {effectiveComments.map((cm) => {
+                                    const isCloneCm = Boolean(cm.isCloneAccount);
+                                    const isOfficialMcCm = Boolean(cm.isMc && !isCloneCm);
+                                    return (
+                                      <div
+                                        key={cm.id}
+                                        className={`rounded-lg px-2 py-1.5 text-[11px] ${
+                                          isOfficialMcCm
+                                            ? 'bg-sky-500/12 ring-1 ring-inset ring-sky-400/25'
+                                            : isCloneCm
+                                              ? 'bg-violet-500/12 ring-1 ring-inset ring-violet-400/25'
+                                              : 'bg-white/[0.03]'
+                                        }`}
+                                      >
+                                        <div className="flex flex-wrap items-center justify-between gap-1">
+                                          <div className="flex flex-wrap items-center gap-x-1.5">
                                             <span
-                                              className={`rounded px-1 py-0.5 text-[9px] font-semibold ${
-                                                cm.isMc
-                                                  ? 'bg-sky-500/20 text-sky-200'
-                                                  : 'bg-white/[0.06] text-slate-300'
+                                              className={`font-bold ${
+                                                isOfficialMcCm
+                                                  ? 'text-sky-200'
+                                                  : isCloneCm
+                                                    ? 'text-violet-200'
+                                                    : 'text-slate-100'
                                               }`}
                                             >
-                                              {cm.badgeLabel}
+                                              {cm.authorName}
                                             </span>
-                                          )}
+                                            <span className="text-[10px] text-slate-500">
+                                              {cm.authorHandle}
+                                            </span>
+                                            {(isCloneCm ? 'Cư dân mạng' : cm.badgeLabel) && (
+                                              <span
+                                                className={`rounded px-1 py-0.5 text-[9px] font-semibold ${
+                                                  isOfficialMcCm
+                                                    ? 'bg-sky-500/20 text-sky-200'
+                                                    : isCloneCm
+                                                      ? 'bg-violet-500/20 text-violet-200'
+                                                      : 'bg-white/[0.06] text-slate-300'
+                                                }`}
+                                              >
+                                                {isCloneCm ? 'Cư dân mạng' : cm.badgeLabel}
+                                              </span>
+                                            )}
+                                          </div>
+                                          <span className="text-[9.5px] text-slate-500 tabular-nums">
+                                            ♥ {formatCompactMediaCount(cm.likes)}
+                                          </span>
                                         </div>
-                                        <span className="text-[9.5px] text-slate-500 tabular-nums">
-                                          ♥ {formatCompactMediaCount(cm.likes)}
-                                        </span>
+                                        <p className="mt-0.5 leading-snug text-slate-200">
+                                          {cm.text}
+                                        </p>
                                       </div>
-                                      <p className="mt-0.5 leading-snug text-slate-200">
-                                        {cm.text}
-                                      </p>
-                                    </div>
-                                  ))}
+                                    );
+                                  })}
                                 </div>
                               </div>
                             )}
@@ -11018,13 +12111,59 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
                         );
                       })}
                     </div>
+                    {celebRelTotalPages > 1 && (
+                      <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2 text-[10.5px]">
+                        <button
+                          type="button"
+                          disabled={safeCelebRelPage <= 1}
+                          onClick={() =>
+                            setCelebRelPage((p) => Math.max(1, p - 1))
+                          }
+                          className="inline-flex min-h-[28px] items-center gap-1 rounded-lg bg-white/[0.06] px-2.5 font-semibold text-slate-200 ring-1 ring-inset ring-white/[0.08] hover:bg-white/[0.12] disabled:opacity-40"
+                        >
+                          <ChevronLeft className="h-3.5 w-3.5" />
+                          <span>Trang trước</span>
+                        </button>
+                        <span className="font-semibold text-slate-300 tabular-nums">
+                          Trang {safeCelebRelPage} / {celebRelTotalPages} ({filteredCelebrityRelationships.length} sao)
+                        </span>
+                        <button
+                          type="button"
+                          disabled={safeCelebRelPage >= celebRelTotalPages}
+                          onClick={() =>
+                            setCelebRelPage((p) =>
+                              Math.min(celebRelTotalPages, p + 1),
+                            )
+                          }
+                          className="inline-flex min-h-[28px] items-center gap-1 rounded-lg bg-white/[0.06] px-2.5 font-semibold text-slate-200 ring-1 ring-inset ring-white/[0.08] hover:bg-white/[0.12] disabled:opacity-40"
+                        >
+                          <span>Trang sau</span>
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                    </>
                   )}
                 </>
               )}
             </div>
 
             {/* MC Post Composer with Photo ("Đăng bài sống ảo") */}
-            <div className="space-y-2.5 rounded-2xl bg-[#131d2f]/95 p-3.5 ring-1 ring-white/[0.08]">
+            <div className={`space-y-2.5 rounded-2xl bg-[#131d2f]/95 p-3.5 ring-1 ${activeSocial.isClone ? 'ring-violet-400/40' : 'ring-white/[0.08]'}`}>
+              {activeSocial.isClone && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-violet-500/18 px-2.5 py-1.5 text-[10.5px] text-violet-100 ring-1 ring-inset ring-violet-400/35">
+                  <span>
+                    Đang đăng bài &amp; bình luận bằng <strong>Nick Clone ẩn danh</strong>: <strong className="text-violet-200">{activeSocial.displayName}</strong> ({activeSocial.handle})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchSocialAccount(null)}
+                    className="rounded-md bg-sky-500/25 px-2 py-0.5 text-[10px] font-bold text-sky-100 hover:bg-sky-500/35"
+                  >
+                    Về nick chính
+                  </button>
+                </div>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
                   <div className="relative shrink-0">
@@ -11032,81 +12171,101 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
                       type="button"
                       onClick={() =>
                         stableOpenArtistProfile({
-                          name: mcProfile.name,
-                          handle: mcProfile.handle,
-                          avatarData: mcProfile.avatarData,
-                          isMc: true,
+                          name: activeSocial.displayName,
+                          handle: activeSocial.handle,
+                          avatarData: activeSocial.avatarData,
+                          isMc: !activeSocial.isClone,
+                          roleHint: activeSocial.isClone ? 'Cư dân mạng' : undefined,
                         })
                       }
                       className="block rounded-full transition-opacity hover:opacity-90"
-                      title="Xem trang cá nhân của bạn"
+                      title={
+                        activeSocial.isClone
+                          ? `Hồ sơ Nick Clone ${activeSocial.displayName}`
+                          : 'Xem trang cá nhân của bạn'
+                      }
                     >
                       <ContactAvatar
-                        name={mcProfile.name}
-                        avatarData={mcProfile.avatarData}
+                        name={activeSocial.displayName}
+                        avatarData={activeSocial.avatarData}
                         size="sm"
                         lazy={false}
                       />
                     </button>
-                    <input
-                      ref={mcAvatarInputRef}
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) void handleUploadMcAvatarFile(f);
-                      }}
-                    />
-                    <button
-                      type="button"
-                      disabled={uploadingMcAvatar}
-                      onClick={() => mcAvatarInputRef.current?.click()}
-                      title="Đổi ảnh đại diện Main (tự nén 128×128 siêu nhẹ)"
-                      aria-label="Đổi ảnh đại diện Main"
-                      className="absolute -right-1 -bottom-1 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-sky-500 text-slate-950 ring-2 ring-[#131d2f] hover:bg-sky-400 disabled:opacity-50"
-                    >
-                      {uploadingMcAvatar ? (
-                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                      ) : (
-                        <Camera className="h-2.5 w-2.5" />
-                      )}
-                    </button>
+                    {!activeSocial.isClone && (
+                      <>
+                        <input
+                          ref={mcAvatarInputRef}
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) void handleUploadMcAvatarFile(f);
+                          }}
+                        />
+                        <button
+                          type="button"
+                          disabled={uploadingMcAvatar}
+                          onClick={() => mcAvatarInputRef.current?.click()}
+                          title="Đổi ảnh đại diện Main (tự nén 128×128 siêu nhẹ)"
+                          aria-label="Đổi ảnh đại diện Main"
+                          className="absolute -right-1 -bottom-1 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-sky-500 text-slate-950 ring-2 ring-[#131d2f] hover:bg-sky-400 disabled:opacity-50"
+                        >
+                          {uploadingMcAvatar ? (
+                            <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                          ) : (
+                            <Camera className="h-2.5 w-2.5" />
+                          )}
+                        </button>
+                      </>
+                    )}
                   </div>
                   <button
                     type="button"
                     onClick={() =>
                       stableOpenArtistProfile({
-                        name: mcProfile.name,
-                        handle: mcProfile.handle,
-                        avatarData: mcProfile.avatarData,
-                        isMc: true,
+                        name: activeSocial.displayName,
+                        handle: activeSocial.handle,
+                        avatarData: activeSocial.avatarData,
+                        isMc: !activeSocial.isClone,
+                        roleHint: activeSocial.isClone ? 'Cư dân mạng' : undefined,
                       })
                     }
                     className="min-w-0 text-left text-xs transition-opacity hover:opacity-90"
-                    title="Xem trang cá nhân của bạn"
+                    title={
+                      activeSocial.isClone
+                        ? `Hồ sơ Nick Clone ${activeSocial.displayName}`
+                        : 'Xem trang cá nhân của bạn'
+                    }
                   >
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-bold text-slate-100">
-                        {mcProfile.name}
+                      <span className={`font-bold ${activeSocial.isClone ? 'text-violet-200' : 'text-slate-100'}`}>
+                        {activeSocial.displayName}
                       </span>
                       <span className="truncate text-slate-400">
-                        {mcProfile.handle}
+                        {activeSocial.handle}
                       </span>
                     </div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] font-semibold tabular-nums">
-                      <span className="text-fuchsia-300">
-                        {formatCompactMediaCount(creatorStats.instaFollowers)} follow Insta
-                      </span>
-                      <span className="text-slate-600">·</span>
-                      <span className="text-rose-300">
-                        {formatCompactMediaCount(creatorStats.youtubeSubscribers)} sub YouTube
-                      </span>
-                    </div>
+                    {activeSocial.isClone ? (
+                      <div className="mt-0.5 text-[10px] font-semibold text-violet-300">
+                        Tài khoản ẩn danh · CĐM &amp; NPC không nhận ra Main
+                      </div>
+                    ) : (
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] font-semibold tabular-nums">
+                        <span className="text-fuchsia-300">
+                          {formatCompactMediaCount(creatorStats.instaFollowers)} follow Insta
+                        </span>
+                        <span className="text-slate-600">·</span>
+                        <span className="text-rose-300">
+                          {formatCompactMediaCount(creatorStats.youtubeSubscribers)} sub YouTube
+                        </span>
+                      </div>
+                    )}
                   </button>
                 </div>
                 <span className="shrink-0 text-[11px] font-medium text-slate-400">
-                  Đăng bài sống ảo
+                  {activeSocial.isClone ? 'Đăng bài ẩn danh' : 'Đăng bài sống ảo'}
                 </span>
               </div>
 
@@ -11290,11 +12449,22 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
                 className="space-y-3"
                 aria-label="Bảng tin MXH Showbiz"
               >
-                {visiblePosts.map((post) => (
+                {visiblePosts.slice(0, visibleSocialPostsCount).map((post) => (
                   <React.Fragment key={getPostKey(post)}>
                     {renderSocialPost(post)}
                   </React.Fragment>
                 ))}
+                {visiblePosts.length > visibleSocialPostsCount && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setVisibleSocialPostsCount((c) => c + 12)
+                    }
+                    className="w-full rounded-xl bg-[#131d2f]/90 py-2.5 text-xs font-semibold text-sky-200 ring-1 ring-inset ring-white/[0.08] transition-colors hover:bg-[#1a2842]"
+                  >
+                    Xem thêm bài đăng ({visiblePosts.length - visibleSocialPostsCount} bài còn lại)
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -11355,6 +12525,11 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
           onShowBanner={onShowBanner}
           onShareToDm={handleOpenShareToDm}
           onAdvancePhoneClock={advancePhoneClock}
+          celebrityFollowersCount={youtubeCelebStats.total}
+          celebrityFollowersUnread={youtubeCelebStats.unread}
+          onOpenCelebrityFollowers={() =>
+            handleOpenCelebrityFollowersModal('youtube')
+          }
         />
       )}
 
@@ -11367,6 +12542,11 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
           onBridgeToStory={onBridgeToStory}
           onOpenDistributor={() => setActiveTab('distributor')}
           onShowBanner={onShowBanner}
+          celebrityFollowersCount={spotifyCelebStats.total}
+          celebrityFollowersUnread={spotifyCelebStats.unread}
+          onOpenCelebrityFollowers={() =>
+            handleOpenCelebrityFollowersModal('spotify')
+          }
         />
       )}
 
@@ -11384,17 +12564,22 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
         />
       )}
 
-      {/* TAB 5: SHOWBIZ NEWS (DRAMA & ARTIST INTERVIEWS) */}
+      {/* TAB 5: SHOWBIZ NEWS (DRAMA, ARTIST INTERVIEWS & FASHION WEEK) */}
       {activeTab === 'news' && (
         <ShowbizNewsApp
           state={state}
           phone={phone}
+          economy={economy}
           onUpdatePhone={onUpdatePhone}
+          onUpdateEconomy={handleUpdateEconomy}
           onBridgeToStory={onBridgeToStory}
           onShowBanner={onShowBanner}
           onOpenSocialTab={() => setActiveTab('social')}
           onShareToDm={handleOpenShareToDm}
           onAdvancePhoneClock={advancePhoneClock}
+          onAdvanceStoryClock={onAdvanceStoryClock}
+          requestedFilter={requestedNewsFilter}
+          onClearRequestedFilter={handleClearRequestedNewsFilter}
         />
       )}
 
@@ -11447,6 +12632,7 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
           }}
           onOpenLightbox={stableOpenLightbox}
           onUpdateEconomy={handleUpdateEconomy}
+          onUpdatePhone={onUpdatePhone}
           onAdvanceStoryClock={
             onAdvanceStoryClock
               ? (mins) => {
@@ -11709,6 +12895,18 @@ export const ShowbizPhonePanel: React.FC<ShowbizPhonePanelProps> = React.memo(({
           onUpdatePhone={onUpdatePhone}
           onApplyRootState={onApplyRootState}
           onShowBanner={onShowBanner}
+        />
+      )}
+
+      {/* Celebrity & K-Pop Idol Followers Drawer */}
+      {celebFollowersModalPlatform !== null && (
+        <ShowbizCelebrityFollowersModal
+          open={true}
+          onClose={() => setCelebFollowersModalPlatform(null)}
+          followers={celebrityFollowersList}
+          initialPlatform={celebFollowersModalPlatform}
+          onToggleFollowBack={handleToggleFollowBackCelebrity}
+          onInteractWithCelebrity={handleInteractWithCelebrityFollower}
         />
       )}
     </div>

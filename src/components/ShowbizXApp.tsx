@@ -21,7 +21,11 @@ import type {
   ShowbizXReply,
 } from '../types/ark';
 import { formatCompactMediaCount } from '../utils/showbizMediaEngine';
-import { getShowbizMcProfile, makeShowbizHandle } from '../utils/showbizPhone';
+import {
+  getActiveSocialIdentity,
+  getShowbizMcProfile,
+  makeShowbizHandle,
+} from '../utils/showbizPhone';
 import {
   buildSeedOrScanXPosts,
   buildXPostStoryBridgePrompt,
@@ -74,8 +78,11 @@ export const ShowbizXApp: React.FC<ShowbizXAppProps> = React.memo(
         state.activeStoryCompanionId,
         state.showbizPhone?.customDisplayName,
         state.showbizPhone?.customHandle,
+        state.showbizPhone?.activeSocialAccountId,
+        state.showbizPhone?.cloneAccounts,
       ],
     );
+    const activeSocial = useMemo(() => getActiveSocialIdentity(state), [state]);
 
     const stamp = useMemo(
       () => getStoryClockStamp(state.memory?.storyClock),
@@ -92,6 +99,7 @@ export const ShowbizXApp: React.FC<ShowbizXAppProps> = React.memo(
     const [reloadingPostId, setReloadingPostId] = useState<string | null>(null);
     const [replyLoadingPostId, setReplyLoadingPostId] = useState<string | null>(null);
     const [scanningX, setScanningX] = useState(false);
+    const [visibleCount, setVisibleCount] = useState(12);
 
     // Auto-seed / auto-scan X timeline on mount or day rollover / story updates
     const initKeyRef = useRef<string>('');
@@ -194,8 +202,12 @@ export const ShowbizXApp: React.FC<ShowbizXAppProps> = React.memo(
       const text = composerText.trim();
       if (!text) return;
       const now = Date.now();
-      const mcName = getCleanMcStageName(state);
-      const mcHandle = mc.handle || makeShowbizHandle(mcName);
+      const mcName = activeSocial.isClone
+        ? activeSocial.displayName
+        : getCleanMcStageName(state);
+      const mcHandle = activeSocial.isClone
+        ? activeSocial.handle
+        : mc.officialHandle || mc.handle || makeShowbizHandle(mcName);
       const extractedTags = Array.from(
         new Set(
           (text.match(/#[A-Za-z0-9_À-ỹ]+/g) || []).map((t) => t.replace(/^#/, '')),
@@ -206,9 +218,9 @@ export const ShowbizXApp: React.FC<ShowbizXAppProps> = React.memo(
         id: `xp_mc_${now}_${Math.random().toString(36).slice(2, 6)}`,
         authorName: mcName,
         authorHandle: mcHandle,
-        authorRole: 'Nghệ sĩ chính chủ',
-        verified: true,
-        category: 'mc',
+        authorRole: activeSocial.isClone ? activeSocial.authorRole : 'Nghệ sĩ chính chủ',
+        verified: activeSocial.verified,
+        category: activeSocial.isClone ? 'trending' : 'mc',
         content: text.slice(0, 560),
         ...(quotingPost
           ? {
@@ -218,10 +230,10 @@ export const ShowbizXApp: React.FC<ShowbizXAppProps> = React.memo(
             }
           : {}),
         hashtags: extractedTags,
-        likes: 120 + (now % 480),
-        retweets: 18 + (now % 90),
-        quotes: 5 + (now % 28),
-        views: 4_200 + (now % 14_000),
+        likes: activeSocial.isClone ? 4 + (now % 18) : 120 + (now % 480),
+        retweets: activeSocial.isClone ? 1 + (now % 4) : 18 + (now % 90),
+        quotes: activeSocial.isClone ? now % 3 : 5 + (now % 28),
+        views: activeSocial.isClone ? 140 + (now % 450) : 4_200 + (now % 14_000),
         likedByMc: true,
         retweetedByMc: false,
         replies: [],
@@ -229,6 +241,7 @@ export const ShowbizXApp: React.FC<ShowbizXAppProps> = React.memo(
         storyDayKey: stamp.dayKey,
         createdAt: now,
         isMc: true,
+        ...(activeSocial.isClone ? { isCloneAccount: true } : {}),
       };
 
       onUpdatePhone((prev) => ({
@@ -393,16 +406,21 @@ export const ShowbizXApp: React.FC<ShowbizXAppProps> = React.memo(
       const text = (replyDrafts[post.id] || '').trim();
       if (!text) return;
       const now = Date.now();
-      const mcName = getCleanMcStageName(state);
-      const mcHandle = mc.handle || makeShowbizHandle(mcName);
+      const mcName = activeSocial.isClone
+        ? activeSocial.displayName
+        : getCleanMcStageName(state);
+      const mcHandle = activeSocial.isClone
+        ? activeSocial.handle
+        : mc.officialHandle || mc.handle || makeShowbizHandle(mcName);
       const reply: ShowbizXReply = {
         id: `xr_mc_${now}_${Math.random().toString(36).slice(2, 6)}`,
         authorName: mcName,
         authorHandle: mcHandle,
-        badge: 'Chính chủ',
+        ...(activeSocial.isClone ? {} : { badge: 'Chính chủ' }),
         text: text.slice(0, 320),
-        likes: 28 + (now % 90),
+        likes: activeSocial.isClone ? 2 + (now % 8) : 28 + (now % 90),
         isMc: true,
+        ...(activeSocial.isClone ? { isCloneAccount: true } : {}),
         createdAt: now,
         storyDateLabel: stamp.dateLabel,
       };
@@ -466,7 +484,11 @@ export const ShowbizXApp: React.FC<ShowbizXAppProps> = React.memo(
               {
                 id: `ev_x_mc_${Date.now()}`,
                 kind: 'social' as const,
-                summary: `X (${post.authorName}: "${String(post.content || '').slice(0, 75)}") — ${mcName} bình luận thật: "${text}" → Phản hồi: ${replyPreview}`,
+                summary: `X (${post.authorName}: "${String(post.content || '').slice(0, 75)}") — ${
+                  activeSocial.isClone
+                    ? `[NICK CLONE ẨN DANH ${activeSocial.displayName} ${activeSocial.handle}]`
+                    : mcName
+                } bình luận thật: "${text}" → Phản hồi: ${replyPreview}`,
                 storyDateLabel: liveClockStr,
                 createdAt: Date.now(),
               },
@@ -619,12 +641,25 @@ export const ShowbizXApp: React.FC<ShowbizXAppProps> = React.memo(
             rows={2}
             value={composerText}
             onChange={(e) => setComposerText(e.target.value)}
-            placeholder={`Chuyện gì đang xảy ra, ${mc.name}? (Gõ #hashtag để lên xu hướng)`}
+            placeholder={
+              activeSocial.isClone
+                ? `Đăng ẩn danh lên X bằng Nick Clone ${activeSocial.displayName}... (Gõ #hashtag để lên xu hướng)`
+                : `Chuyện gì đang xảy ra, ${activeSocial.displayName}? (Gõ #hashtag để lên xu hướng)`
+            }
             className="w-full resize-none rounded-xl bg-[#090f1d] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none focus:ring-sky-400/50"
           />
           <div className="flex items-center justify-between">
             <span className="text-[10.5px] text-slate-400">
-              Đăng dưới tên <strong className="text-slate-200">{mc.name}</strong> ({mc.handle || makeShowbizHandle(mc.name)})
+              {activeSocial.isClone ? (
+                <>
+                  Nick Clone ẩn danh:{' '}
+                  <strong className="text-violet-200">{activeSocial.displayName}</strong> ({activeSocial.handle})
+                </>
+              ) : (
+                <>
+                  Đăng dưới tên <strong className="text-slate-200">{activeSocial.displayName}</strong> ({activeSocial.handle || makeShowbizHandle(mc.name)})
+                </>
+              )}
             </span>
             <button
               type="button"
@@ -645,7 +680,7 @@ export const ShowbizXApp: React.FC<ShowbizXAppProps> = React.memo(
           </div>
         ) : (
           <div className="space-y-2.5">
-            {filteredPosts.map((post) => {
+            {filteredPosts.slice(0, visibleCount).map((post) => {
               const repliesOpen = Boolean(openReplies[post.id]);
               return (
                 <article
@@ -832,9 +867,11 @@ export const ShowbizXApp: React.FC<ShowbizXAppProps> = React.memo(
                           <div
                             key={r.id}
                             className={`rounded-lg px-2.5 py-2 text-xs ${
-                              r.isMc
+                              r.isMc && !r.isCloneAccount
                                 ? 'bg-sky-500/12 ring-1 ring-sky-400/30'
-                                : 'bg-[#101829] ring-1 ring-white/[0.05]'
+                                : r.isCloneAccount
+                                  ? 'bg-violet-500/12 ring-1 ring-violet-400/30'
+                                  : 'bg-[#101829] ring-1 ring-white/[0.05]'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
@@ -879,7 +916,11 @@ export const ShowbizXApp: React.FC<ShowbizXAppProps> = React.memo(
                               handleSubmitReply(post);
                             }
                           }}
-                          placeholder={`Trả lời ${post.authorHandle}...`}
+                          placeholder={
+                            activeSocial.isClone
+                              ? `Trả lời ${post.authorHandle} bằng Nick Clone (${activeSocial.handle})...`
+                              : `Trả lời ${post.authorHandle}...`
+                          }
                           className="min-h-[36px] min-w-0 flex-1 rounded-xl bg-[#101829] px-3 text-xs text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none focus:ring-sky-400/50"
                         />
                         <button
@@ -897,6 +938,15 @@ export const ShowbizXApp: React.FC<ShowbizXAppProps> = React.memo(
                 </article>
               );
             })}
+            {filteredPosts.length > visibleCount && (
+              <button
+                type="button"
+                onClick={() => setVisibleCount((c) => c + 12)}
+                className="w-full rounded-xl border border-white/[0.08] bg-[#101829] py-2.5 text-xs font-semibold text-sky-200 transition-colors hover:bg-[#16223a]"
+              >
+                Xem thêm bài X ({filteredPosts.length - visibleCount} còn lại)
+              </button>
+            )}
           </div>
         )}
       </div>

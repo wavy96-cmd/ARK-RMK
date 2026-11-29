@@ -21,7 +21,9 @@ import {
 } from './showbizRegionEngine';
 import { resolveShowbizContactFamiliarityAndProximity } from './showbizPhone';
 import {
+  COMPANY_INDUSTRY_LABELS,
   computeVentureFinancialSnapshot,
+  FASHION_EDITION_TIER_LABELS,
   formatVisualImageMetaSummary,
   formatUsd,
   SHOWBIZ_FASHION_LINE_LABELS,
@@ -970,7 +972,8 @@ export function buildShowbizPovContextBlock(
     const partnerPart = rec.partnerName ? ` (đối phương: ${rec.partnerName})` : '';
     const mcEntries = mcCms.map((c) => {
       const nested = formatMusicReplies(c.replies);
-      return `  • ${c.authorName}${c.authorHandle ? ` (${c.authorHandle})` : ''} [${c.likes || 0} thích]: "${compactClip(c.text, 280)}"${nested.length ? `\n${nested.join('\n')}` : ''}`;
+      const cloneTag = c.isCloneAccount ? ' [DÙNG NICK CLONE ẨN DANH — CĐM KHÔNG BIẾT LÀ MAIN]' : '';
+      return `  • ${c.authorName}${c.authorHandle ? ` (${c.authorHandle})` : ''}${cloneTag} [${c.likes || 0} thích]: "${compactClip(c.text, 280)}"${nested.length ? `\n${nested.join('\n')}` : ''}`;
     });
     const replyEntries = comments
       .filter((c) => !c.isMc && c.text?.trim())
@@ -1010,12 +1013,12 @@ export function buildShowbizPovContextBlock(
     const mcEntries: string[] = [];
     if (p.isMc) {
       mcEntries.push(
-        `  • [BÀI ĐĂNG THẬT CỦA MAIN · ${p.likes || 0} thích]: "${compactClip(p.content || '(Bài đăng ảnh)', 300)}"`,
+        `  • [${p.isCloneAccount ? `BÀI ĐĂNG BẰNG NICK CLONE ẨN DANH ${p.authorName} (${p.authorHandle}) — CĐM KHÔNG BIẾT LÀ MAIN` : 'BÀI ĐĂNG THẬT CỦA MAIN'} · ${p.likes || 0} thích]: "${compactClip(p.content || '(Bài đăng ảnh)', 300)}"`,
       );
     }
     for (const c of mcCms) {
       mcEntries.push(
-        `  • ${c.authorName}${c.authorHandle ? ` (${c.authorHandle})` : ''} [BÌNH LUẬN THẬT CỦA MAIN · ${c.likes || 0} thích]: "${compactClip(c.text, 280)}"`,
+        `  • ${c.authorName}${c.authorHandle ? ` (${c.authorHandle})` : ''} [${c.isCloneAccount ? 'BÌNH LUẬN BẰNG NICK CLONE ẨN DANH — CĐM KHÔNG BIẾT LÀ MAIN' : 'BÌNH LUẬN THẬT CỦA MAIN'} · ${c.likes || 0} thích]: "${compactClip(c.text, 280)}"`,
       );
     }
     const replyEntries = comments
@@ -1049,12 +1052,12 @@ export function buildShowbizPovContextBlock(
     const mcEntries: string[] = [];
     if (isMcPost) {
       mcEntries.push(
-        `  • [BÀI ĐĂNG THREADS THẬT CỦA MAIN · ${tp.likes || 0} thích]: "${compactClip(tp.content, 300)}"`,
+        `  • [${tp.isCloneAccount ? `BÀI ĐĂNG THREADS BẰNG NICK CLONE ẨN DANH ${tp.authorTag} — CĐM KHÔNG BIẾT LÀ MAIN` : 'BÀI ĐĂNG THREADS THẬT CỦA MAIN'} · ${tp.likes || 0} thích]: "${compactClip(tp.content, 300)}"`,
       );
     }
     for (const r of mcReps) {
       mcEntries.push(
-        `  • ${r.authorTag} [BÌNH LUẬN THẬT CỦA MAIN · ${r.likes || 0} thích]: "${compactClip(r.text, 280)}"`,
+        `  • ${r.authorTag} [${r.isCloneAccount ? 'BÌNH LUẬN BẰNG NICK CLONE ẨN DANH — CĐM KHÔNG BIẾT LÀ MAIN' : 'BÌNH LUẬN THẬT CỦA MAIN'} · ${r.likes || 0} thích]: "${compactClip(r.text, 280)}"`,
       );
     }
     const replyEntries = replies
@@ -1084,12 +1087,12 @@ export function buildShowbizPovContextBlock(
     const mcEntries: string[] = [];
     if (xp.isMc) {
       mcEntries.push(
-        `  • [BÀI ĐĂNG X THẬT CỦA MAIN · ${xp.likes || 0} thích]: "${compactClip(xp.content, 300)}"`,
+        `  • [${xp.isCloneAccount ? `BÀI ĐĂNG X BẰNG NICK CLONE ẨN DANH ${xp.authorName} (${xp.authorHandle}) — CĐM KHÔNG BIẾT LÀ MAIN` : 'BÀI ĐĂNG X THẬT CỦA MAIN'} · ${xp.likes || 0} thích]: "${compactClip(xp.content, 300)}"`,
       );
     }
     for (const r of mcReps) {
       mcEntries.push(
-        `  • ${r.authorName} (${r.authorHandle}) [BÌNH LUẬN THẬT CỦA MAIN · ${r.likes || 0} thích]: "${compactClip(r.text, 280)}"`,
+        `  • ${r.authorName} (${r.authorHandle}) [${r.isCloneAccount ? 'BÌNH LUẬN BẰNG NICK CLONE ẨN DANH — CĐM KHÔNG BIẾT LÀ MAIN' : 'BÌNH LUẬN THẬT CỦA MAIN'} · ${r.likes || 0} thích]: "${compactClip(r.text, 280)}"`,
       );
     }
     const replyEntries = replies
@@ -1122,12 +1125,12 @@ export function buildShowbizPovContextBlock(
     const mcEntries: string[] = [];
     if (rp.isMc) {
       mcEntries.push(
-        `  • [THREAD REDDIT THẬT CỦA MAIN · ${rp.upvotes} upvotes]: "${compactClip(rp.title, 180)}" — ${compactClip(rp.body, 220)}`,
+        `  • [${rp.isCloneAccount ? `THREAD REDDIT BẰNG NICK CLONE ẨN DANH ${rp.authorHandle} — CĐM KHÔNG BIẾT LÀ MAIN` : 'THREAD REDDIT THẬT CỦA MAIN'} · ${rp.upvotes} upvotes]: "${compactClip(rp.title, 180)}" — ${compactClip(rp.body, 220)}`,
       );
     }
     for (const c of mcCms) {
       mcEntries.push(
-        `  • ${c.authorHandle} [BÌNH LUẬN THẬT CỦA MAIN · ${c.upvotes} upvotes]: "${compactClip(c.text, 280)}"`,
+        `  • ${c.authorHandle} [${c.isCloneAccount ? 'BÌNH LUẬN BẰNG NICK CLONE ẨN DANH — CĐM KHÔNG BIẾT LÀ MAIN' : 'BÌNH LUẬN THẬT CỦA MAIN'} · ${c.upvotes} upvotes]: "${compactClip(c.text, 280)}"`,
       );
     }
     const replyEntries = comments
@@ -1160,7 +1163,12 @@ export function buildShowbizPovContextBlock(
     );
     const mcEntries = mcCms.map((c) => {
       const nested = formatMusicReplies(c.replies);
-      return `  • ${c.authorName}${c.isMc ? ` [BÌNH LUẬN THẬT CỦA MAIN · ${c.likes || 0} thích]` : ''}: "${compactClip(c.text, 280)}"${nested.length ? `\n${nested.join('\n')}` : ''}`;
+      const tag = c.isMc
+        ? c.isCloneAccount
+          ? ` [BÌNH LUẬN BẰNG NICK CLONE ẨN DANH ${c.authorHandle || ''} — CĐM KHÔNG BIẾT LÀ MAIN · ${c.likes || 0} thích]`
+          : ` [BÌNH LUẬN THẬT CỦA MAIN · ${c.likes || 0} thích]`
+        : '';
+      return `  • ${c.authorName}${tag}: "${compactClip(c.text, 280)}"${nested.length ? `\n${nested.join('\n')}` : ''}`;
     });
     const replyEntries = comments
       .filter((c) => !mcCms.includes(c) && c.text?.trim())
@@ -1194,7 +1202,12 @@ export function buildShowbizPovContextBlock(
     );
     const mcEntries = mcCms.map((c) => {
       const nested = formatMusicReplies(c.replies);
-      return `  • ${c.authorName}${c.isMc ? ` [BÌNH LUẬN THẬT CỦA MAIN · ${c.likes || 0} thích]` : ''}: "${compactClip(c.text, 280)}"${nested.length ? `\n${nested.join('\n')}` : ''}`;
+      const tag = c.isMc
+        ? c.isCloneAccount
+          ? ` [BÌNH LUẬN BẰNG NICK CLONE ẨN DANH ${c.authorHandle || ''} — CĐM KHÔNG BIẾT LÀ MAIN · ${c.likes || 0} thích]`
+          : ` [BÌNH LUẬN THẬT CỦA MAIN · ${c.likes || 0} thích]`
+        : '';
+      return `  • ${c.authorName}${tag}: "${compactClip(c.text, 280)}"${nested.length ? `\n${nested.join('\n')}` : ''}`;
     });
     const replyEntries = comments
       .filter((c) => !mcCms.includes(c) && c.text?.trim())
@@ -1222,7 +1235,10 @@ export function buildShowbizPovContextBlock(
     );
     const mcEntries = mcCms.map((c) => {
       const nested = formatMusicReplies(c.replies);
-      return `  • ${c.authorName} [BÌNH LUẬN THẬT CỦA MAIN · ${c.likes || 0} thích]: "${compactClip(c.text, 280)}"${nested.length ? `\n${nested.join('\n')}` : ''}`;
+      const tag = c.isCloneAccount
+        ? `BÌNH LUẬN BẰNG NICK CLONE ẨN DANH ${c.authorHandle || ''} — CĐM KHÔNG BIẾT LÀ MAIN`
+        : 'BÌNH LUẬN THẬT CỦA MAIN';
+      return `  • ${c.authorName} [${tag} · ${c.likes || 0} thích]: "${compactClip(c.text, 280)}"${nested.length ? `\n${nested.join('\n')}` : ''}`;
     });
     const replyEntries = comments
       .filter((c) => !c.isMc && c.text?.trim())
@@ -1254,6 +1270,8 @@ export function buildShowbizPovContextBlock(
     (phone.economy?.studioWavFiles || []).length > 0 ||
     (phone.economy?.wardrobe || []).some((w) => w.equipped) ||
     (phone.economy?.publishedFashionShopProducts || []).length > 0 ||
+    Boolean(phone.economy?.companyFounded) ||
+    Boolean(state.player?.startingCompany?.enabled) ||
     (phone.recentPhoneToStoryEvents || []).length > 0 ||
     Object.values(phone.dmThreads || {}).some((l) => l.length > 0);
   if (!isPovSwitchTurn && rankedTargets.length === 0 && !hasDynamicPhoneData) {
@@ -1291,6 +1309,20 @@ export function buildShowbizPovContextBlock(
   prioritySections.push(
     `Chỉ số & Thành tích BXH thực tế của Main (${mc.displayName} ${mc.handle}): Insta ${formatCompactCountDot(mainInsta)} · YouTube ${formatCompactCountDot(mainYtSubs)} (${mainMilestone.badgeLabel}) · Spotify ${formatCompactCountDot(mainSpotify)}/tháng${mcChartSummaryParts.length > 0 ? ` · Thành tích BXH/Trending hiện tại: ${mcChartSummaryParts.join(' | ')}` : ''}. ${hasRealChartAchievement ? 'Giữ nhất quán đúng các thứ hạng BXH/Trending đã xác lập ở trên.' : 'TUYỆT ĐỐI KHÔNG thổi phồng thứ hạng ảo trong Top 100 cho Main khi chưa đủ mốc.'}`,
   );
+  if (phone.economy?.companyFounded || state.player?.startingCompany?.enabled) {
+    const eco = phone.economy;
+    const sc = state.player?.startingCompany;
+    const coName = eco?.companyName || sc?.name || 'Công ty riêng';
+    const coTicker = eco?.companyTicker || sc?.ticker || 'CO';
+    const coIndustry =
+      COMPANY_INDUSTRY_LABELS[eco?.companyIndustry || sc?.industry || 'record_label'];
+    const isIpo = Boolean(eco?.companyIsPublicListed);
+    const valUsd = eco?.companyPrivateValuationUsd || sc?.charterCapitalUsd || 0;
+    const eqPct = eco?.companyFounderEquityPct ?? 100;
+    prioritySections.push(
+      `Tư cách CEO / Founder của ${mc.displayName}: Chủ sở hữu công ty "${coName}" (${coTicker}) · Lĩnh vực: ${coIndustry} · Trạng thái: ${isIpo ? `ĐÃ NIÊM YẾT IPO công khai trên sàn chứng khoán (${coTicker})` : `Công ty Tư nhân (CHƯA IPO — Định giá nội bộ ${formatUsd(valUsd)} · Main nắm ${eqPct}% cổ phần · Quỹ công ty ${formatUsd(eco?.companyBalanceUsd ?? sc?.charterCapitalUsd ?? 0)})`}.`,
+    );
+  }
 
   // A2. HIGH-PRIORITY: Main's YouTube Comments Sync (never truncated, prioritized for POV & NPC Cutscenes)
   if (mainYoutubeActivities.length > 0) {
@@ -1533,7 +1565,9 @@ export function buildShowbizPovContextBlock(
           ? ` · Chuyên gia thẩm định ${it.expertReview.overallScore}/100 (Hạng ${it.expertReview.grade}: ${it.expertReview.verdictLabel})`
           : '';
         const conceptTag = it.conceptNote ? ` · Ý tưởng: ${compactClip(it.conceptNote, 110)}` : '';
-        return `    · ${originLabel}${it.name}${it.subStyle ? ` (${it.subStyle})` : ''}${itemHouseTag}: ${formatUsd(it.unitPriceUsd)}/sp (vốn ${formatUsd(it.unitCostUsd)}) · đã bán ${it.soldQty}/${it.batchQty}${designBits ? ` · ${compactClip(designBits, 150)}` : ''}${itVis && !designBits ? ` · Thiết kế: ${compactClip(itVis, 150)}` : ''}${reviewTag}${conceptTag}`;
+        const tierBadge = `[${FASHION_EDITION_TIER_LABELS[it.editionTier || 'gr']}] `;
+        const soldOutTag = it.soldOut || it.soldQty >= it.batchQty ? ' [🔥 SOLD OUT]' : '';
+        return `    · ${tierBadge}${originLabel}${it.name}${it.subStyle ? ` (${it.subStyle})` : ''}${itemHouseTag}: ${formatUsd(it.unitPriceUsd)}/sp (vốn ${formatUsd(it.unitCostUsd)}) · đã bán ${it.soldQty}/${it.batchQty}${soldOutTag}${designBits ? ` · ${compactClip(designBits, 150)}` : ''}${itVis && !designBits ? ` · Thiết kế: ${compactClip(itVis, 150)}` : ''}${reviewTag}${conceptTag}`;
       });
       const finSummary = snap.hasItems
         ? `Tiến độ bán ${snap.totalSoldQty}/${snap.totalBatchQty} sp (${snap.sellThroughPct}%) · Doanh thu ${formatUsd(snap.actualGrossRevenueUsd)} / dự kiến ${formatUsd(snap.projectedGrossRevenueUsd)} · Lãi ròng ${formatUsd(snap.netProfitUsd, { signed: true })}${capTag}`
