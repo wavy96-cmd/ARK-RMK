@@ -2151,9 +2151,32 @@ export interface LyricAnalysisSummary {
   detectedLanguage: 'en' | 'vi' | 'mixed';
 }
 
+function extractCleanLyricLines(raw?: string): string[] {
+  return String(raw || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim().replace(/^["'“”]+|["'“”]+$/g, '').trim())
+    .filter((l) => l.length >= 6 && !/^\[.*\]$/.test(l));
+}
+
+function pickDistributedLyricHighlights(lines: string[], maxCount = 6): string[] {
+  if (lines.length === 0) return [];
+  if (lines.length <= maxCount) return lines;
+  const picked: string[] = [];
+  const step = (lines.length - 1) / (maxCount - 1);
+  for (let i = 0; i < maxCount; i++) {
+    const idx = Math.min(lines.length - 1, Math.round(i * step));
+    const candidate = lines[idx];
+    if (candidate && !picked.includes(candidate)) {
+      picked.push(candidate);
+    }
+  }
+  return picked;
+}
+
 /**
- * Phân tích thực tế lời bài hát + đoạn 4 bar đang nghe (hỗ trợ cả Single lẫn EP đa track)
- * để bình luận cộng đồng / NPC bám sát đúng từng ca khúc & câu chữ.
+ * Phân tích thực tế toàn bộ Full Lyrics (hỗ trợ cả Single lẫn EP/Album đa track)
+ * để bình luận cộng đồng / NPC trích dẫn tự nhiên bất kỳ câu hát/câu rap nào gây ấn tượng nhất,
+ * không phụ thuộc hay ép buộc theo khung 4 bar.
  */
 export function analyzeReleaseLyrics(
   release: Pick<
@@ -2168,7 +2191,7 @@ export function analyzeReleaseLyrics(
 ): LyricAnalysisSummary {
   const presetMeta =
     SHOWBIZ_LYRIC_BAR_PRESETS.find((p) => p.id === release.lyricBarPresetId) ||
-    SHOWBIZ_LYRIC_BAR_PRESETS[3]; // Hook default
+    SHOWBIZ_LYRIC_BAR_PRESETS[3];
 
   const tracks = Array.isArray(release.tracks) ? release.tracks : [];
   const trackQuotes: LyricTrackQuoteSummary[] = [];
@@ -2177,18 +2200,14 @@ export function analyzeReleaseLyrics(
     const trPreset =
       SHOWBIZ_LYRIC_BAR_PRESETS.find((p) => p.id === tr.lyricBarPresetId) ||
       SHOWBIZ_LYRIC_BAR_PRESETS[3];
-    const trFocusRaw =
-      (tr.lyricBarFocusText || '').trim() ||
-      resolveActiveFourBarFocus(tr.lyrics, tr.lyricBarPresetId);
-    const trFocusLines = trFocusRaw
-      .split(/\r?\n/)
-      .map((l) => l.trim().replace(/^["'“”]+|["'“”]+$/g, ''))
-      .filter((l) => l.length >= 4);
-    const trFallbackLine = String(tr.lyrics || '')
-      .split(/\r?\n/)
-      .map((l) => l.trim().replace(/^["'“”]+|["'“”]+$/g, ''))
-      .find((l) => l.length >= 6 && !/^\[.*\]$/.test(l));
-    const bestQuote = trFocusLines[0] || trFallbackLine || '';
+    const trAllLines = extractCleanLyricLines(tr.lyrics);
+    // Chọn câu hát giàu hình ảnh (ưu tiên câu có độ dài vừa vặn ở phần giữa/đắt giá thay vì ép 4 bar)
+    const midIdx = trAllLines.length >= 3 ? Math.floor(trAllLines.length * 0.4) : 0;
+    const bestQuote =
+      trAllLines[midIdx] ||
+      trAllLines[0] ||
+      extractCleanLyricLines(tr.lyricBarFocusText)[0] ||
+      '';
     if (bestQuote || (tr.title || '').trim()) {
       trackQuotes.push({
         trackNumber: tr.trackNumber,
@@ -2200,27 +2219,13 @@ export function analyzeReleaseLyrics(
     }
   }
 
-  const focusText =
-    (release.lyricBarFocusText || '').trim() ||
-    resolveActiveFourBarFocus(release.lyrics, release.lyricBarPresetId) ||
-    trackQuotes.find((t) => t.quote)?.quote ||
-    '';
-
-  const focusLines = focusText
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .slice(0, 4);
-
   const combinedTrackLyrics = tracks
     .map((t) => t.lyrics || '')
     .filter(Boolean)
     .join('\n');
 
-  const allLines = String(release.lyrics || combinedTrackLyrics || '')
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length >= 6 && !/^\[.*\]$/.test(l));
+  const allLines = extractCleanLyricLines(release.lyrics || combinedTrackLyrics);
+  const distributedFullLines = pickDistributedLyricHighlights(allLines, 6);
 
   const perTrackLinePool = trackQuotes
     .map((t) => t.quote)
@@ -2228,10 +2233,10 @@ export function analyzeReleaseLyrics(
 
   const quotePool =
     perTrackLinePool.length > 0
-      ? [...perTrackLinePool, ...focusLines]
-      : focusLines.length > 0
-        ? focusLines
-        : allLines;
+      ? [...perTrackLinePool, ...distributedFullLines]
+      : distributedFullLines.length > 0
+        ? distributedFullLines
+        : extractCleanLyricLines(release.lyricBarFocusText);
 
   const seenQ = new Set<string>();
   const highlightedQuotes: string[] = [];
@@ -2278,7 +2283,7 @@ export function analyzeReleaseLyrics(
   return {
     hasLyrics: highlightedQuotes.length > 0,
     focusPresetLabel: presetMeta.label,
-    focusLines,
+    focusLines: highlightedQuotes.slice(0, 4),
     highlightedQuotes,
     trackQuotes,
     moodTags,

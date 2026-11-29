@@ -34,7 +34,6 @@ import type {
   ArkState,
   ShowbizDistributionPlatform,
   ShowbizDistributionRecord,
-  ShowbizLyricBarPresetId,
   ShowbizMusicRelease,
   ShowbizMusicReleaseType,
   ShowbizPhonePost,
@@ -65,10 +64,7 @@ import {
   getMusicReleaseProjectLabel,
   getShowbizRegionMeta,
   parseBatchEpTracksFromText,
-  resolveActiveFourBarFocus,
   resolveShowbizRegion,
-  SHOWBIZ_LYRIC_BAR_PRESETS,
-  sliceLyricsIntoFourBarBlocks,
 } from '../utils/showbizRegionEngine';
 import { splitBatchEpTracksWithAi } from '../utils/showbizSocialAi';
 import {
@@ -126,8 +122,6 @@ interface DraftEpTrack {
   featuredArtist: string;
   description: string;
   lyrics: string;
-  lyricBarPresetId: ShowbizLyricBarPresetId;
-  lyricBarFocusText: string;
 }
 
 function createDraftEpTrack(seedIndex: number): DraftEpTrack {
@@ -137,8 +131,6 @@ function createDraftEpTrack(seedIndex: number): DraftEpTrack {
     featuredArtist: '',
     description: '',
     lyrics: '',
-    lyricBarPresetId: 'hook_4',
-    lyricBarFocusText: '',
   };
 }
 
@@ -274,9 +266,6 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
       const [distributor, setDistributor] = useState('DistroKid');
       const [description, setDescription] = useState('');
       const [lyrics, setLyrics] = useState('');
-      const [lyricBarPresetId, setLyricBarPresetId] =
-        useState<ShowbizLyricBarPresetId>('hook_4');
-      const [lyricBarFocusText, setLyricBarFocusText] = useState('');
       const [coverAvatarData, setCoverAvatarData] = useState<
         string | undefined
       >(undefined);
@@ -358,8 +347,6 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
           featuredArtist: t.featuredArtist || '',
           description: '',
           lyrics: t.lyrics || '',
-          lyricBarPresetId: 'hook_4',
-          lyricBarFocusText: '',
         }));
         setEpTracks(mapped);
         setExpandedTrackId(mapped[0]?.id || '');
@@ -430,15 +417,6 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
       };
 
       const coverInputRef = useRef<HTMLInputElement | null>(null);
-
-      const fourBarBlocks = useMemo(
-        () => sliceLyricsIntoFourBarBlocks(lyrics),
-        [lyrics],
-      );
-      const activeFourBarText = useMemo(() => {
-        if (lyricBarFocusText.trim()) return lyricBarFocusText.trim();
-        return resolveActiveFourBarFocus(lyrics, lyricBarPresetId);
-      }, [lyricBarFocusText, lyrics, lyricBarPresetId]);
 
       const handleAddEpTrack = () => {
         if (epTracks.length >= 20) {
@@ -530,7 +508,7 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
               ]
                 .filter(Boolean)
                 .join(' — Tracks: ')
-            : description.trim() || activeFourBarText || lyrics.slice(0, 200);
+            : description.trim() || lyrics.slice(0, 200);
           const res = await composeAndGenerateMusicCoverWithAi(state, {
             title: title.trim(),
             genre: genre.trim() || 'Pop / R&B',
@@ -585,9 +563,6 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
           const now = Date.now();
           let normalizedTracks: ShowbizReleaseTrackItem[] | undefined;
           let cleanLyrics = lyrics.trim();
-          let focusText =
-            lyricBarFocusText.trim() ||
-            resolveActiveFourBarFocus(cleanLyrics, lyricBarPresetId);
 
           if (isEpMode) {
             const validDrafts = epTracks.filter(
@@ -606,9 +581,6 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
             }
             normalizedTracks = validDrafts.map((tr, idx) => {
               const trLyrics = tr.lyrics.trim();
-              const trFocus =
-                tr.lyricBarFocusText.trim() ||
-                resolveActiveFourBarFocus(trLyrics, tr.lyricBarPresetId);
               const trDesc = tr.description.trim() || description.trim();
               return {
                 id: `sb_tr_${now}_${idx + 1}_${Math.random().toString(36).slice(2, 5)}`,
@@ -619,8 +591,6 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
                   : {}),
                 ...(trDesc ? { description: trDesc } : {}),
                 ...(trLyrics ? { lyrics: trLyrics } : {}),
-                lyricBarPresetId: tr.lyricBarPresetId,
-                ...(trFocus ? { lyricBarFocusText: trFocus } : {}),
               };
             });
 
@@ -634,10 +604,6 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
               .filter(Boolean)
               .join('\n\n')
               .slice(0, 12000);
-            const firstFocusTrack = normalizedTracks.find(
-              (tr) => tr.lyricBarFocusText,
-            );
-            focusText = firstFocusTrack?.lyricBarFocusText || '';
           }
 
           const composedCoverMeta: ShowbizVisualImageMeta | undefined = (() => {
@@ -674,9 +640,6 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
               ? { tracks: normalizedTracks }
               : {}),
             ...(cleanLyrics ? { lyrics: cleanLyrics } : {}),
-            lyricBarPresetId:
-              normalizedTracks?.[0]?.lyricBarPresetId || lyricBarPresetId,
-            ...(focusText ? { lyricBarFocusText: focusText } : {}),
             distributorName: distributor.trim() || 'Independent',
             distributedPlatforms: selectedPlatforms,
             ...(coverAvatarData ? { coverAvatarData } : {}),
@@ -828,9 +791,16 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
                       )
                       .join('\n')}`
                   : '';
+              const naturalLyricLines = !epTrackPromo && cleanLyrics
+                ? cleanLyrics
+                    .split(/\r?\n/)
+                    .map((l) => l.trim())
+                    .filter((l) => l.length >= 6 && !/^\[.*\]$/.test(l))
+                    .slice(0, 2)
+                : [];
               const quoteExcerpt =
-                !epTrackPromo && focusText
-                  ? `\n\n"${focusText.split(/\r?\n/).slice(0, 2).join(' / ')}"`
+                naturalLyricLines.length > 0
+                  ? `\n\n"${naturalLyricLines.join(' / ')}"`
                   : '';
               const platformListText = selectedPlatforms
                 .filter((p) => p !== 'insta')
@@ -974,8 +944,6 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
           setTitle('');
           setDescription('');
           setLyrics('');
-          setLyricBarFocusText('');
-          setLyricBarPresetId('hook_4');
           setCoverAvatarData(undefined);
           setCoverThumbData(undefined);
           setCoverDescription('');
@@ -1053,7 +1021,7 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
             (!trackListLine && fullLyrics
               ? `\nTOÀN BỘ LỜI BÀI HÁT CHÍNH THỨC (FULL LYRICS — ĐẦY ĐỦ VERSE/CHORUS/BRIDGE):\n${fullLyrics}`
               : '') +
-            `\nYÊU CẦU KHI CẮT CẢNH SANG NPC / KHÁN GIẢ / MXH NGHE NHẠC: Phân biệt rõ BXH Album/Mixtape với BXH từng ca khúc lẻ; để họ nghe TRỌN VẸN từng bài rồi phản ứng tự nhiên, đa sắc thái theo tính cách từng người (trích dẫn câu lyric ấn tượng, nhận xét vibe, giai điệu, phối khí, sản xuất âm nhạc và ảnh bìa thật). TUYỆT ĐỐI không tự bịa cuộc gặp gỡ chưa có với ${mc.name}.`,
+            `\nYÊU CẦU KHI CẮT CẢNH SANG NPC / KHÁN GIẢ / MXH NGHE NHẠC: Phân biệt rõ BXH Album/Mixtape với BXH từng ca khúc lẻ; để AI, NPC và khán giả đọc trọn vẹn toàn bộ Full Lyrics rồi tự do cảm nhận và trích dẫn tự nhiên bất kỳ câu hát/câu rap nào gây ấn tượng nhất với ngữ cảnh (không phụ thuộc hay ép buộc theo khung 4 bar), kết hợp nhận xét vibe, giai điệu, phối khí, sản xuất âm nhạc và ảnh bìa thật. TUYỆT ĐỐI không tự bịa cuộc gặp gỡ chưa có với ${mc.name}.`,
           { autoSend: true },
         );
       };
@@ -1764,68 +1732,23 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-100">
                     <FileText className="h-3.5 w-3.5 text-indigo-300" />
-                    <span>Lời bài hát đầy đủ (Full Lyrics — Nghe trọn bài)</span>
+                    <span>Lyric bài hát</span>
                   </span>
                   <span className="text-[10px] text-slate-400">
-                    Lưu trọn bài cho NPC, MXH &amp; Fan
+                    AI, NPC &amp; fan tự do cảm nhận từ Full Lyrics
                   </span>
                 </div>
                 <textarea
-                  rows={5}
+                  rows={6}
                   value={lyrics}
                   onChange={(e) => setLyrics(e.target.value)}
                   maxLength={24000}
-                  placeholder="Dán toàn bộ lời bài hát đầy đủ (Verse, Chorus, Bridge, Outro) — hệ thống tự động đưa nguyên vẹn vào cắt cảnh NPC & phản ứng MXH mà không cắt 4 bar..."
+                  placeholder="Dán toàn bộ lời bài hát đầy đủ (Full Lyrics)..."
                   className="w-full rounded-xl bg-[#070c17] p-2.5 font-mono text-[11.5px] leading-relaxed text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.1] focus:outline-none focus:ring-indigo-400/50"
                 />
-                <div className="flex flex-wrap gap-1.5">
-                  {SHOWBIZ_LYRIC_BAR_PRESETS.map((preset) => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => {
-                        setLyricBarPresetId(preset.id);
-                        setLyricBarFocusText('');
-                      }}
-                      className={`min-h-[28px] rounded-lg px-2 text-[10.5px] font-semibold ring-1 ring-inset ${
-                        lyricBarPresetId === preset.id
-                          ? 'bg-indigo-500/28 text-indigo-100 ring-indigo-400/45'
-                          : 'bg-white/[0.04] text-slate-300 ring-white/[0.08]'
-                      }`}
-                    >
-                      {preset.shortLabel}
-                    </button>
-                  ))}
-                </div>
-                {fourBarBlocks.length > 0 && (
-                  <div className="flex flex-wrap gap-1">
-                    {fourBarBlocks.slice(0, 6).map((blk) => (
-                      <button
-                        key={blk.index}
-                        type="button"
-                        onClick={() => {
-                          setLyricBarPresetId(blk.presetId);
-                          setLyricBarFocusText(blk.text);
-                        }}
-                        className={`rounded-lg px-2 py-1 text-[10px] font-semibold ring-1 ring-inset ${
-                          activeFourBarText === blk.text
-                            ? 'bg-emerald-500/24 text-emerald-100 ring-emerald-400/45'
-                            : 'bg-white/[0.04] text-slate-400 ring-white/[0.07]'
-                        }`}
-                      >
-                        {blk.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {activeFourBarText && (
-                  <pre className="whitespace-pre-wrap rounded-lg bg-indigo-500/10 p-2 font-sans text-[11px] leading-relaxed text-indigo-100 ring-1 ring-indigo-400/25">
-                    {activeFourBarText}
-                  </pre>
-                )}
               </div>
             ) : (
-              /* EP / Mini Album: Chế độ Tracklist đa bài với Lyric & 4-Bar riêng từng track */
+              /* EP / Mini Album: Chế độ Tracklist đa bài với Full Lyrics riêng từng track */
               <div className="space-y-2.5 rounded-xl border border-indigo-400/25 bg-[#0a1120] p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
@@ -1972,10 +1895,6 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
                 <div className="space-y-2">
                   {epTracks.map((tr, idx) => {
                     const isExpanded = activeExpandedTrackId === tr.id;
-                    const trBlocks = sliceLyricsIntoFourBarBlocks(tr.lyrics);
-                    const trActiveFocus =
-                      tr.lyricBarFocusText.trim() ||
-                      resolveActiveFourBarFocus(tr.lyrics, tr.lyricBarPresetId);
                     const numLabel = String(idx + 1).padStart(2, '0');
                     const hasLyric = tr.lyrics.trim().length > 0;
                     return (
@@ -2112,14 +2031,14 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
                               <div className="flex items-center justify-between text-[10.5px] font-semibold text-slate-300">
                                 <span className="inline-flex items-center gap-1">
                                   <FileText className="h-3 w-3 text-indigo-300" />
-                                  <span>Lyric &amp; 4 Bar · Track #{numLabel}</span>
+                                  <span>Lyric bài hát</span>
                                 </span>
                                 <span className="text-[10px] text-slate-500">
-                                  NPC &amp; fan trích dẫn đúng từng bài
+                                  Track #{numLabel} · AI &amp; fan tự trích dẫn tự nhiên
                                 </span>
                               </div>
                               <textarea
-                                rows={4}
+                                rows={5}
                                 value={tr.lyrics}
                                 onChange={(e) =>
                                   handleUpdateEpTrack(tr.id, {
@@ -2127,62 +2046,9 @@ export const ShowbizDistributorApp: React.FC<ShowbizDistributorAppProps> =
                                   })
                                 }
                                 maxLength={5000}
-                                placeholder={`Dán Full Lyrics cho Track #${numLabel}...`}
+                                placeholder={`Dán toàn bộ lời bài hát (Full Lyrics) cho Track #${numLabel}...`}
                                 className="w-full rounded-lg bg-[#070c17] p-2 font-mono text-[11px] leading-relaxed text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.09] focus:outline-none focus:ring-indigo-400/50"
                               />
-
-                              {/* Per-track 4-Bar Preset buttons */}
-                              <div className="flex flex-wrap gap-1">
-                                {SHOWBIZ_LYRIC_BAR_PRESETS.map((preset) => (
-                                  <button
-                                    key={preset.id}
-                                    type="button"
-                                    onClick={() =>
-                                      handleUpdateEpTrack(tr.id, {
-                                        lyricBarPresetId: preset.id,
-                                        lyricBarFocusText: '',
-                                      })
-                                    }
-                                    className={`min-h-[26px] rounded-md px-2 text-[10px] font-semibold ring-1 ring-inset ${
-                                      tr.lyricBarPresetId === preset.id
-                                        ? 'bg-indigo-500/28 text-indigo-100 ring-indigo-400/45'
-                                        : 'bg-white/[0.04] text-slate-300 ring-white/[0.08]'
-                                    }`}
-                                  >
-                                    {preset.shortLabel}
-                                  </button>
-                                ))}
-                              </div>
-
-                              {trBlocks.length > 0 && (
-                                <div className="flex flex-wrap gap-1">
-                                  {trBlocks.slice(0, 6).map((blk) => (
-                                    <button
-                                      key={blk.index}
-                                      type="button"
-                                      onClick={() =>
-                                        handleUpdateEpTrack(tr.id, {
-                                          lyricBarPresetId: blk.presetId,
-                                          lyricBarFocusText: blk.text,
-                                        })
-                                      }
-                                      className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${
-                                        trActiveFocus === blk.text
-                                          ? 'bg-emerald-500/24 text-emerald-100 ring-emerald-400/45'
-                                          : 'bg-white/[0.04] text-slate-400 ring-white/[0.07]'
-                                      }`}
-                                    >
-                                      {blk.label}
-                                    </button>
-                                  ))}
-                                </div>
-                              )}
-
-                              {trActiveFocus && (
-                                <pre className="whitespace-pre-wrap rounded-lg bg-indigo-500/10 p-2 font-sans text-[10.5px] leading-relaxed text-indigo-100 ring-1 ring-indigo-400/25">
-                                  {trActiveFocus}
-                                </pre>
-                              )}
                             </div>
                           </div>
                         )}

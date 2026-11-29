@@ -2226,10 +2226,10 @@ function buildFallbackMusicComments(
       text:
         isMultiTrackEp && tq1
           ? tq1.quote
-            ? `Nghe liền mạch cả EP ${epTracks.length} bài "${release.title}" mà mê nhất Track #${String(tq1.trackNumber).padStart(2, '0')} "${tq1.title}"!! Đoạn ${tq1.presetLabel} câu "${tq1.quote}" nổi da gà thật sự, đúng chất ${release.artistName}.`
+            ? `Nghe liền mạch cả EP ${epTracks.length} bài "${release.title}" mà mê nhất Track #${String(tq1.trackNumber).padStart(2, '0')} "${tq1.title}"!! Câu "${tq1.quote}" nổi da gà thật sự, đúng chất ${release.artistName}.`
             : `Nghe xuyên suốt EP ${epTracks.length} bài "${release.title}" xong phải replay ngay Track #${String(tq1.trackNumber).padStart(2, '0')} "${tq1.title}"!! Màu ${release.genre} của ${release.artistName} cực kỳ liền mạch.`
           : quote1
-            ? `Nghe tới đoạn ${lyricAnalysis.focusPresetLabel} câu "${quote1}" mà nổi da gà luôn!! ${release.artistName} viết lời ${moodStr} — ${pickGenreAudienceReaction(release.genre, now)}`
+            ? `Nghe tới câu "${quote1}" mà nổi da gà luôn!! ${release.artistName} viết lời ${moodStr} — ${pickGenreAudienceReaction(release.genre, now)}`
             : isLowFame
               ? `Tình cờ thuật toán đề xuất "${release.title}" của ${release.artistName}, ${pickGenreAudienceReaction(release.genre, now)} Bấm sub ủng hộ kênh mới!`
               : `Cắm tai nghe ngay giây đầu tiên!! "${release.title}" (${release.genre}) của ${release.artistName}: ${pickGenreAudienceReaction(release.genre, now)}`,
@@ -2246,10 +2246,10 @@ function buildFallbackMusicComments(
       text:
         isMultiTrackEp && tq2
           ? tq2.quote
-            ? `Không phải fan sẵn nhưng bấm nghe thử EP "${release.title}" thì bị kẹt ở Track #${String(tq2.trackNumber).padStart(2, '0')} "${tq2.title}" — đoạn ${tq2.presetLabel} câu "${tq2.quote}" rất giàu hình ảnh.`
+            ? `Không phải fan sẵn nhưng bấm nghe thử EP "${release.title}" thì bị kẹt ở Track #${String(tq2.trackNumber).padStart(2, '0')} "${tq2.title}" — câu "${tq2.quote}" rất giàu hình ảnh.`
             : `Ấn tượng cách sắp xếp tracklist của EP "${release.title}", chuyển từ "${tq1?.title || 'bài mở đầu'}" sang Track #${String(tq2.trackNumber).padStart(2, '0')} "${tq2.title}" mượt bất ngờ.`
           : quote2
-            ? `Không phải fan sẵn nhưng đoạn 4 bar (${lyricAnalysis.focusPresetLabel}) có câu "${quote2}" thực sự có hình ảnh. ${pickGenreAudienceReaction(release.genre, now + 1)}`
+            ? `Không phải fan sẵn nhưng nghe trọn bài thấy câu "${quote2}" thực sự có hình ảnh và cảm xúc. ${pickGenreAudienceReaction(release.genre, now + 1)}`
             : isLowFame
               ? `Chưa nghe tên ${release.artistName} bao giờ nhưng bài "${release.title}" (${resolveMusicGenreProfile(release.genre).shortLabel}) phối khí khá sạch và dễ nghe. Mong kênh ra thêm bài đều tay.`
               : `Thấy mọi người share "${release.title}" trên bảng tin ${regionMeta.shortLabel} nên bấm nghe thử. ${pickGenreAudienceReaction(release.genre, now + 2)}`,
@@ -2269,7 +2269,7 @@ function buildFallbackMusicComments(
             ? `Cả EP có vài điểm sáng nhưng Track #${String(tq3.trackNumber).padStart(2, '0')} "${tq3.title}" câu "${tq3.quote}" đẩy nhịp vẫn hơi an toàn, thêm cú bẻ beat sẽ đắt giá hơn.`
             : `EP "${release.title}" có concept ổn nhưng nhịp giữa Track #${String(tq3.trackNumber).padStart(2, '0')} "${tq3.title}" hơi lặp màu với nửa đầu, cần điểm nhấn mạnh tay hơn.`
           : quote1
-            ? `Câu "${quote1}" ở đoạn ${lyricAnalysis.focusPresetLabel} có ý tứ ổn nhưng cách đẩy nhịp sang đoạn sau vẫn hơi an toàn, thêm chút biến tấu vocal sẽ bứt phá hơn.`
+            ? `Câu "${quote1}" có ý tứ ổn nhưng cách đẩy nhịp sang đoạn sau vẫn hơi an toàn, thêm chút biến tấu vocal sẽ bứt phá hơn.`
             : isLowFame
               ? `Đoạn verse đầu nghe ổn nhưng cao trào điệp khúc vẫn còn hơi an toàn, cần thêm điểm nhấn nếu muốn bứt ra khỏi tệp người nghe nhỏ.`
               : `Nghe cũng tạm ổn thôi chứ chưa tới mức bùng nổ bảng xếp hạng ngay đâu, để xem giữ nhiệt được bao lâu.`,
@@ -2285,9 +2285,9 @@ function buildFallbackMusicComments(
       badgeLabel: 'Producer',
       text:
         isMultiTrackEp
-          ? `Xét tổng thể cấu trúc EP ${epTracks.length} bài "${release.title}": khâu sequencing & xử lý vocal giữ đúng tinh thần ${moodStr}. ${tq1 ? `Nên cắt đúng 4 bar ${tq1.presetLabel} của Track #${String(tq1.trackNumber).padStart(2, '0')} "${tq1.title}" làm focus single kéo stream.` : ''}`
+          ? `Xét tổng thể cấu trúc EP ${epTracks.length} bài "${release.title}": khâu sequencing & xử lý vocal giữ đúng tinh thần ${moodStr}. ${tq1 ? `Track #${String(tq1.trackNumber).padStart(2, '0')} "${tq1.title}" rất sáng giá để đẩy làm focus track kéo stream.` : ''}`
           : lyricAnalysis.hasLyrics
-            ? `Xét góc độ sản xuất: phần xử lý vocal ở ${lyricAnalysis.focusPresetLabel} bám đúng tinh thần ${moodStr}. Nếu ${release.artistName} cắt đúng 4 bar này làm teaser TikTok/Reels sẽ kéo sub tự nhiên rất tốt.`
+            ? `Xét góc độ sản xuất: phần xử lý vocal và triển khai ca từ xuyên suốt bài bám đúng tinh thần ${moodStr}. Nếu ${release.artistName} giữ phong độ viết lời và phối khí này sẽ kéo tệp người nghe tự nhiên rất tốt.`
             : `Phần phối khí ${release.genre} xử lý vocal gọn, nhịp chuyển đoạn mượt. Nếu ${release.artistName} giữ phong độ này vài sản phẩm nữa sẽ kéo tệp sub tự nhiên rất tốt.`,
       likes: Math.max(3, Math.round((isInitialUpload ? 420 : 880) * commentLikeScale)),
       createdAt: now - 1000,
@@ -2331,7 +2331,7 @@ function buildFallbackMusicComments(
     deltaInstaFollowers,
     trendingRank: earnedTrendingRank,
     buzzSummary: isLowFame
-      ? `Phản hồi ban đầu tích cực từ khán giả nghe đoạn ${lyricAnalysis.focusPresetLabel} lúc ${clockLabel} (+${formatCompactMediaCount(deltaViews)} view, +${formatCompactMediaCount(deltaYoutubeSubs)} sub YT).`
+      ? `Phản hồi ban đầu tích cực từ khán giả nghe trọn bài lúc ${clockLabel} (+${formatCompactMediaCount(deltaViews)} view, +${formatCompactMediaCount(deltaYoutubeSubs)} sub YT).`
       : `Lượng tương tác tăng trưởng tự nhiên lúc ${clockLabel}: +${formatCompactMediaCount(deltaViews)} lượt xem, +${formatCompactMediaCount(deltaYoutubeSubs)} sub YT.`,
   };
 }
@@ -2443,7 +2443,7 @@ export async function generateMusicFanReactionsWithAi(
         ? `- TRACKLIST CHI TIẾT CỦA EP / MINI ALBUM (${epTracks.length} ca khúc):\n${epTracklistBlock}`
         : '',
       !epTracklistBlock && fullLyricsBlock
-        ? `- TOÀN BỘ LỜI BÀI HÁT CHÍNH THỨC (FULL LYRICS — NGHE TRỌN BÀI, KHÔNG CẮT 4 BAR):\n${fullLyricsBlock}`
+        ? `- TOÀN BỘ LỜI BÀI HÁT CHÍNH THỨC (FULL LYRICS — AI TỰ DO CẢM NHẬN & TRÍCH DẪN TỰ NHIÊN BẤT KỲ CÂU NÀO GÂY ẤN TƯỢNG NHẤT):\n${fullLyricsBlock}`
         : '',
       `- Fame thực tế của chủ kênh: ${fame.tierLabel} (${formatCompactMediaCount(fame.youtubeSubscribers)} sub YouTube · ${formatCompactMediaCount(fame.instaFollowers)} follow Insta)`,
       `- Chỉ số bài hiện tại: ${release.viewsCount} lượt xem · ${release.likesCount} tim · ${release.sharesCount} chia sẻ`,
@@ -2453,8 +2453,8 @@ export async function generateMusicFanReactionsWithAi(
       ``,
       `YÊU CẦU BẮT BUỘC VỀ BÌNH LUẬN ĐA SẮC THÁI SAU KHI NGHE TRỌN BÀI:`,
       epTracks.length > 0
-        ? `- Đây là EP / Mini Album gồm ${epTracks.length} ca khúc. ÍT NHẤT 4 bình luận PHẢI gọi đúng tên/số thứ tự các track khác nhau trong Tracklist ở trên và trích dẫn tự nhiên câu lyric đắt giá, giai điệu, phối khí hoặc phần ft. của từng track — TUYỆT ĐỐI không khen chung chung.`
-        : `- Khán giả đã nghe TRỌN VẸN toàn bộ bài hát (từ Verse, Pre-chorus, Chorus đến Bridge/Outro). KHÔNG ép định dạng "4 bar nghe thử". ÍT NHẤT 3–4 bình luận PHẢI trích dẫn tự nhiên những câu lyric đắt giá ở nhiều đoạn khác nhau, nhận xét về vibe, giai điệu, sản xuất âm nhạc${release.featuringArtist ? `, sự hòa quyện với ${release.featuringArtist}` : ''} hoặc concept ảnh bìa thật.`,
+        ? `- Đây là EP / Mini Album gồm ${epTracks.length} ca khúc. ÍT NHẤT 4 bình luận PHẢI gọi đúng tên/số thứ tự các track khác nhau trong Tracklist ở trên và tự do trích dẫn bất kỳ câu hát/câu rap đắt giá nào từ Full Lyrics của từng track (không bị gò bó theo khung 4 bar), kèm nhận xét giai điệu, phối khí hoặc phần ft. — TUYỆT ĐỐI không khen chung chung.`
+        : `- Khán giả đã nghe TRỌN VẸN toàn bộ bài hát từ Full Lyrics. TUYỆT ĐỐI KHÔNG ép hay nhắc tới khung "4 bar nghe thử". Hãy để mỗi người bình luận tự do cảm nhận toàn bộ lời bài hát và trích dẫn tự nhiên bất kỳ câu hát/câu rap nào gây ấn tượng nhất với ngữ cảnh (ÍT NHẤT 3–4 bình luận trích dẫn các câu lyric đắt giá ở nhiều vị trí khác nhau), kèm nhận xét về vibe, giai điệu, sản xuất âm nhạc${release.featuringArtist ? `, sự hòa quyện với ${release.featuringArtist}` : ''} hoặc concept ảnh bìa thật.`,
       existingMcComments.length > 0
         ? `- ƯU TIÊN SỐ 1: ÍT NHẤT 5–7 bình luận trong danh sách BẮT BUỘC phải phản hồi TRỰC TIẾP vào câu bình luận thật của Main ở trên (gọi tên/tag Main hoặc nhắc trực tiếp câu Main viết; gồm cả đồng nghiệp/người nổi tiếng liên quan nếu hợp bối cảnh lẫn fan/cộng đồng mạng nhảy vào rep rôm rả).`
         : '',
@@ -3047,7 +3047,7 @@ function buildFallbackNewsArticles(
       bodyParagraphs: [
         `Sản phẩm "${latestRelease.title}" của ${latestRelease.artistName} (${latestRelease.artistHandle}) ghi nhận ${formatCompactMediaCount(latestRelease.viewsCount)} lượt xem và phản hồi tự nhiên từ cộng đồng yêu nhạc ${regionMeta.shortLabel}.`,
         quoteLine
-          ? `Điểm nhấn được nhiều người nghe nhắc lại nằm ở đoạn ${lyricSummary.focusPresetLabel} với câu hát "${quoteLine}", mang đậm ${lyricSummary.moodTags[0] || 'cảm xúc riêng'}.`
+          ? `Điểm nhấn được nhiều người nghe nhắc lại nằm ở câu hát "${quoteLine}", mang đậm ${lyricSummary.moodTags[0] || 'cảm xúc riêng'}.`
           : latestRelease.description || `Bản thu cho thấy định hướng âm nhạc rõ ràng và cách xử lý vocal gọn gàng.`,
       ],
       relatedCharacters: [latestRelease.artistName, mc.name].filter(Boolean),
