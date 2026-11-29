@@ -4826,10 +4826,18 @@ export const SHOWBIZ_FASHION_LINE_LABELS: Record<ShowbizFashionProductType, stri
 };
 
 export const SHOWBIZ_FASHION_SUBSTYLE_PRESETS: Record<ShowbizFashionProductType, string[]> = {
-  shoes: ['Sneaker Low-Top', 'High-Top Sneaker', 'Chunky Runner', 'Chelsea Boots', 'Leather Loafer'],
+  shoes: [
+    'Low-Top Court Sneaker',
+    'High-Top Basketball',
+    'Chunky Dad Runner',
+    'Technical Trail Sneaker',
+    'Chelsea / Combat Boots',
+    'Penny Loafer',
+    'Luxury Slides',
+  ],
   tops: ['Oversized Hoodie', 'Graphic Tee', 'Bomber Jacket', 'Varsity Jacket', 'Tailored Shirt'],
   bottoms_set: ['Cargo Pants', 'Wide-Leg Denim', 'Tracksuit Set', 'Tailored Suit Set'],
-  accessories: ['Crossbody Bag', 'Cap / Beanie', 'Sunglasses', 'Silver Chain'],
+  accessories: ['Crossbody Bag', 'Acetate Shades', 'Silver Chain', 'Cap / Beanie'],
   custom: ['Limited Capsule', 'Collector Edition'],
 };
 
@@ -5543,16 +5551,10 @@ export function addProductItemToShowbizVenture(
   const batchQty = Math.max(1, Math.round(Number(item.batchQty) || 0));
 
   const cap = getVentureCapacityInfo(venture);
-  if (cap.isSlotsFull) {
+  if (cap.usedSlots >= Math.max(24, cap.maxSlots)) {
     return {
       ok: false,
-      error: `Dự án "${venture.name}" đã chạm giới hạn số mẫu (${cap.usedSlots}/${cap.maxSlots} mẫu).`,
-    };
-  }
-  if (cap.isUnitsFull || batchQty > cap.remainingUnits) {
-    return {
-      ok: false,
-      error: `Vượt giới hạn sản xuất của dự án (còn trống ${cap.remainingUnits.toLocaleString('en-US')} / ${cap.maxUnits.toLocaleString('en-US')} sp).`,
+      error: `Dự án "${venture.name}" đã đạt tối đa ${Math.max(24, cap.maxSlots)} mẫu sản phẩm. Hãy mở BST mới.`,
     };
   }
 
@@ -5586,6 +5588,9 @@ export function addProductItemToShowbizVenture(
   };
 
   const nextItems = [...(venture.items || []), cleanItem];
+  const nextTotalUnits = nextItems.reduce((sum, it) => sum + Math.max(0, it.batchQty), 0);
+  const nextMaxSlots = Math.max(cap.maxSlots, nextItems.length + 2, 16);
+  const nextMaxUnitsCap = Math.max(cap.maxUnits, nextTotalUnits + 1000);
   const prevProdCost =
     typeof venture.productionCostUsd === 'number' && venture.productionCostUsd > 0
       ? venture.productionCostUsd
@@ -5618,8 +5623,8 @@ export function addProductItemToShowbizVenture(
     items: nextItems,
     fashionHouseId: venture.fashionHouseId || resolvedHouse.brandId,
     fashionHouseName: venture.fashionHouseName || resolvedHouse.brandName,
-    maxProductSlots: cap.maxSlots,
-    maxTotalUnitsCap: cap.maxUnits,
+    maxProductSlots: nextMaxSlots,
+    maxTotalUnitsCap: nextMaxUnitsCap,
     productionCostUsd: nextProdCost,
     investedUsd: nextInvested,
     valuationUsd: nextValuation,
@@ -5669,6 +5674,177 @@ export function addProductItemToShowbizVenture(
       ventures: nextVentures,
       publishedFashionShopProducts: nextPublishedShop,
       transactions: nextTransactions,
+    },
+  };
+}
+
+/**
+ * Nhập thêm kho (Restock / Re-release) trực tiếp cho một mẫu sản phẩm đã thiết kế:
+ * - Tự động nhân số lượng thêm với `unitCostUsd` gốc, trừ tiền và cộng thẳng vào `batchQty` (xóa trạng thái SOLD OUT nếu có)
+ * - Tự động mở rộng `maxTotalUnitsCap` của dự án để hỗ trợ nhập hàng loạt (+5.000 / +10.000 / +25.000 sp) cho Bản Thương Mại (Core GR)
+ * - Với Bản Giới Hạn (Limited / Collab), yêu cầu `confirmLimitedRerelease: true` để xác nhận mở Restock Đợt 2 (Re-release)
+ * - Bản Core GR tự động lên kệ đồng bộ tại toàn bộ chuỗi Cửa hàng Flagship đang sở hữu
+ */
+export function restockShowbizVentureProductItem(
+  economy: ShowbizEconomyState,
+  params: {
+    ventureId: string;
+    itemId: string;
+    addQty: number;
+    accountOverride?: ShowbizBankAccountMode;
+    confirmLimitedRerelease?: boolean;
+  },
+):
+  | {
+      ok: true;
+      nextEconomy: ShowbizEconomyState;
+      updatedVenture: ShowbizBusinessVenture;
+      updatedItem: ShowbizVentureProductItem;
+      restockCostUsd: number;
+      waveNumber: number;
+      isCoreGr: boolean;
+      autoDistributedFlagshipCount: number;
+    }
+  | { ok: false; error: string } {
+  const vIdx = economy.ventures.findIndex((v) => v.id === params.ventureId);
+  if (vIdx < 0) return { ok: false, error: 'Không tìm thấy dự án cần nhập thêm kho.' };
+  const venture = economy.ventures[vIdx];
+  if (venture.status === 'exited') {
+    return { ok: false, error: 'Dự án đã thoái vốn, không thể nhập thêm hàng.' };
+  }
+
+  const items = Array.isArray(venture.items) ? venture.items : [];
+  const iIdx = items.findIndex((it) => it.id === params.itemId);
+  if (iIdx < 0) return { ok: false, error: 'Không tìm thấy mẫu sản phẩm cần restock.' };
+  const targetItem = items[iIdx];
+
+  const addQty = Math.round(Number(params.addQty) || 0);
+  if (!Number.isFinite(addQty) || addQty < 1) {
+    return { ok: false, error: 'Số lượng sản xuất thêm phải tối thiểu 1 sản phẩm.' };
+  }
+  if (addQty > 500_000) {
+    return { ok: false, error: 'Mỗi đợt nhập kho tối đa 500.000 sản phẩm.' };
+  }
+
+  const tier: ShowbizFashionEditionTier = targetItem.editionTier || 'gr';
+  const isCoreGr = tier === 'gr';
+  if (!isCoreGr && !params.confirmLimitedRerelease) {
+    return {
+      ok: false,
+      error:
+        'Đây là Bản Giới Hạn / Collab. Hãy xác nhận mở Restock Đợt 2 (Re-release) trước khi nhập thêm kho để cân nhắc yếu tố độ hiếm.',
+    };
+  }
+
+  const unitCostUsd = Math.max(0, Number(targetItem.unitCostUsd) || 0);
+  const restockCostUsd = Number((unitCostUsd * addQty).toFixed(2));
+  const preferredAccount = params.accountOverride || venture.account;
+  const payAccount: ShowbizBankAccountMode =
+    preferredAccount === 'company' && economy.companyFounded ? 'company' : 'personal';
+  const availableBalance =
+    payAccount === 'company' ? economy.companyBalanceUsd : economy.personalBalanceUsd;
+
+  if (restockCostUsd > availableBalance + 0.01) {
+    const accLabel = payAccount === 'company' ? 'Quỹ Công ty' : 'Tài khoản Cá nhân';
+    return {
+      ok: false,
+      error: `${accLabel} không đủ vốn nhập thêm ${addQty.toLocaleString('en-US')} sp (cần ${formatUsd(restockCostUsd)}, hiện có ${formatUsd(availableBalance)}).`,
+    };
+  }
+
+  const now = Date.now();
+  const nextRestockCount = (targetItem.restockCount || 0) + 1;
+  const waveNumber = nextRestockCount + 1; // Đợt gốc = 1, restock lần đầu = Đợt 2
+
+  const updatedItem: ShowbizVentureProductItem = {
+    ...targetItem,
+    batchQty: targetItem.batchQty + addQty,
+    soldOut: false,
+    restockCount: nextRestockCount,
+    lastRestockedAt: now,
+  };
+
+  const nextItems = items.map((it, idx) => (idx === iIdx ? updatedItem : it));
+  const totalBatchUnits = nextItems.reduce((sum, it) => sum + it.batchQty, 0);
+  const prevProdCost =
+    typeof venture.productionCostUsd === 'number' && venture.productionCostUsd > 0
+      ? venture.productionCostUsd
+      : items.reduce((sum, it) => sum + it.unitCostUsd * it.batchQty, 0);
+  const nextProdCost = Number((prevProdCost + restockCostUsd).toFixed(2));
+  const nextInvested = Number((venture.investedUsd + restockCostUsd).toFixed(2));
+  const nextValuation = Number((venture.valuationUsd + restockCostUsd * 0.92).toFixed(2));
+  const nextMaxUnitsCap = Math.max(venture.maxTotalUnitsCap || 0, totalBatchUnits);
+
+  const ownedFlagships = economy.flagshipStores || [];
+  const autoDistributedFlagshipCount = isCoreGr ? ownedFlagships.length : 0;
+
+  // Bản Limited nếu restock nhiều lần liên tiếp sẽ giảm nhẹ sức nóng độ hiếm (-2 từ đợt 3 trở đi)
+  const baseDemand = typeof venture.aiDemandScore === 'number' ? venture.aiDemandScore : 74;
+  const nextDemandScore = isCoreGr
+    ? Math.min(100, baseDemand + (autoDistributedFlagshipCount > 0 ? 2 : 1))
+    : nextRestockCount >= 2
+      ? Math.max(45, baseDemand - 2)
+      : baseDemand;
+
+  const flagshipNote =
+    autoDistributedFlagshipCount > 0
+      ? ` · Tự động phân phối lên kệ ${autoDistributedFlagshipCount} Flagship Store toàn cầu`
+      : '';
+  const waveTag = isCoreGr
+    ? `Restock kho Core GR (+${addQty.toLocaleString('en-US')} sp)`
+    : `Restock Đợt ${waveNumber} - Re-release (+${addQty.toLocaleString('en-US')} sp)`;
+
+  const updatedVenture: ShowbizBusinessVenture = {
+    ...venture,
+    items: nextItems,
+    soldOut: false,
+    maxTotalUnitsCap: nextMaxUnitsCap,
+    productionCostUsd: nextProdCost,
+    investedUsd: nextInvested,
+    valuationUsd: nextValuation,
+    aiDemandScore: nextDemandScore,
+    lastStoryImpact: `📦 ${waveTag}: "${updatedItem.name}" (Tổng lô ${updatedItem.batchQty.toLocaleString('en-US')} sp · Vốn SX -${formatUsd(restockCostUsd)})${flagshipNote}.`,
+    updatedAt: now,
+  };
+
+  const nextVentures = [...economy.ventures];
+  nextVentures[vIdx] = updatedVenture;
+  const nextPublishedShop = mergePublishedFashionShopProducts(economy, nextVentures);
+
+  const tx: ShowbizBankTransaction = {
+    id: `sb_tx_restock_${updatedItem.id}_${now.toString(36)}`,
+    account: payAccount,
+    type: 'business_invest',
+    title: `${isCoreGr ? 'Restock kho' : `Re-release Đợt ${waveNumber}`}: ${updatedItem.name}`,
+    amountUsd: -restockCostUsd,
+    note: `+${addQty.toLocaleString('en-US')} sp × ${formatUsd(unitCostUsd)} (${venture.name})${autoDistributedFlagshipCount > 0 ? ` · Phân phối ${autoDistributedFlagshipCount} Flagship` : ''}`.slice(
+      0,
+      140,
+    ),
+    createdAt: now,
+  };
+
+  return {
+    ok: true,
+    updatedVenture,
+    updatedItem,
+    restockCostUsd,
+    waveNumber,
+    isCoreGr,
+    autoDistributedFlagshipCount,
+    nextEconomy: {
+      ...economy,
+      personalBalanceUsd:
+        payAccount === 'personal'
+          ? Number((economy.personalBalanceUsd - restockCostUsd).toFixed(2))
+          : economy.personalBalanceUsd,
+      companyBalanceUsd:
+        payAccount === 'company'
+          ? Number((economy.companyBalanceUsd - restockCostUsd).toFixed(2))
+          : economy.companyBalanceUsd,
+      ventures: nextVentures,
+      publishedFashionShopProducts: nextPublishedShop,
+      transactions: [tx, ...economy.transactions].slice(0, 120),
     },
   };
 }

@@ -219,10 +219,97 @@ export function computeFlagshipStoreValuationUsd(
   return Math.round(loc.baseBrandValuationUsd * tier.valuationMultiplier + eventHalo);
 }
 
+export interface FlagshipCoreGrStockItem {
+  ventureId: string;
+  ventureName: string;
+  dropCode?: string;
+  itemId: string;
+  name: string;
+  subStyle?: string;
+  unitPriceUsd: number;
+  batchQty: number;
+  soldQty: number;
+  availableQty: number;
+  restockCount: number;
+  imageData?: string;
+}
+
+export interface FlagshipCoreGrDistributionSummary {
+  items: FlagshipCoreGrStockItem[];
+  inStockCount: number;
+  totalAvailableUnits: number;
+  totalBatchUnits: number;
+  restockedCount: number;
+  coreGrBonusPct: number;
+}
+
+/**
+ * Tự động quét & phân phối toàn bộ các mẫu thuộc Bản Thương Mại (Core / GR) từ mọi BST thời trang đang hoạt động
+ * lên kệ của tất cả Cửa hàng Flagship đang sở hữu, tự động cộng hưởng tăng doanh thu bán lẻ hàng ngày.
+ */
+export function getFlagshipAutoDistributedCoreItems(
+  economy: ShowbizEconomyState,
+): FlagshipCoreGrDistributionSummary {
+  const items: FlagshipCoreGrStockItem[] = [];
+  let inStockCount = 0;
+  let totalAvailableUnits = 0;
+  let totalBatchUnits = 0;
+  let restockedCount = 0;
+
+  for (const v of economy.ventures || []) {
+    if (v.status === 'exited' || !Array.isArray(v.items) || v.items.length === 0) continue;
+    for (const it of v.items) {
+      if ((it.editionTier || 'gr') !== 'gr') continue;
+      const availableQty = Math.max(0, it.batchQty - it.soldQty);
+      const rCount = it.restockCount || 0;
+      items.push({
+        ventureId: v.id,
+        ventureName: v.name,
+        dropCode: v.dropCode,
+        itemId: it.id,
+        name: it.name,
+        subStyle: it.subStyle,
+        unitPriceUsd: it.unitPriceUsd,
+        batchQty: it.batchQty,
+        soldQty: it.soldQty,
+        availableQty,
+        restockCount: rCount,
+        imageData: it.imageData || v.coverImageData,
+      });
+      if (availableQty > 0) {
+        inStockCount += 1;
+        totalAvailableUnits += availableQty;
+      }
+      totalBatchUnits += it.batchQty;
+      if (rCount > 0) restockedCount += 1;
+    }
+  }
+
+  // Mỗi mẫu Core GR còn hàng trên kệ tăng +6% (tối đa +36%) + chiều sâu kho hàng loạt (+4% mỗi 2.500 sp tồn kho, tối đa +34%) => tối đa +70% doanh thu bán lẻ/ngày
+  const skuPct = Math.min(36, inStockCount * 6);
+  const volumePct =
+    totalAvailableUnits > 0
+      ? Math.min(34, Math.max(2, Math.floor(totalAvailableUnits / 2_500) * 4 + (totalAvailableUnits >= 500 ? 4 : 0)))
+      : 0;
+  const coreGrBonusPct = inStockCount > 0 ? Math.min(70, skuPct + volumePct) : 0;
+
+  return {
+    items,
+    inStockCount,
+    totalAvailableUnits,
+    totalBatchUnits,
+    restockedCount,
+    coreGrBonusPct,
+  };
+}
+
 export interface FlagshipRevenueEstimate {
   dailyRevenueUsd: number;
   baseUsd: number;
   bstBonusPct: number;
+  coreGrBonusPct: number;
+  coreGrSkuCount: number;
+  coreGrAvailableUnits: number;
   fashionWeekBonusPct: number;
   fameBonusPct: number;
   totalMultiplier: number;
@@ -277,12 +364,20 @@ export function estimateFlagshipDailyRevenue(
   const vipPct = Math.min(18, Math.max(0, storeOrCity.vipEventsCount || 0) * 6);
   const fameBonusPct = followerPct + vipPct;
 
+  const coreGrDist = getFlagshipAutoDistributedCoreItems(economy);
+  const coreGrBonusPct = coreGrDist.coreGrBonusPct;
+
   const totalMultiplier = Number(
-    (1 + (bstBonusPct + fashionWeekBonusPct + fameBonusPct) / 100).toFixed(2),
+    (1 + (bstBonusPct + coreGrBonusPct + fashionWeekBonusPct + fameBonusPct) / 100).toFixed(2),
   );
   const dailyRevenueUsd = Math.round(baseUsd * totalMultiplier);
 
   const driverNotes: string[] = [];
+  if (coreGrBonusPct > 0) {
+    driverNotes.push(
+      `Kệ Core GR (${coreGrDist.inStockCount} mẫu · ${coreGrDist.totalAvailableUnits.toLocaleString('en-US')} sp) +${coreGrBonusPct}%`,
+    );
+  }
   if (bstBonusPct > 0) driverNotes.push(`BST thời trang +${bstBonusPct}%`);
   if (fashionWeekBonusPct > 0)
     driverNotes.push(
@@ -296,6 +391,9 @@ export function estimateFlagshipDailyRevenue(
     dailyRevenueUsd,
     baseUsd,
     bstBonusPct,
+    coreGrBonusPct,
+    coreGrSkuCount: coreGrDist.inStockCount,
+    coreGrAvailableUnits: coreGrDist.totalAvailableUnits,
     fashionWeekBonusPct,
     fameBonusPct,
     totalMultiplier,
@@ -580,6 +678,11 @@ export function settleFlagshipStoresByStoryClock(
   }
 
   const now = Date.now();
+  const coreDist = getFlagshipAutoDistributedCoreItems(economy);
+  const coreNoteSuffix =
+    coreDist.inStockCount > 0
+      ? ` · Đồng bộ ${coreDist.inStockCount} mẫu Core GR (+${coreDist.coreGrBonusPct}%)`
+      : '';
   const newTxs: ShowbizBankTransaction[] = [];
   if (companyAdd > 0) {
     newTxs.push({
@@ -588,7 +691,10 @@ export function settleFlagshipStoresByStoryClock(
       type: 'business_profit',
       title: `Doanh thu chuỗi Flagship (${settledStoresCount} cửa hàng · ${targetDateLabel})`,
       amountUsd: companyAdd,
-      note: `Doanh thu bán lẻ thụ động tại ${updatedStores.map((s) => s.cityLabel).slice(0, 3).join(', ')}`,
+      note: `Doanh thu bán lẻ tại ${updatedStores.map((s) => s.cityLabel).slice(0, 3).join(', ')}${coreNoteSuffix}`.slice(
+        0,
+        140,
+      ),
       createdAt: now,
     });
   }
@@ -599,7 +705,10 @@ export function settleFlagshipStoresByStoryClock(
       type: 'business_profit',
       title: `Doanh thu chuỗi Flagship (${settledStoresCount} cửa hàng · ${targetDateLabel})`,
       amountUsd: personalAdd,
-      note: `Doanh thu bán lẻ thụ động tại ${updatedStores.map((s) => s.cityLabel).slice(0, 3).join(', ')}`,
+      note: `Doanh thu bán lẻ tại ${updatedStores.map((s) => s.cityLabel).slice(0, 3).join(', ')}${coreNoteSuffix}`.slice(
+        0,
+        140,
+      ),
       createdAt: now,
     });
   }

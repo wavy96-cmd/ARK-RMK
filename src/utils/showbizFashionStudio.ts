@@ -9,9 +9,9 @@ import type {
   ShowbizVentureProductItem,
 } from '../types/ark';
 
-export const DEFAULT_FASHION_MAX_SLOTS = 8;
-export const DEFAULT_OTHER_VENTURE_MAX_SLOTS = 6;
-export const DEFAULT_FASHION_MAX_UNITS_CAP = 3000;
+export const DEFAULT_FASHION_MAX_SLOTS = 16;
+export const DEFAULT_OTHER_VENTURE_MAX_SLOTS = 8;
+export const DEFAULT_FASHION_MAX_UNITS_CAP = 5000;
 
 export interface VentureCapacityInfo {
   usedSlots: number;
@@ -35,22 +35,22 @@ export function getVentureCapacityInfo(venture: ShowbizBusinessVenture): Venture
 
   const defaultMaxSlots =
     venture.category === 'fashion_brand'
-      ? Math.max(DEFAULT_FASHION_MAX_SLOTS, usedSlots)
-      : Math.max(DEFAULT_OTHER_VENTURE_MAX_SLOTS, usedSlots);
+      ? Math.max(DEFAULT_FASHION_MAX_SLOTS, usedSlots + 4)
+      : Math.max(DEFAULT_OTHER_VENTURE_MAX_SLOTS, usedSlots + 2);
 
   const maxSlots =
     typeof venture.maxProductSlots === 'number' && venture.maxProductSlots > 0
-      ? Math.max(1, Math.round(venture.maxProductSlots))
-      : defaultMaxSlots;
+      ? Math.max(24, Math.round(venture.maxProductSlots), usedSlots + 1)
+      : Math.max(24, defaultMaxSlots);
 
   const defaultMaxUnits =
     usedUnits === 0
       ? DEFAULT_FASHION_MAX_UNITS_CAP
-      : Math.max(DEFAULT_FASHION_MAX_UNITS_CAP, Math.ceil((usedUnits + 600) / 500) * 500);
+      : Math.max(DEFAULT_FASHION_MAX_UNITS_CAP, Math.ceil((usedUnits + 2000) / 500) * 500);
 
   const maxUnits =
     typeof venture.maxTotalUnitsCap === 'number' && venture.maxTotalUnitsCap > 0
-      ? Math.max(50, Math.round(venture.maxTotalUnitsCap))
+      ? Math.max(Math.round(venture.maxTotalUnitsCap), usedUnits + 1000)
       : defaultMaxUnits;
 
   const remainingSlots = Math.max(0, maxSlots - usedSlots);
@@ -59,8 +59,8 @@ export function getVentureCapacityInfo(venture: ShowbizBusinessVenture): Venture
   const isUnitsFull = remainingUnits <= 0;
   const slotUsagePct = maxSlots > 0 ? Math.min(100, Math.round((usedSlots / maxSlots) * 100)) : 100;
   const unitUsagePct = maxUnits > 0 ? Math.min(100, Math.round((usedUnits / maxUnits) * 100)) : 100;
-  const isHardCapped = isSlotsFull || isUnitsFull;
-  const isNearCap = !isHardCapped && (unitUsagePct >= 82 || remainingSlots <= 1);
+  const isHardCapped = isSlotsFull;
+  const isNearCap = !isHardCapped && remainingSlots <= 2;
 
   return {
     usedSlots,
@@ -93,20 +93,21 @@ export function resolveVentureLockedFashionDomain(
   if (venture.fashionLine === 'shoes') return 'shoes';
   if (venture.fashionLine === 'tops' || venture.fashionLine === 'bottoms_set') return 'apparel';
   if (venture.fashionLine === 'accessories') return 'accessories';
-  if (venture.fashionLine === 'custom') return 'all';
 
-  // Fallback suy luận từ tên dự án hoặc danh sách sản phẩm sẵn có (hỗ trợ save cũ)
+  // Suy luận từ tên dự án hoặc danh sách sản phẩm sẵn có (hỗ trợ cả dòng custom hoặc save cũ)
   const lowerName = (venture.name || '').toLowerCase();
-  const hasShoeKw = /\b(giày|giay|sneaker|boots|boot|loafer|runner|slides|footwear|dép)\b/.test(
-    lowerName,
-  );
-  const hasApparelKw =
-    /\b(quần|áo|apparel|hoodie|jacket|denim|đầm|váy|suit|tracksuit|tee|shirt|clothing)\b/.test(
+  const hasShoeKw =
+    /\b(giày|giay|sneaker|boots|boot|loafer|runner|slides|footwear|dép|sandal|derby|trainer|low-top|high-top)\b/.test(
       lowerName,
     );
-  const hasAccessoryKw = /\b(phụ kiện|túi|bag|kính|shades|trang sức|jewelry|chain|mũ)\b/.test(
-    lowerName,
-  );
+  const hasApparelKw =
+    /\b(quần|áo|apparel|hoodie|jacket|denim|đầm|váy|suit|tracksuit|tee|shirt|clothing|blazer|trench|bomber|varsity|cargo)\b/.test(
+      lowerName,
+    );
+  const hasAccessoryKw =
+    /\b(phụ kiện|túi|bag|kính|shades|trang sức|jewelry|chain|mũ|ví|dây chuyền|đồng hồ|eyewear)\b/.test(
+      lowerName,
+    );
   if (hasShoeKw && !hasApparelKw) return 'shoes';
   if (hasApparelKw && !hasShoeKw) return 'apparel';
   if (hasAccessoryKw && !hasShoeKw && !hasApparelKw) return 'accessories';
@@ -629,9 +630,10 @@ export interface CustomSilhouetteOption {
 }
 
 export const CUSTOM_FASHION_SILHOUETTES: CustomSilhouetteOption[] = [
+  // ===== APPAREL (Quần áo & Trang phục) =====
   {
     id: 'sil_jacket',
-    label: 'Áo khoác (Biker / Bomber / Blazer)',
+    label: 'Áo khoác (Biker / Bomber / Blazer / Trench)',
     productType: 'tops',
     subStyle: 'Statement Jacket',
     benchmarkCost: [58, 130],
@@ -640,7 +642,7 @@ export const CUSTOM_FASHION_SILHOUETTES: CustomSilhouetteOption[] = [
   },
   {
     id: 'sil_shirt',
-    label: 'Sơ mi / Áo kiểu',
+    label: 'Sơ mi lụa / Cuban Shirt / Áo kiểu',
     productType: 'tops',
     subStyle: 'Tailored Shirt',
     benchmarkCost: [32, 72],
@@ -649,7 +651,7 @@ export const CUSTOM_FASHION_SILHOUETTES: CustomSilhouetteOption[] = [
   },
   {
     id: 'sil_hoodie_tee',
-    label: 'Hoodie / Áo thun Oversized',
+    label: 'Hoodie / Áo thun Boxy Oversized',
     productType: 'tops',
     subStyle: 'Oversized Hoodie / Tee',
     benchmarkCost: [22, 52],
@@ -658,106 +660,136 @@ export const CUSTOM_FASHION_SILHOUETTES: CustomSilhouetteOption[] = [
   },
   {
     id: 'sil_trousers',
-    label: 'Quần âu / Quần ống rộng',
+    label: 'Quần âu xếp ly / Quần ống rộng',
     productType: 'bottoms_set',
-    subStyle: 'Tailored Trousers',
+    subStyle: 'Tailored Wide Trousers',
     benchmarkCost: [36, 76],
     benchmarkPrice: [135, 310],
     suggestedQty: 260,
   },
   {
+    id: 'sil_denim_cargo',
+    label: 'Quần Denim Selvedge / Cargo Pants',
+    productType: 'bottoms_set',
+    subStyle: 'Wide-Leg Selvedge Denim',
+    benchmarkCost: [40, 82],
+    benchmarkPrice: [155, 340],
+    suggestedQty: 300,
+  },
+  {
     id: 'sil_dress_set',
-    label: 'Đầm / Set Outfit phối sẵn',
+    label: 'Đầm dự tiệc / Set Outfit phối sẵn',
     productType: 'bottoms_set',
     subStyle: 'Designer Dress / Set',
     benchmarkCost: [54, 125],
     benchmarkPrice: [195, 480],
     suggestedQty: 180,
   },
+  // ===== FOOTWEAR (Giày dép — 7 phom chuẩn) =====
   {
     id: 'sil_sneaker_low',
-    label: 'Sneaker Low-Top (Cổ thấp)',
+    label: 'Low-Top Court Sneaker (Cổ thấp)',
     productType: 'shoes',
-    subStyle: 'Sneaker Low-Top',
-    benchmarkCost: [46, 86],
-    benchmarkPrice: [175, 340],
+    subStyle: 'Low-Top Court Sneaker',
+    benchmarkCost: [48, 86],
+    benchmarkPrice: [180, 340],
     suggestedQty: 320,
   },
   {
     id: 'sil_sneaker_high',
-    label: 'Sneaker High-Top (Cổ cao)',
+    label: 'High-Top Basketball (Cổ cao bóng rổ)',
     productType: 'shoes',
-    subStyle: 'Sneaker High-Top',
-    benchmarkCost: [54, 98],
-    benchmarkPrice: [210, 420],
+    subStyle: 'High-Top Basketball',
+    benchmarkCost: [56, 98],
+    benchmarkPrice: [215, 420],
     suggestedQty: 240,
   },
   {
     id: 'sil_chunky_runner',
-    label: 'Chunky Runner / Tech Sneaker',
+    label: 'Chunky Dad Runner (Runner đế dày)',
     productType: 'shoes',
-    subStyle: 'Chunky Runner',
-    benchmarkCost: [58, 108],
-    benchmarkPrice: [220, 440],
+    subStyle: 'Chunky Dad Runner',
+    benchmarkCost: [60, 108],
+    benchmarkPrice: [225, 440],
     suggestedQty: 260,
   },
   {
-    id: 'sil_chelsea_boots',
-    label: 'Chelsea / Combat Boots',
+    id: 'sil_tech_trail',
+    label: 'Technical Trail Sneaker (Trail / Techwear)',
     productType: 'shoes',
-    subStyle: 'Chelsea Boots',
-    benchmarkCost: [68, 120],
-    benchmarkPrice: [260, 480],
+    subStyle: 'Technical Trail Sneaker',
+    benchmarkCost: [64, 114],
+    benchmarkPrice: [240, 460],
+    suggestedQty: 220,
+  },
+  {
+    id: 'sil_chelsea_boots',
+    label: 'Chelsea / Combat Boots (Boots da đế dày)',
+    productType: 'shoes',
+    subStyle: 'Chelsea / Combat Boots',
+    benchmarkCost: [72, 128],
+    benchmarkPrice: [270, 520],
     suggestedQty: 180,
   },
   {
     id: 'sil_loafer_derby',
-    label: 'Loafer / Derby đế phồng',
+    label: 'Penny Loafer (Giày lười cao cấp)',
     productType: 'shoes',
-    subStyle: 'Chunky Loafer',
-    benchmarkCost: [60, 105],
-    benchmarkPrice: [230, 420],
+    subStyle: 'Penny Loafer',
+    benchmarkCost: [62, 108],
+    benchmarkPrice: [235, 430],
     suggestedQty: 220,
   },
   {
     id: 'sil_slides_mule',
-    label: 'Luxury Slides / Mule đúc',
+    label: 'Luxury Slides (Dép đúc cao cấp)',
     productType: 'shoes',
     subStyle: 'Luxury Slides',
-    benchmarkCost: [20, 48],
+    benchmarkCost: [22, 48],
     benchmarkPrice: [95, 210],
     suggestedQty: 380,
   },
-  {
-    id: 'sil_shoes',
-    label: 'Giày Collector / Phom đặc biệt',
-    productType: 'shoes',
-    subStyle: 'Collector Footwear',
-    benchmarkCost: [72, 135],
-    benchmarkPrice: [280, 560],
-    suggestedQty: 140,
-  },
+  // ===== ACCESSORIES (Túi xách & Phụ kiện) =====
   {
     id: 'sil_bag',
-    label: 'Túi xách / Túi đeo chéo',
+    label: 'Túi xách / Crossbody phom cứng',
     productType: 'accessories',
-    subStyle: 'Luxury Bag',
-    benchmarkCost: [48, 120],
-    benchmarkPrice: [185, 520],
+    subStyle: 'Structured Crossbody Bag',
+    benchmarkCost: [52, 125],
+    benchmarkPrice: [195, 540],
     suggestedQty: 200,
   },
   {
-    id: 'sil_accessory',
-    label: 'Phụ kiện (Kính / Trang sức / Mũ)',
+    id: 'sil_eyewear',
+    label: 'Kính râm Acetate / Gọng Titan',
     productType: 'accessories',
-    subStyle: 'Signature Accessory',
-    benchmarkCost: [16, 60],
-    benchmarkPrice: [65, 240],
-    suggestedQty: 340,
+    subStyle: 'Acetate / Titanium Shades',
+    benchmarkCost: [24, 58],
+    benchmarkPrice: [110, 280],
+    suggestedQty: 320,
   },
   {
+    id: 'sil_jewelry',
+    label: 'Trang sức Bạc 925 / Cuban Chain',
+    productType: 'accessories',
+    subStyle: '925 Sterling Stage Jewelry',
+    benchmarkCost: [36, 95],
+    benchmarkPrice: [155, 420],
+    suggestedQty: 240,
+  },
+  {
+    id: 'sil_accessory',
+    label: 'Mũ Cap / Beanie / Ví da thủ công',
+    productType: 'accessories',
+    subStyle: 'Signature Small Goods',
+    benchmarkCost: [18, 55],
+    benchmarkPrice: [75, 230],
+    suggestedQty: 340,
+  },
+  // ===== CAPSULE =====
+  {
     id: 'sil_capsule',
-    label: 'Phiên bản Capsule / Collector',
+    label: 'Phiên bản Capsule / Collector Box',
     productType: 'custom',
     subStyle: 'Limited Capsule',
     benchmarkCost: [80, 190],
@@ -816,42 +848,112 @@ export function getCustomSilhouettesForDomain(
   return CUSTOM_FASHION_SILHOUETTES;
 }
 
+export const CUSTOM_FOOTWEAR_UPPER_MATERIALS: string[] = [
+  'Da bê Ý Full-Grain (Italian Calfskin)',
+  'Da lộn cao cấp (Nubuck / Suede)',
+  'Da bóng Patent / Da vân cá sấu',
+  'Lưới kỹ thuật thoáng khí (Engineered Mesh & Ripstop)',
+];
+
+export const CUSTOM_FOOTWEAR_SOLE_MATERIALS: string[] = [
+  'Đế cao su lưu hóa / Đế Vibram dày',
+  'Đệm bọt khí / Đế Carbon nguyên khối',
+];
+
 export const CUSTOM_FOOTWEAR_MATERIALS: string[] = [
-  'Da bê nguyên tấm Ý (Full-Grain Calfskin)',
-  'Da lộn Ý cao cấp + Lót da thật',
-  'Lưới kỹ thuật Carbon + Đế Vibram',
-  'Da bóng Spazzolato + Đế cao su răng cưa',
-  'EVA cao cấp đúc nguyên khối siêu nhẹ',
-  'Da bê phủ sáp + Khung TPU phản quang 3M',
+  ...CUSTOM_FOOTWEAR_UPPER_MATERIALS,
+  ...CUSTOM_FOOTWEAR_SOLE_MATERIALS,
+];
+
+export const CUSTOM_APPAREL_MATERIALS: string[] = [
+  'Cotton Heavyweight 500gsm',
+  'Denim Selvedge Nhật 14oz',
+  'Da cừu Ý hạt mịn (Full-Grain Lambskin)',
+  'Len Cashmere / Merino cao cấp',
+  'Lụa tơ tằm Satin 22 Momme',
+  'Dạ Wool 600gsm',
+  'Nhung Velour mịn lì',
+  'Vải dù Techwear chống nước',
+];
+
+export const CUSTOM_ACCESSORY_MATERIALS: string[] = [
+  'Bạc 925 nguyên khối mạ Rhodium',
+  'Titan nguyên khối đánh xước (Brushed Titanium)',
+  'Da Epsom / Da Saffiano dập vân chống xước',
+  'Kính Acetate Nhật thủ công & Tròng UV400',
+  'Da bê Box Calf / Khóa vàng Champagne',
+  'Canvas phủ sáp Monogram cao cấp',
 ];
 
 export const CUSTOM_FASHION_MATERIALS: string[] = [
-  'Da cừu Ý hạt mịn',
-  'Da lộn Ý cao cấp',
-  'Cotton Heavyweight 520gsm',
-  'Lụa tơ tằm Satin 22 Momme',
-  'Len Merino pha Cashmere',
-  'Dạ Wool 600gsm',
-  'Denim Selvedge Nhật 14oz',
-  'Vải dù Techwear chống nước',
-  'Nhung Velour mịn lì',
-  'Bạc 925 / Acetate Nhật',
+  ...CUSTOM_APPAREL_MATERIALS,
+  ...CUSTOM_ACCESSORY_MATERIALS.slice(0, 2),
 ];
 
 export function getCustomMaterialsForDomain(domain: VentureFashionDomain): string[] {
   if (domain === 'shoes') return CUSTOM_FOOTWEAR_MATERIALS;
+  if (domain === 'apparel') return CUSTOM_APPAREL_MATERIALS;
+  if (domain === 'accessories') return CUSTOM_ACCESSORY_MATERIALS;
   return CUSTOM_FASHION_MATERIALS;
 }
 
-export const CUSTOM_FASHION_COLORS: string[] = [
+export const CUSTOM_FOOTWEAR_COLORS: string[] = [
+  'Triple Black',
+  'Sail / Mocha',
+  'Bred / Infrared',
+  'Metallic Silver',
+  'Panda White/Black',
+  'Chalk White / Gum Sole',
+  'Obsidian / Crimson Velvet',
+  'Bone / Slate 3M Reflective',
+];
+
+export const CUSTOM_APPAREL_COLORS: string[] = [
   'Đen Obsidian tối giản',
   'Trắng Kem / Ivory',
   'Đỏ Burgundy / Ruby',
-  'Xám Than Wash Vintage',
-  'Nâu Espresso / Gum',
-  'Xanh Indigo / Chỉ đồng',
+  'Xám Than Acid Wash',
+  'Xanh Indigo Raw / Chỉ đồng',
+  'Nâu Espresso / Camel',
+];
+
+export const CUSTOM_ACCESSORY_COLORS: string[] = [
+  'Đen Matte / Khóa vàng Champagne',
+  'Bạc Gương / Rhodium Polish',
+  'Khói Hổ Phách / Gọng Titan',
+  'Nâu Tan Heritage / Chỉ kem',
+  'Trắng Ngà / Monogram chìm',
+  'Đỏ Đô / Gunmetal',
+];
+
+export const CUSTOM_FASHION_COLORS: string[] = [
+  ...CUSTOM_APPAREL_COLORS,
   'Bạc Chrome / Metallic',
   'Monogram dập chìm tone-on-tone',
+];
+
+export function getCustomColorsForDomain(domain: VentureFashionDomain): string[] {
+  if (domain === 'shoes') return CUSTOM_FOOTWEAR_COLORS;
+  if (domain === 'apparel') return CUSTOM_APPAREL_COLORS;
+  if (domain === 'accessories') return CUSTOM_ACCESSORY_COLORS;
+  return CUSTOM_FASHION_COLORS;
+}
+
+export const CUSTOM_FOOTWEAR_VIBES: string[] = [
+  'Street-Luxury / Sneakerhead',
+  'Retro Court / West Coast',
+  'Techwear / Futuristic Runner',
+  'Dark Avant-Garde / Runway',
+  'Minimalist Quiet Luxury',
+  'Stage Performance / Collector',
+];
+
+export const CUSTOM_ACCESSORY_VIBES: string[] = [
+  'Paparazzi-Proof / Rockstar',
+  'Heritage Leather / Quiet Luxury',
+  'Hip-Hop / Stage Jewelry',
+  'Parisian Minimalist / Editorial',
+  'Avant-Garde / Dark Luxury',
 ];
 
 export const CUSTOM_FASHION_VIBES: string[] = [
@@ -863,6 +965,12 @@ export const CUSTOM_FASHION_VIBES: string[] = [
   'Minimalist Studio Off-Duty',
   'Stage Performance / Rockstar',
 ];
+
+export function getCustomVibesForDomain(domain: VentureFashionDomain): string[] {
+  if (domain === 'shoes') return CUSTOM_FOOTWEAR_VIBES;
+  if (domain === 'accessories') return CUSTOM_ACCESSORY_VIBES;
+  return CUSTOM_FASHION_VIBES;
+}
 
 export interface CustomFashionDesignDraft {
   name: string;
@@ -950,19 +1058,6 @@ export function evaluateCustomFashionDesign(params: {
       `Dự án "${venture.name}" đã chạm giới hạn số mẫu (${capacity.usedSlots}/${capacity.maxSlots} mẫu).`,
     );
   }
-  if (capacity.isUnitsFull || qty > capacity.remainingUnits) {
-    hardBlockers.push(
-      `Số lượng lô (${qty.toLocaleString('en-US')} sp) vượt giới hạn sản lượng còn lại của dự án (còn ${capacity.remainingUnits.toLocaleString('en-US')} / ${capacity.maxUnits.toLocaleString('en-US')} sp).`,
-    );
-    risks.push(
-      `Vượt giới hạn sản phẩm của dự án: hiện chỉ còn trống ${capacity.remainingUnits.toLocaleString('en-US')} sp trước khi chạm trần ${capacity.maxUnits.toLocaleString('en-US')} sp.`,
-    );
-    if (capacity.remainingUnits > 0) {
-      suggestions.push(
-        `Giảm số lượng lô xuống tối đa ${capacity.remainingUnits.toLocaleString('en-US')} sản phẩm để hợp lệ với giới hạn dự án.`,
-      );
-    }
-  }
   if (totalProdCost > accountBalanceUsd + 0.01) {
     hardBlockers.push(
       `Không đủ số dư tài khoản ${venture.account === 'company' ? 'Công ty' : 'Cá nhân'} để sản xuất lô này (cần $${totalProdCost.toLocaleString('en-US')}, hiện có $${Math.floor(accountBalanceUsd).toLocaleString('en-US')}).`,
@@ -980,14 +1075,18 @@ export function evaluateCustomFashionDesign(params: {
   if (material.length >= 4) creativeScore += 7;
   else {
     creativeScore -= 8;
-    risks.push('Chưa khai báo chất liệu vải/bề mặt cụ thể, khó định vị phân khúc sản phẩm.');
-    suggestions.push('Chọn rõ chất liệu chủ đạo (da lộn, cotton 520gsm, lụa satin, len cashmere...).');
+    risks.push('Chưa khai báo chất liệu cụ thể, khó định vị phân khúc sản phẩm.');
+    suggestions.push(
+      draft.productType === 'shoes'
+        ? 'Chọn rõ chất liệu thân giày & đế (Da bê Ý Full-Grain, Da lộn Nubuck/Suede, Đế Vibram, Đế Carbon...).'
+        : 'Chọn rõ chất liệu chủ đạo (Cotton 500gsm, Denim Nhật, Da cừu, Len Cashmere, Bạc 925...).',
+    );
   }
 
   if (colorPattern.length >= 3) creativeScore += 6;
   else {
     creativeScore -= 5;
-    suggestions.push('Bổ sung bảng màu / họa tiết rõ ràng để tăng độ nhận diện trên lookbook & MXH.');
+    suggestions.push('Bổ sung phối màu (Colorway) rõ ràng để tăng độ nhận diện trên lookbook & MXH.');
   }
 
   if (styleVibe.length >= 3) creativeScore += 6;
@@ -1000,14 +1099,14 @@ export function evaluateCustomFashionDesign(params: {
   // Material vs Silhouette compatibility heuristics
   let materialMismatch = false;
   if (
-    /(giày|sneaker|boots|loafer|footwear|shoes)/i.test(silLower) &&
-    /(lụa|satin|tơ tằm|voan|len|cashmere)/i.test(matLower) &&
-    !/(da|lưới|canvas|suede|cao su)/i.test(matLower)
+    /(giày|sneaker|boots|loafer|slides|runner|trail|basketball|footwear|shoes)/i.test(silLower) &&
+    /(lụa|satin|tơ tằm|voan|len|cashmere|cotton)/i.test(matLower) &&
+    !/(da|lưới|mesh|ripstop|canvas|suede|nubuck|patent|cao su|vibram|carbon|bọt khí|eva)/i.test(matLower)
   ) {
     materialMismatch = true;
     creativeScore -= 16;
     risks.push(`Chất liệu "${material}" quá mỏng/mềm so với kết cấu ${sil.label}, dễ mất phom khi mang thực tế.`);
-    suggestions.push('Đổi hoặc phối thêm da bê, da lộn, canvas dày hoặc lưới kỹ thuật cho phom giày.');
+    suggestions.push('Đổi sang chất liệu chuyên dụng ngành giày: Da bê Ý Full-Grain, Nubuck/Suede, Engineered Mesh hoặc đế Vibram/Carbon.');
   } else if (
     /(sơ mi|shirt)/i.test(silLower) &&
     /(dạ wool 600|da bò dày|cao su|nhựa)/i.test(matLower)
@@ -1025,17 +1124,19 @@ export function evaluateCustomFashionDesign(params: {
     risks.push(`Chất liệu "${material}" hơi cứng với phom ${sil.label} nếu không định hướng theo phong cách Avant-Garde/Street.`);
   } else if (
     (/(áo khoác|jacket|bomber|biker|blazer)/i.test(silLower) && /(da|dạ|wool|denim|techwear|velour)/i.test(matLower)) ||
-    (/(quần âu|trousers)/i.test(silLower) && /(len|cashmere|wool|cotton|lụa)/i.test(matLower)) ||
-    (/(giày|boots|sneaker)/i.test(silLower) && /(da|suede|lộn|canvas|lưới)/i.test(matLower)) ||
+    (/(quần âu|trousers|denim|cargo)/i.test(silLower) && /(len|cashmere|wool|cotton|denim|selvedge|lụa)/i.test(matLower)) ||
+    (/(giày|boots|sneaker|runner|trail|loafer|slides|basketball)/i.test(silLower) &&
+      /(da|calfskin|nubuck|suede|lộn|patent|cá sấu|canvas|lưới|mesh|ripstop|vibram|cao su|carbon|bọt khí|eva)/i.test(matLower)) ||
     (/(hoodie|tee)/i.test(silLower) && /(cotton|nỉ|french terry|velour)/i.test(matLower)) ||
     (/(đầm|set|sơ mi)/i.test(silLower) && /(lụa|satin|tơ tằm|nhung|velour|cashmere)/i.test(matLower)) ||
-    (/(túi|bag|phụ kiện|accessory)/i.test(silLower) && /(da|saffiano|bạc|acetate|titan|canvas)/i.test(matLower))
+    (/(túi|bag|kính|shades|trang sức|chain|phụ kiện|accessory)/i.test(silLower) &&
+      /(da|epsom|box calf|saffiano|bạc|acetate|titan|canvas)/i.test(matLower))
   ) {
     creativeScore += 7;
   }
 
   // Wavy showbiz brand-fit synergy
-  if (/(street|west coast|hip-hop|luxury|quiet|stage|rockstar|avant|minimal|couture|studio)/i.test(vibeLower)) {
+  if (/(street|west coast|hip-hop|luxury|quiet|stage|rockstar|avant|minimal|couture|studio|sneakerhead|retro|techwear|runway)/i.test(vibeLower)) {
     creativeScore += 4;
   }
   creativeScore = Math.max(32, Math.min(98, Math.round(creativeScore)));
@@ -1043,12 +1144,15 @@ export function evaluateCustomFashionDesign(params: {
   const creativeComment = materialMismatch
     ? `Ý tưởng "${cleanName || 'mẫu mới'}" có cá tính nhưng sự kết hợp giữa ${sil.label} và "${material}" đang bị lệch công năng. Cần chỉnh lại chất liệu để giữ được độ sang và cảm giác mặc thực tế.`
     : creativeScore >= 85
-      ? `Phom ${sil.label} kết hợp ${material || 'chất liệu đã chọn'} cùng sắc thái ${colorPattern || 'tối giản'} cực kỳ ăn nhập với hình tượng nghệ sĩ của ${mcName}. Rất dễ tạo điểm nhấn khi lên lookbook hoặc mặc đi sự kiện.`
+      ? `Phom ${sil.label} kết hợp ${material || 'chất liệu đã chọn'} cùng phối màu ${colorPattern || 'tối giản'} cực kỳ ăn nhập với hình tượng nghệ sĩ của ${mcName}. Rất dễ tạo điểm nhấn khi lên lookbook hoặc mặc đi sự kiện.`
       : `Tổng thể "${cleanName || 'mẫu mới'}" (${styleVibe || 'đương đại'}) có nền thẩm mỹ khá ổn, nhưng bổ sung thêm chi tiết nhận diện độc bản sẽ giúp fan và báo chí nhớ mặt sản phẩm ngay lần đầu thấy.`;
 
   // --- PILLAR 2: Master Tailor & Production Specialist (Cost realism, Material tier, Edition scarcity) ---
   let prodScore = 72;
-  const isLuxuryMaterial = /(da cừu|da bê|da lộn|cashmere|lụa|tơ tằm|saffiano|bạc 925|acetate|selvedge|wool 600)/i.test(matLower);
+  const isLuxuryMaterial =
+    /(da cừu|da bê|calfskin|full-grain|da lộn|nubuck|suede|patent|cá sấu|vibram|carbon|cashmere|lụa|tơ tằm|epsom|box calf|saffiano|bạc 925|titan|acetate|selvedge|wool 600|cotton.*500|cotton.*520)/i.test(
+      matLower,
+    );
   const [minBenchCost, maxBenchCost] = sil.benchmarkCost;
 
   if (cost <= 0) {
@@ -1068,14 +1172,14 @@ export function evaluateCustomFashionDesign(params: {
     prodScore += 10;
   }
 
-  if (qty > capacity.remainingUnits || capacity.isSlotsFull) {
+  if (capacity.isSlotsFull) {
     prodScore -= 22;
   } else if (qty >= 50 && qty <= Math.max(120, Math.round(sil.suggestedQty * 1.45))) {
     prodScore += 10;
   } else if (qty > sil.suggestedQty * 2.2) {
-    prodScore -= 10;
-    risks.push(`Sản lượng ${qty.toLocaleString('en-US')} sp cho một mẫu đơn lẻ khá lớn, làm giảm độ khan hiếm (scarcity) của đợt drop.`);
-    suggestions.push(`Nên giữ lô mở bán đầu tiên quanh ${sil.suggestedQty}–${Math.round(sil.suggestedQty * 1.3)} sp để dễ tạo hiệu ứng Sold Out.`);
+    prodScore -= 6;
+    risks.push(`Sản lượng ${qty.toLocaleString('en-US')} sp cho một mẫu đơn lẻ khá lớn, phù hợp phân phối Core rộng hơn là bản giới hạn.`);
+    suggestions.push(`Nếu định vị Bản Giới Hạn (Limited), nên giữ lô đầu quanh ${sil.suggestedQty}–${Math.round(sil.suggestedQty * 1.3)} sp để dễ tạo hiệu ứng Sold Out.`);
   } else if (qty < 25) {
     prodScore -= 4;
     suggestions.push('Lô dưới 25 sản phẩm có chi phí lên rập đơn vị cao; cân nhắc nâng lên 50–120 sp nếu không phải bản VIP.');
@@ -1084,10 +1188,10 @@ export function evaluateCustomFashionDesign(params: {
   prodScore = Math.max(30, Math.min(97, Math.round(prodScore)));
 
   const prodComment =
-    qty > capacity.remainingUnits
-      ? `Lệnh sản xuất ${qty.toLocaleString('en-US')} sp đang vượt trần giới hạn còn lại của dự án (${capacity.remainingUnits.toLocaleString('en-US')} sp). Xưởng không thể mở dây chuyền trước khi điều chỉnh lại quy mô lô.`
+    capacity.isSlotsFull
+      ? `Dự án đã đạt tối đa số mẫu (${capacity.usedSlots}/${capacity.maxSlots} mẫu). Hãy mở BST mới để triển khai thêm dây chuyền.`
       : prodScore >= 84
-        ? `Cơ cấu giá vốn $${cost}/sp cho lô ${qty.toLocaleString('en-US')} chiếc rất sát thực tế gia công cao cấp. Quy mô giới hạn hợp lý để kiểm soát QC và tạo độ khan hiếm cho BST.`
+        ? `Cơ cấu giá vốn $${cost}/sp cho lô ${qty.toLocaleString('en-US')} sản phẩm rất sát thực tế gia công cao cấp. Quy mô hợp lý để kiểm soát QC và biên lợi nhuận cho BST.`
         : `Định mức sản xuất hiện ở mức trung bình ($${cost}/sp · ${qty.toLocaleString('en-US')} sp). Cần rà soát lại độ khớp giữa chi phí vật tư "${material || 'chưa rõ'}" và quy mô lô trước khi ký xưởng.`;
 
   // --- PILLAR 3: Showbiz Market & Pricing Strategist (Price segment, Margin, Demand vs Fame) ---

@@ -6285,6 +6285,15 @@ export function normalizeShowbizPhoneState(raw: unknown): ShowbizPhoneState {
                       ...(typeof pi.soldOutAt === 'number' && Number.isFinite(pi.soldOutAt)
                         ? { soldOutAt: pi.soldOutAt }
                         : {}),
+                      ...(typeof pi.restockCount === 'number' &&
+                      Number.isFinite(pi.restockCount) &&
+                      pi.restockCount > 0
+                        ? { restockCount: Math.min(999, Math.round(pi.restockCount)) }
+                        : {}),
+                      ...(typeof pi.lastRestockedAt === 'number' &&
+                      Number.isFinite(pi.lastRestockedAt)
+                        ? { lastRestockedAt: pi.lastRestockedAt }
+                        : {}),
                     };
                   })
                   .filter((x): x is ShowbizVentureProductItem => Boolean(x))
@@ -6344,7 +6353,7 @@ export function normalizeShowbizPhoneState(raw: unknown): ShowbizPhoneState {
                 ? { maxProductSlots: Math.max(1, Math.min(30, Math.round(v.maxProductSlots))) }
                 : {}),
               ...(typeof v.maxTotalUnitsCap === 'number' && Number.isFinite(v.maxTotalUnitsCap) && v.maxTotalUnitsCap > 0
-                ? { maxTotalUnitsCap: Math.max(50, Math.min(500_000, Math.round(v.maxTotalUnitsCap))) }
+                ? { maxTotalUnitsCap: Math.max(50, Math.min(5_000_000, Math.round(v.maxTotalUnitsCap))) }
                 : {}),
               ...(typeof v.productionCostUsd === 'number' &&
               Number.isFinite(v.productionCostUsd)

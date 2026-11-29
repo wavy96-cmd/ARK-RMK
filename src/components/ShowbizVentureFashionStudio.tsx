@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -25,13 +25,15 @@ import type {
   ShowbizVentureProductItem,
 } from '../types/ark';
 import {
-  CUSTOM_FASHION_COLORS,
   CUSTOM_FASHION_SILHOUETTES,
-  CUSTOM_FASHION_VIBES,
+  CUSTOM_FOOTWEAR_SOLE_MATERIALS,
+  CUSTOM_FOOTWEAR_UPPER_MATERIALS,
   VENTURE_FASHION_DOMAIN_LABELS,
   evaluateCustomFashionDesign,
+  getCustomColorsForDomain,
   getCustomMaterialsForDomain,
   getCustomSilhouettesForDomain,
+  getCustomVibesForDomain,
   getQuickFilterGroupsForDomain,
   getQuickPresetsForDomain,
   getVentureCapacityInfo,
@@ -113,6 +115,14 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
       () => getCustomMaterialsForDomain(lockedDomain),
       [lockedDomain],
     );
+    const domainColors = useMemo(
+      () => getCustomColorsForDomain(lockedDomain),
+      [lockedDomain],
+    );
+    const domainVibes = useMemo(
+      () => getCustomVibesForDomain(lockedDomain),
+      [lockedDomain],
+    );
 
     const [activeTab, setActiveTab] = useState<VentureStudioTab>(
       cloneSeedItem ? 'custom' : initialTab,
@@ -151,8 +161,7 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
 
     // Tab 2: Custom design form + expert evaluation states
     const defaultSil = domainSilhouettes[0] || CUSTOM_FASHION_SILHOUETTES[0];
-    const [customStep, setCustomStep] = useState<'edit' | 'review'>('edit');
-    const [draft, setDraft] = useState<CustomFashionDesignDraft>(() => {
+    const buildInitialDraft = (): CustomFashionDesignDraft => {
       if (cloneSeedItem) {
         const matchedSil =
           domainSilhouettes.find(
@@ -161,55 +170,74 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
               s.productType === cloneSeedItem.productType,
           ) || defaultSil;
         const altColor =
-          CUSTOM_FASHION_COLORS.find(
+          domainColors.find(
             (c) => c.toLowerCase() !== (cloneSeedItem.colorPattern || '').toLowerCase(),
-          ) || 'Đỏ Burgundy / Đen Tuyền';
-        const nextQty = Math.min(
-          cloneSeedItem.editionTier === 'limited' ? 280 : 140,
-          Math.max(20, capacity.remainingUnits || 120),
-        );
+          ) ||
+          domainColors[0] ||
+          'Sail / Mocha';
+        const defaultCloneMat =
+          lockedDomain === 'shoes'
+            ? `${CUSTOM_FOOTWEAR_UPPER_MATERIALS[0]} + ${CUSTOM_FOOTWEAR_SOLE_MATERIALS[0]}`
+            : domainMaterials[0] || 'Cotton Heavyweight 500gsm';
         return {
-          name: `${cloneSeedItem.name.replace(/\s*\(Colorway.*\)$/i, '').slice(0, 62)} — Colorway Mới`,
+          name: `${cloneSeedItem.name.replace(/\s*[—-]\s*Colorway.*$/i, '').slice(0, 56)} — ${altColor}`,
           silhouetteId: matchedSil.id,
-          productType: cloneSeedItem.productType,
+          productType: matchedSil.productType,
           subStyle: cloneSeedItem.subStyle || matchedSil.subStyle,
-          material: cloneSeedItem.material || domainMaterials[0] || 'Da bê nguyên tấm Ý',
+          material: cloneSeedItem.material || defaultCloneMat,
           colorPattern: altColor,
-          styleVibe: cloneSeedItem.styleVibe || 'Street-Luxury / West Coast',
+          styleVibe: cloneSeedItem.styleVibe || domainVibes[0] || 'Street-Luxury / West Coast',
           keyDetails: cloneSeedItem.imageMeta?.keyDetails || 'Phối màu mới cùng phom gốc, nâng cấp chi tiết đặc trưng',
           unitCostUsd: cloneSeedItem.unitCostUsd,
           unitPriceUsd: cloneSeedItem.unitPriceUsd,
-          batchQty: nextQty,
+          batchQty: cloneSeedItem.editionTier === 'limited' ? 300 : 150,
           conceptNote: cloneSeedItem.conceptNote
-            ? `Phiên bản phối màu mới phát triển từ "${cloneSeedItem.name}". ${cloneSeedItem.conceptNote}`
-            : `Phiên bản phối màu mới phát triển từ "${cloneSeedItem.name}" để mở rộng dải Core / Limited cho BST.`,
+            ? `Phiên bản phối màu ${altColor} phát triển từ "${cloneSeedItem.name}". ${cloneSeedItem.conceptNote}`
+            : `Phiên bản phối màu ${altColor} phát triển từ "${cloneSeedItem.name}" để mở rộng dải Core / Limited cho BST.`,
           imageData: cloneSeedItem.imageData || '',
           thumbData: cloneSeedItem.thumbData || '',
         };
       }
       const midCost = Math.round((defaultSil.benchmarkCost[0] + defaultSil.benchmarkCost[1]) / 2);
       const midPrice = Math.round((defaultSil.benchmarkPrice[0] + defaultSil.benchmarkPrice[1]) / 2);
+      const defaultMaterial =
+        lockedDomain === 'shoes'
+          ? `${CUSTOM_FOOTWEAR_UPPER_MATERIALS[0]} + ${CUSTOM_FOOTWEAR_SOLE_MATERIALS[0]}`
+          : domainMaterials[0] || 'Cotton Heavyweight 500gsm';
       return {
         name: '',
         silhouetteId: defaultSil.id,
         productType: defaultSil.productType,
         subStyle: defaultSil.subStyle,
-        material: domainMaterials[0] || 'Da cừu Ý hạt mịn',
-        colorPattern: lockedDomain === 'shoes' ? 'Triple Black / Phản quang Bạc' : 'Đen Obsidian tối giản',
-        styleVibe: 'Street-Luxury / West Coast',
+        material: defaultMaterial,
+        colorPattern: domainColors[0] || (lockedDomain === 'shoes' ? 'Triple Black' : 'Đen Obsidian tối giản'),
+        styleVibe: domainVibes[0] || 'Street-Luxury / West Coast',
         keyDetails: '',
         unitCostUsd: midCost,
         unitPriceUsd: midPrice,
-        batchQty: Math.min(defaultSil.suggestedQty, Math.max(20, capacity.remainingUnits || 120)),
+        batchQty: defaultSil.suggestedQty,
         conceptNote: '',
         imageData: '',
         thumbData: '',
       };
-    });
+    };
+    const [customStep, setCustomStep] = useState<'edit' | 'review'>('edit');
+    const [draft, setDraft] = useState<CustomFashionDesignDraft>(buildInitialDraft);
     const [customBridgeToStory, setCustomBridgeToStory] = useState(true);
     const [customPublishToMxh, setCustomPublishToMxh] = useState(false);
     const [evaluation, setEvaluation] = useState<ExpertEvaluationResult | null>(null);
     const customImgInputRef = useRef<HTMLInputElement | null>(null);
+
+    // Keep silhouette, materials, colorway & vibe synchronized when switching project/domain
+    useEffect(() => {
+      setDraft((prev) => {
+        const silStillValid = domainSilhouettes.some((s) => s.id === prev.silhouetteId);
+        if (silStillValid) return prev;
+        return buildInitialDraft();
+      });
+      setQuickGroup('all');
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [venture.id, lockedDomain, cloneSeedItem?.id]);
 
     const filteredPresets = useMemo(
       () => getQuickPresetsForDomain(lockedDomain, quickGroup),
@@ -221,26 +249,18 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
       if (typeof override === 'number' && Number.isFinite(override) && override >= 1) {
         return Math.round(override);
       }
-      if (capacity.remainingUnits <= 0) return preset.defaultBatchQty;
-      return Math.min(preset.defaultBatchQty, capacity.remainingUnits);
+      return preset.defaultBatchQty;
     };
 
     const handleQuickAdd = (preset: QuickFashionPreset) => {
-      if (capacity.isHardCapped) {
+      if (capacity.isSlotsFull) {
         onShowBanner?.(
-          `Dự án "${venture.name}" đã chạm giới hạn (${capacity.usedSlots}/${capacity.maxSlots} mẫu · ${capacity.usedUnits.toLocaleString('en-US')}/${capacity.maxUnits.toLocaleString('en-US')} sp).`,
+          `Dự án "${venture.name}" đã đạt tối đa ${capacity.usedSlots}/${capacity.maxSlots} mẫu sản phẩm.`,
           'err',
         );
         return;
       }
       const qty = getPresetQty(preset);
-      if (qty > capacity.remainingUnits) {
-        onShowBanner?.(
-          `Số lượng ${qty.toLocaleString('en-US')} sp vượt giới hạn còn trống (${capacity.remainingUnits.toLocaleString('en-US')} sp) của dự án.`,
-          'err',
-        );
-        return;
-      }
       const prodCost = Number((preset.unitCostUsd * qty).toFixed(2));
       if (prodCost > accountBalanceUsd + 0.01) {
         onShowBanner?.(
@@ -295,14 +315,12 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
     };
 
     const handleSelectSilhouette = (silId: string) => {
-      const sil = CUSTOM_FASHION_SILHOUETTES.find((s) => s.id === silId);
+      const sil =
+        domainSilhouettes.find((s) => s.id === silId) ||
+        CUSTOM_FASHION_SILHOUETTES.find((s) => s.id === silId);
       if (!sil) return;
       const midCost = Math.round((sil.benchmarkCost[0] + sil.benchmarkCost[1]) / 2);
       const midPrice = Math.round((sil.benchmarkPrice[0] + sil.benchmarkPrice[1]) / 2);
-      const safeQty =
-        capacity.remainingUnits > 0
-          ? Math.min(sil.suggestedQty, capacity.remainingUnits)
-          : sil.suggestedQty;
       setDraft((prev) => ({
         ...prev,
         silhouetteId: sil.id,
@@ -310,13 +328,36 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
         subStyle: sil.subStyle,
         unitCostUsd: midCost,
         unitPriceUsd: midPrice,
-        batchQty: safeQty,
+        batchQty: sil.suggestedQty,
       }));
       setEvaluation(null);
     };
 
     const updateDraft = (patch: Partial<CustomFashionDesignDraft>) => {
       setDraft((prev) => ({ ...prev, ...patch }));
+      if (evaluation) setEvaluation(null);
+    };
+
+    const handlePickFootwearMaterial = (mat: string, kind: 'upper' | 'sole') => {
+      setDraft((prev) => {
+        const parts = prev.material
+          .split('+')
+          .map((p) => p.trim())
+          .filter(Boolean);
+        const existingUpper = parts.find((p) =>
+          CUSTOM_FOOTWEAR_UPPER_MATERIALS.some((u) => u.toLowerCase() === p.toLowerCase()),
+        );
+        const existingSole = parts.find((p) =>
+          CUSTOM_FOOTWEAR_SOLE_MATERIALS.some((s) => s.toLowerCase() === p.toLowerCase()),
+        );
+        let nextMat = mat;
+        if (kind === 'upper') {
+          nextMat = existingSole ? `${mat} + ${existingSole}` : mat;
+        } else {
+          nextMat = existingUpper ? `${existingUpper} + ${mat}` : mat;
+        }
+        return { ...prev, material: nextMat };
+      });
       if (evaluation) setEvaluation(null);
     };
 
@@ -343,10 +384,7 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
       draft.unitPriceUsd > 0
         ? Math.round(((draft.unitPriceUsd - draft.unitCostUsd) / draft.unitPriceUsd) * 100)
         : 0;
-    const customExceedsCap =
-      capacity.isSlotsFull ||
-      capacity.isUnitsFull ||
-      Math.round(draft.batchQty || 0) > capacity.remainingUnits;
+    const customExceedsCap = capacity.isSlotsFull;
     const customExceedsBalance = customTotalCost > accountBalanceUsd + 0.01;
 
     const handleRequestExpertReview = () => {
@@ -366,36 +404,46 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
       setCustomStep('review');
     };
 
-    const handleReleaseCustomDesign = () => {
-      if (!evaluation) {
-        handleRequestExpertReview();
+    const commitCurrentCustomDraft = (preEvaluated?: ExpertEvaluationResult | null) => {
+      const cleanName = draft.name.trim();
+      if (!cleanName) {
+        onShowBanner?.('Hãy nhập tên mẫu tự thiết kế trước khi thêm vào BST.', 'err');
         return;
       }
-      // Re-run fresh check against latest capacity/balance before releasing
-      const freshEval = evaluateCustomFashionDesign({
-        state,
-        phone,
-        venture,
-        accountBalanceUsd,
-        mcName,
-        draft,
-      });
+      const freshEval =
+        preEvaluated ||
+        evaluateCustomFashionDesign({
+          state,
+          phone,
+          venture,
+          accountBalanceUsd,
+          mcName,
+          draft,
+        });
       setEvaluation(freshEval);
       if (!freshEval.canRelease) {
         onShowBanner?.(
-          freshEval.hardBlockers[0] || 'Cần xử lý lỗi chặn trước khi đưa mẫu ra thị trường.',
+          freshEval.hardBlockers[0] || 'Cần kiểm tra lại thông số hoặc số dư tài khoản trước khi tạo mẫu.',
           'err',
         );
         return;
       }
 
       const sil =
+        domainSilhouettes.find((s) => s.id === draft.silhouetteId) ||
         CUSTOM_FASHION_SILHOUETTES.find((s) => s.id === draft.silhouetteId) ||
-        CUSTOM_FASHION_SILHOUETTES[0];
+        defaultSil;
+      const resolvedProductType: ShowbizFashionProductType =
+        lockedDomain === 'shoes'
+          ? 'shoes'
+          : lockedDomain === 'accessories'
+            ? 'accessories'
+            : (draft.productType as ShowbizFashionProductType);
+
       const newItem: ShowbizVentureProductItem = {
         id: `vitem_custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        name: draft.name.trim().slice(0, 90),
-        productType: draft.productType as ShowbizFashionProductType,
+        name: cleanName.slice(0, 90),
+        productType: resolvedProductType,
         subStyle: draft.subStyle.trim() || sil.subStyle,
         editionTier,
         unitPriceUsd: Math.max(1, Number(draft.unitPriceUsd) || 100),
@@ -414,7 +462,7 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
         ...(draft.imageData ? { imageData: draft.imageData } : {}),
         ...(draft.thumbData ? { thumbData: draft.thumbData } : {}),
         imageMeta: {
-          objectType: `${SHOWBIZ_FASHION_LINE_LABELS[draft.productType]} (${draft.subStyle.trim() || sil.label})`,
+          objectType: `${SHOWBIZ_FASHION_LINE_LABELS[resolvedProductType]} (${draft.subStyle.trim() || sil.label})`,
           ...(draft.colorPattern.trim() ? { colors: draft.colorPattern.trim() } : {}),
           styleOrMaterial: [draft.material.trim(), draft.styleVibe.trim()]
             .filter(Boolean)
@@ -441,6 +489,18 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
         setEvaluation(null);
         setCustomStep('edit');
       }
+    };
+
+    const handleDirectCreateAndAdd = () => {
+      commitCurrentCustomDraft(null);
+    };
+
+    const handleReleaseCustomDesign = () => {
+      if (!evaluation) {
+        handleRequestExpertReview();
+        return;
+      }
+      commitCurrentCustomDraft(null);
     };
 
     return (
@@ -673,9 +733,8 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
                 const marginPct = Math.round(
                   ((preset.unitPriceUsd - preset.unitCostUsd) / preset.unitPriceUsd) * 100,
                 );
-                const overUnitCap = qty > capacity.remainingUnits;
                 const overBalance = prodCost > accountBalanceUsd + 0.01;
-                const blocked = capacity.isHardCapped || overUnitCap || overBalance;
+                const blocked = capacity.isSlotsFull || overBalance;
                 const effectiveTier: ShowbizFashionEditionTier =
                   quickTierMode === 'preset' ? preset.defaultEditionTier || 'gr' : quickTierMode;
 
@@ -728,9 +787,9 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
                         <input
                           type="number"
                           min={1}
-                          max={Math.max(1, capacity.remainingUnits || preset.defaultBatchQty)}
+                          max={50000}
                           value={qty}
-                          disabled={capacity.isHardCapped}
+                          disabled={capacity.isSlotsFull}
                           onChange={(e) => {
                             const val = Math.max(1, Math.round(Number(e.target.value) || 1));
                             setQuickQtyById((prev) => ({ ...prev, [preset.id]: val }));
@@ -749,13 +808,11 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
                             : 'bg-sky-500/24 text-sky-100 ring-1 ring-sky-400/40 hover:bg-sky-500/35'
                         }`}
                       >
-                        {capacity.isHardCapped ? (
+                        {capacity.isSlotsFull ? (
                           <>
                             <Lock className="h-3 w-3 shrink-0" />
                             <span>Chạm giới hạn</span>
                           </>
-                        ) : overUnitCap ? (
-                          <span>Vượt trần ({capacity.remainingUnits})</span>
                         ) : overBalance ? (
                           <span>Thiếu vốn ({formatUsd(prodCost, { compact: true })})</span>
                         ) : (
@@ -805,12 +862,32 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
 
             {customStep === 'edit' ? (
               <div className="space-y-2.5">
+                {/* Domain-Adaptive Custom Form Header */}
+                <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[10px] ring-1 ring-inset ring-amber-400/25">
+                  <span className="font-semibold text-amber-100">
+                    Form chuyên biệt theo loại dự án:{' '}
+                    <strong className="text-white">
+                      {VENTURE_FASHION_DOMAIN_LABELS[lockedDomain]}
+                    </strong>
+                  </span>
+                  <span className="text-slate-300">
+                    {lockedDomain === 'shoes'
+                      ? '7 phom giày · Vật liệu thân & đế · Phối màu Sneaker'
+                      : lockedDomain === 'apparel'
+                        ? 'Phom trang phục · Vải cao cấp · Bảng màu Apparel'
+                        : lockedDomain === 'accessories'
+                          ? 'Dòng phụ kiện · Kim loại/Da/Acetate · Bảng màu'
+                          : 'Đa danh mục tự do'}
+                  </span>
+                </div>
+
                 {cloneSeedItem && (
                   <div className="rounded-lg bg-amber-500/12 px-2.5 py-1.5 text-[10px] text-amber-100 ring-1 ring-inset ring-amber-400/35">
                     Đang nhân bản phối màu mới từ{' '}
-                    <strong className="text-white">"{cloneSeedItem.name}"</strong> — hãy chọn bảng màu, phân hạng Core / Limited và bấm thẩm định để thêm vào BST.
+                    <strong className="text-white">"{cloneSeedItem.name}"</strong> — chọn phối màu, phân hạng Core / Limited và bấm <strong>Tạo & Thêm vào BST</strong>.
                   </div>
                 )}
+
                 {/* Row 1: Image + Name */}
                 <div className="flex items-center gap-2">
                   <button
@@ -830,29 +907,62 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
                     )}
                   </button>
                   <div className="min-w-0 flex-1">
-                    <label className="mb-0.5 block text-[9.5px] font-semibold text-slate-400">
-                      Tên mẫu tự thiết kế *
-                    </label>
+                    <div className="mb-0.5 flex items-center justify-between gap-2">
+                      <label className="block text-[9.5px] font-semibold text-slate-400">
+                        {lockedDomain === 'shoes'
+                          ? 'Tên mẫu giày tự thiết kế *'
+                          : lockedDomain === 'accessories'
+                            ? 'Tên mẫu phụ kiện tự thiết kế *'
+                            : 'Tên mẫu tự thiết kế *'}
+                      </label>
+                      {draft.colorPattern.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const base =
+                              draft.name.trim() ||
+                              `${mcName} ${draft.subStyle.trim() || defaultSil.subStyle} 01`;
+                            const stripped = base.replace(/\s*—\s*[^—]+$/, '').trim();
+                            updateDraft({ name: `${stripped} — ${draft.colorPattern.trim()}` });
+                          }}
+                          className="text-[9px] font-semibold text-sky-300 hover:text-sky-200"
+                        >
+                          + Ghép màu vào tên
+                        </button>
+                      )}
+                    </div>
                     <input
                       type="text"
                       value={draft.name}
                       onChange={(e) => updateDraft({ name: e.target.value })}
-                      placeholder={`VD: ${mcName} Midnight Cashmere Trench 01`}
+                      placeholder={
+                        lockedDomain === 'shoes'
+                          ? `VD: ${mcName} Court Low 01 — Sail / Mocha`
+                          : lockedDomain === 'accessories'
+                            ? `VD: ${mcName} Obsidian Acetate Shades 01`
+                            : `VD: ${mcName} Midnight Cashmere Trench 01`
+                      }
                       className="min-h-[34px] w-full rounded-lg bg-[#131d31] px-2.5 text-[11.5px] font-semibold text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.09] focus:outline-none focus:ring-amber-400/50"
                     />
                   </div>
                 </div>
 
-                {/* Row 2: Category / Silhouette + Specific Substyle */}
+                {/* Row 2: Domain-Specialized Silhouette + Specific Substyle */}
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                   <label className="block">
                     <span className="mb-0.5 block text-[9.5px] font-semibold text-slate-400">
-                      Danh mục / Phom dáng
+                      {lockedDomain === 'shoes'
+                        ? 'Kiểu phom giày (Silhouette)'
+                        : lockedDomain === 'apparel'
+                          ? 'Kiểu dáng trang phục (Silhouette)'
+                          : lockedDomain === 'accessories'
+                            ? 'Loại phụ kiện (Category)'
+                            : 'Danh mục / Phom dáng'}
                     </span>
                     <select
                       value={draft.silhouetteId}
                       onChange={(e) => handleSelectSilhouette(e.target.value)}
-                      className="min-h-[34px] w-full rounded-lg bg-[#131d31] px-2 text-[11px] font-semibold text-slate-100 ring-1 ring-inset ring-white/[0.09] focus:outline-none"
+                      className="min-h-[34px] w-full rounded-lg bg-[#131d31] px-2 text-[11px] font-semibold text-slate-100 ring-1 ring-inset ring-white/[0.09] focus:outline-none focus:ring-amber-400/50"
                     >
                       {domainSilhouettes.map((s) => (
                         <option key={s.id} value={s.id}>
@@ -863,7 +973,11 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
                   </label>
                   <label className="block">
                     <span className="mb-0.5 block text-[9.5px] font-semibold text-slate-400">
-                      Kiểu dáng / Phom cụ thể
+                      {lockedDomain === 'shoes'
+                        ? 'Tên phom giày cụ thể'
+                        : lockedDomain === 'accessories'
+                          ? 'Kiểu phụ kiện cụ thể'
+                          : 'Kiểu dáng / Phom cụ thể'}
                     </span>
                     <input
                       type="text"
@@ -871,19 +985,25 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
                       onChange={(e) => updateDraft({ subStyle: e.target.value })}
                       placeholder={
                         lockedDomain === 'shoes'
-                          ? 'VD: Sneaker Low-Top, Chunky Runner, Chelsea Boots...'
-                          : 'VD: Cropped Boxy Blazer, Oversized Trench...'
+                          ? 'VD: Low-Top Court Sneaker, Chunky Dad Runner, Penny Loafer...'
+                          : lockedDomain === 'accessories'
+                            ? 'VD: Structured Crossbody, Acetate Shades, Cuban Chain...'
+                            : 'VD: Cropped Boxy Blazer, Oversized Hoodie 500gsm...'
                       }
                       className="min-h-[34px] w-full rounded-lg bg-[#131d31] px-2.5 text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.09] focus:outline-none"
                     />
                   </label>
                 </div>
 
-                {/* Row 3: Material with quick-select presets */}
-                <div className="space-y-1">
+                {/* Row 3: Domain-Specialized Materials (Footwear Upper & Sole vs Apparel vs Accessories) */}
+                <div className="space-y-1.5">
                   <label className="block">
                     <span className="mb-0.5 block text-[9.5px] font-semibold text-slate-400">
-                      {lockedDomain === 'shoes' ? 'Chất liệu thân giày & đế' : 'Chất liệu vải / Bề mặt'}
+                      {lockedDomain === 'shoes'
+                        ? 'Chất liệu thân giày & Đế (Upper & Sole Materials)'
+                        : lockedDomain === 'accessories'
+                          ? 'Chất liệu chế tác phụ kiện (Kim loại / Da / Acetate)'
+                          : 'Chất liệu vải / Da trang phục'}
                     </span>
                     <input
                       type="text"
@@ -891,47 +1011,114 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
                       onChange={(e) => updateDraft({ material: e.target.value })}
                       placeholder={
                         lockedDomain === 'shoes'
-                          ? 'VD: Da bê Ý, Da lộn cao cấp, Đế carbon Vibram...'
-                          : 'VD: Da cừu Ý hạt mịn, Lụa Satin 22 Momme, Len Cashmere...'
+                          ? 'VD: Da bê Ý Full-Grain (Italian Calfskin) + Đế cao su lưu hóa / Đế Vibram dày'
+                          : lockedDomain === 'accessories'
+                            ? 'VD: Bạc 925, Titan nguyên khối, Da Epsom, Kính Acetate Nhật...'
+                            : 'VD: Cotton Heavyweight 500gsm, Denim Nhật 14oz, Da cừu Ý, Len Cashmere...'
                       }
                       className="min-h-[32px] w-full rounded-lg bg-[#131d31] px-2.5 text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none"
                     />
                   </label>
-                  <div className="flex flex-wrap gap-1">
-                    {domainMaterials.slice(0, 6).map((mat) => (
-                      <button
-                        key={mat}
-                        type="button"
-                        onClick={() => updateDraft({ material: mat })}
-                        className={`rounded-md px-1.5 py-0.5 text-[9.5px] transition ${
-                          draft.material === mat
-                            ? 'bg-sky-500/25 text-sky-100 ring-1 ring-sky-400/40'
-                            : 'bg-white/[0.04] text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {mat}
-                      </button>
-                    ))}
-                  </div>
+                  {lockedDomain === 'shoes' ? (
+                    <div className="space-y-1.5 rounded-lg bg-[#0d1628] p-2 ring-1 ring-white/[0.06]">
+                      <div>
+                        <div className="mb-1 text-[9px] font-bold uppercase tracking-wide text-sky-300">
+                          Thân giày (Upper) — chạm để chọn
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {CUSTOM_FOOTWEAR_UPPER_MATERIALS.map((mat) => {
+                            const active = draft.material
+                              .toLowerCase()
+                              .includes(mat.toLowerCase());
+                            return (
+                              <button
+                                key={mat}
+                                type="button"
+                                onClick={() => handlePickFootwearMaterial(mat, 'upper')}
+                                className={`rounded-md px-2 py-1 text-[9.5px] font-medium transition ${
+                                  active
+                                    ? 'bg-sky-500/25 text-sky-100 ring-1 ring-sky-400/50'
+                                    : 'bg-white/[0.04] text-slate-300 hover:bg-white/[0.08] hover:text-white'
+                                }`}
+                              >
+                                {mat}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="mb-1 text-[9px] font-bold uppercase tracking-wide text-amber-300">
+                          Đế & Đệm giày (Sole & Cushion) — chạm để phối cùng thân giày
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {CUSTOM_FOOTWEAR_SOLE_MATERIALS.map((mat) => {
+                            const active = draft.material
+                              .toLowerCase()
+                              .includes(mat.toLowerCase());
+                            return (
+                              <button
+                                key={mat}
+                                type="button"
+                                onClick={() => handlePickFootwearMaterial(mat, 'sole')}
+                                className={`rounded-md px-2 py-1 text-[9.5px] font-medium transition ${
+                                  active
+                                    ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-400/50'
+                                    : 'bg-white/[0.04] text-slate-300 hover:bg-white/[0.08] hover:text-white'
+                                }`}
+                              >
+                                {mat}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-1">
+                      {domainMaterials.map((mat) => (
+                        <button
+                          key={mat}
+                          type="button"
+                          onClick={() => updateDraft({ material: mat })}
+                          className={`rounded-md px-1.5 py-0.5 text-[9.5px] transition ${
+                            draft.material === mat
+                              ? 'bg-sky-500/25 text-sky-100 ring-1 ring-sky-400/40'
+                              : 'bg-white/[0.04] text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          {mat}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
-                {/* Row 4: Colorway / Pattern + Style Vibe */}
+                {/* Row 4: Colorway + Style Vibe */}
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <div className="space-y-1">
                     <label className="block">
                       <span className="mb-0.5 block text-[9.5px] font-semibold text-slate-400">
-                        Bảng màu / Họa tiết
+                        {lockedDomain === 'shoes'
+                          ? 'Phối màu (Colorway) — Chọn nhanh hoặc tự gõ'
+                          : 'Bảng màu / Họa tiết'}
                       </span>
                       <input
                         type="text"
                         value={draft.colorPattern}
                         onChange={(e) => updateDraft({ colorPattern: e.target.value })}
-                        placeholder="VD: Đen Obsidian phối chỉ bạc..."
+                        placeholder={
+                          lockedDomain === 'shoes'
+                            ? 'VD: Triple Black, Sail / Mocha, Bred / Infrared...'
+                            : lockedDomain === 'accessories'
+                              ? 'VD: Đen Matte / Khóa vàng Champagne, Bạc Gương...'
+                              : 'VD: Đen Obsidian phối chỉ bạc, Trắng Kem...'
+                        }
                         className="min-h-[32px] w-full rounded-lg bg-[#131d31] px-2.5 text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none"
                       />
                     </label>
                     <div className="flex flex-wrap gap-1">
-                      {CUSTOM_FASHION_COLORS.slice(0, 4).map((col) => (
+                      {domainColors.map((col) => (
                         <button
                           key={col}
                           type="button"
@@ -957,12 +1144,16 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
                         type="text"
                         value={draft.styleVibe}
                         onChange={(e) => updateDraft({ styleVibe: e.target.value })}
-                        placeholder="VD: Street-Luxury, Quiet Luxury, Couture..."
+                        placeholder={
+                          lockedDomain === 'shoes'
+                            ? 'VD: Street-Luxury / Sneakerhead, Retro Court...'
+                            : 'VD: Street-Luxury, Quiet Luxury, Couture...'
+                        }
                         className="min-h-[32px] w-full rounded-lg bg-[#131d31] px-2.5 text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none"
                       />
                     </label>
                     <div className="flex flex-wrap gap-1">
-                      {CUSTOM_FASHION_VIBES.slice(0, 4).map((vibe) => (
+                      {domainVibes.slice(0, 5).map((vibe) => (
                         <button
                           key={vibe}
                           type="button"
@@ -980,7 +1171,7 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
                   </div>
                 </div>
 
-                {/* Row 5: Pricing & Edition Cap */}
+                {/* Row 5: Pricing & Batch Quantity */}
                 <div className="grid grid-cols-3 gap-1.5">
                   <label className="flex flex-col rounded-lg bg-[#131d31] px-2 py-1.5 ring-1 ring-white/[0.09]">
                     <span className="text-[9px] text-slate-400">Giá vốn SX ($)</span>
@@ -1006,13 +1197,9 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
                       className="mt-0.5 w-full bg-transparent text-[11.5px] font-bold text-emerald-300 tabular-nums focus:outline-none"
                     />
                   </label>
-                  <label
-                    className={`flex flex-col rounded-lg bg-[#131d31] px-2 py-1.5 ring-1 ${
-                      customExceedsCap ? 'ring-rose-400/60' : 'ring-white/[0.09]'
-                    }`}
-                  >
+                  <label className="flex flex-col rounded-lg bg-[#131d31] px-2 py-1.5 ring-1 ring-white/[0.09]">
                     <span className="text-[9px] text-slate-400">
-                      SL giới hạn (≤{capacity.remainingUnits})
+                      SL đợt đầu ({lockedDomain === 'shoes' ? 'đôi' : 'sp'})
                     </span>
                     <input
                       type="number"
@@ -1023,17 +1210,24 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
                           batchQty: Math.max(1, Math.round(Number(e.target.value) || 0)),
                         })
                       }
-                      className={`mt-0.5 w-full bg-transparent text-[11.5px] font-bold tabular-nums focus:outline-none ${
-                        customExceedsCap ? 'text-rose-300' : 'text-sky-200'
-                      }`}
+                      className="mt-0.5 w-full bg-transparent text-[11.5px] font-bold text-sky-200 tabular-nums focus:outline-none"
                     />
                   </label>
                 </div>
 
-                {/* Edition Tier Picker: GR / Limited / Collab */}
+                {/* Edition Tier Picker: Core (GR) / Limited / Collab */}
                 <div className="space-y-1">
-                  <div className="text-[10px] font-semibold text-slate-300">
-                    Phân hạng phiên bản mẫu sản phẩm
+                  <div className="flex items-center justify-between gap-2 text-[10px]">
+                    <span className="font-semibold text-slate-300">
+                      Phân hạng phiên bản mẫu sản phẩm
+                    </span>
+                    <span className="text-[9.5px] text-slate-400">
+                      {editionTier === 'gr'
+                        ? 'Tự động phân phối toàn chuỗi Flagship'
+                        : editionTier === 'limited'
+                          ? 'Bản hiếm sưu tầm · Dễ Sold Out'
+                          : 'Bản hợp tác đặc biệt · Đẩy Hype mạnh'}
+                    </span>
                   </div>
                   <div className="grid grid-cols-3 gap-1.5">
                     {(['gr', 'limited', 'collab'] as ShowbizFashionEditionTier[]).map(
@@ -1068,8 +1262,7 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
                     Tổng vốn SX: <strong>{formatUsd(customTotalCost)}</strong>
                   </span>
                   <span className={customExceedsCap ? 'text-rose-300 font-semibold' : 'text-sky-200'}>
-                    Sau thêm: {(capacity.usedUnits + Math.round(draft.batchQty || 0)).toLocaleString('en-US')}/
-                    {capacity.maxUnits.toLocaleString('en-US')} sp
+                    Mẫu trong BST: {capacity.usedSlots + 1}/{capacity.maxSlots}
                   </span>
                 </div>
 
@@ -1079,7 +1272,13 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
                     type="text"
                     value={draft.keyDetails}
                     onChange={(e) => updateDraft({ keyDetails: e.target.value })}
-                    placeholder="Chi tiết nổi bật (VD: Khóa bạc rãnh đôi, thêu nổi chữ ký ở gấu áo, đánh số series...)"
+                    placeholder={
+                      lockedDomain === 'shoes'
+                        ? 'Chi tiết giày (VD: Lưỡi gà dập nổi chữ ký, dây sáp, tag gót kim loại, hộp nam châm đánh số...)'
+                        : lockedDomain === 'accessories'
+                          ? 'Chi tiết chế tác (VD: Khắc laser logo, bản lề 5 khớp, khóa nam châm, hộp nhung...)'
+                          : 'Chi tiết nổi bật (VD: Khóa bạc rãnh đôi, thêu nổi chữ ký ở gấu áo, đánh số series...)'
+                    }
                     className="min-h-[32px] w-full rounded-lg bg-[#131d31] px-2.5 text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none"
                   />
                   <textarea
@@ -1115,8 +1314,8 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
                   )}
                 </div>
 
-                {/* Primary CTA: Send to Expert Panel */}
-                <div className="flex items-center justify-end gap-2 border-t border-white/[0.07] pt-2">
+                {/* Primary CTA: Direct 1-click Tạo & Thêm vào BST + Optional Expert Panel */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-2">
                   <button
                     type="button"
                     onClick={onClose}
@@ -1124,14 +1323,33 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
                   >
                     Đóng
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleRequestExpertReview}
-                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-amber-500/26 px-3.5 text-[11.5px] font-bold text-amber-100 ring-1 ring-amber-400/50 hover:bg-amber-500/36"
-                  >
-                    <ClipboardCheck className="h-3.5 w-3.5 shrink-0" />
-                    <span>Gửi Chuyên gia đánh giá</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleRequestExpertReview}
+                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-amber-500/20 px-3 text-[11px] font-bold text-amber-100 ring-1 ring-amber-400/45 hover:bg-amber-500/30"
+                    >
+                      <ClipboardCheck className="h-3.5 w-3.5 shrink-0" />
+                      <span>Chuyên gia thẩm định</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={customExceedsCap || customExceedsBalance}
+                      onClick={handleDirectCreateAndAdd}
+                      className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3.5 text-[11.5px] font-bold transition ${
+                        customExceedsCap || customExceedsBalance
+                          ? 'cursor-not-allowed bg-slate-800/80 text-slate-400 ring-1 ring-white/[0.08]'
+                          : 'bg-emerald-500/28 text-emerald-50 ring-1 ring-emerald-400/55 hover:bg-emerald-500/38'
+                      }`}
+                    >
+                      <Rocket className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        {customExceedsBalance
+                          ? `Thiếu vốn (${formatUsd(customTotalCost, { compact: true })})`
+                          : `Tạo & Thêm vào BST (${formatUsd(customTotalCost, { compact: true })})`}
+                      </span>
+                    </button>
+                  </div>
                 </div>
               </div>
             ) : (
@@ -1292,7 +1510,7 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
                         <>
                           <Rocket className="h-3.5 w-3.5 shrink-0" />
                           <span>
-                            Đưa ra thị trường ({formatUsd(customTotalCost, { compact: true })})
+                            Tạo & Thêm vào BST ({formatUsd(customTotalCost, { compact: true })})
                           </span>
                         </>
                       ) : (
@@ -1307,7 +1525,7 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
                     <div className="flex items-center gap-1 text-[10px] text-emerald-300/90">
                       <CheckCircle2 className="h-3 w-3 shrink-0" />
                       <span>
-                        Hồ sơ đã đạt chuẩn thẩm định — bấm “Đưa ra thị trường” để niêm yết ngay vào bảng sản phẩm.
+                        Hồ sơ đã đạt chuẩn thẩm định — bấm “Tạo & Thêm vào BST” để niêm yết ngay vào dự án và thanh Sản phẩm của tôi.
                       </span>
                     </div>
                   )}

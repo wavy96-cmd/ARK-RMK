@@ -4,6 +4,7 @@ import {
   Building2,
   Check,
   MapPin,
+  Package,
   RefreshCw,
   Sparkles,
   Store,
@@ -25,6 +26,7 @@ import {
   SHOWBIZ_FLAGSHIP_TIERS,
   buildFlagshipVipEventPayload,
   estimateFlagshipDailyRevenue,
+  getFlagshipAutoDistributedCoreItems,
   getFlagshipLocationSpec,
   getFlagshipUpgradeCostUsd,
   openShowbizFlagshipStore,
@@ -87,6 +89,11 @@ export const ShowbizFlagshipStoresPanel: React.FC<ShowbizFlagshipStoresPanelProp
         payAccount === 'company'
           ? `Quỹ ${economy.companyName || 'Công ty'}`
           : 'Tài khoản Cá nhân';
+
+      const coreGrDist = useMemo(
+        () => getFlagshipAutoDistributedCoreItems(economy),
+        [economy],
+      );
 
       const summary = useMemo(() => {
         let totalDailyRevUsd = 0;
@@ -257,6 +264,86 @@ export const ShowbizFlagshipStoresPanel: React.FC<ShowbizFlagshipStoresPanelProp
             </div>
           </section>
 
+          {/* 1B. AUTO-DISTRIBUTED CORE / GR INVENTORY ACROSS ALL FLAGSHIP STORES */}
+          {(ownedStores.length > 0 || coreGrDist.items.length > 0) && (
+            <section className="space-y-2 rounded-2xl bg-[#0b1526] p-3 ring-1 ring-inset ring-emerald-400/22">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-200">
+                    <Package className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                    <span>Phân phối tự động Bản Thương Mại (Core / GR) toàn chuỗi</span>
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-slate-400">
+                    {ownedStores.length > 0
+                      ? `Tự động lên kệ đồng bộ tại ${ownedStores.length} cửa hàng (${ownedStores.map((s) => s.cityLabel).join(', ')})`
+                      : 'Mở cửa hàng Flagship đầu tiên để tự động lên kệ toàn bộ mẫu Core / GR'}
+                  </div>
+                </div>
+                <span className="shrink-0 rounded-lg bg-emerald-500/18 px-2 py-1 text-[10px] font-bold text-emerald-200 ring-1 ring-inset ring-emerald-400/35 tabular-nums">
+                  {coreGrDist.coreGrBonusPct > 0
+                    ? `+${coreGrDist.coreGrBonusPct}% bán lẻ/ngày`
+                    : 'Chưa có hàng Core GR'}
+                </span>
+              </div>
+
+              {coreGrDist.items.length > 0 ? (
+                <>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-300 tabular-nums">
+                    <span>
+                      Đang lên kệ:{' '}
+                      <strong className="text-white">{coreGrDist.inStockCount} mẫu Core GR</strong>
+                    </span>
+                    <span>·</span>
+                    <span>
+                      Tổng tồn kho chuỗi:{' '}
+                      <strong className="text-sky-200">
+                        {coreGrDist.totalAvailableUnits.toLocaleString('en-US')} sp
+                      </strong>
+                    </span>
+                    {coreGrDist.restockedCount > 0 && (
+                      <>
+                        <span>·</span>
+                        <span className="text-emerald-300">
+                          {coreGrDist.restockedCount} mẫu đã Restock hàng loạt
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {coreGrDist.items.slice(0, 8).map((cItem) => (
+                      <div
+                        key={`${cItem.ventureId}_${cItem.itemId}`}
+                        className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-[#111e35] px-2 py-1 text-[10px] ring-1 ring-inset ring-white/[0.08]"
+                      >
+                        <span className="max-w-[140px] truncate font-semibold text-slate-100">
+                          {cItem.name}
+                        </span>
+                        <span
+                          className={`shrink-0 font-bold tabular-nums ${
+                            cItem.availableQty > 0 ? 'text-emerald-300' : 'text-rose-300'
+                          }`}
+                        >
+                          {cItem.availableQty > 0
+                            ? `${cItem.availableQty.toLocaleString('en-US')} sp`
+                            : 'Hết hàng'}
+                        </span>
+                        {cItem.restockCount > 0 && (
+                          <span className="shrink-0 rounded bg-sky-500/20 px-1 py-0.5 text-[8.5px] font-bold text-sky-200">
+                            Đợt {cItem.restockCount + 1}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <div className="text-[10px] text-slate-400">
+                  Mọi mẫu Bản Core (GR) bạn tạo hoặc Restock hàng loạt trong mục Dự án sẽ tự động phủ kệ toàn bộ chuỗi Flagship để cộng hưởng doanh thu ngày.
+                </div>
+              )}
+            </section>
+          )}
+
           {/* 2. OWNED FLAGSHIP STORES (OPERATIONS, UPGRADES & GRAND OPENING VIP) */}
           {ownedStores.length > 0 && (
             <div className="space-y-2.5">
@@ -317,6 +404,15 @@ export const ShowbizFlagshipStoresPanel: React.FC<ShowbizFlagshipStoresPanelProp
                           Đã thu {formatUsd(store.totalRevenueUsd, { compact: true })}
                         </span>
                       </div>
+                      {est.coreGrSkuCount > 0 && (
+                        <div className="mt-1 flex items-center gap-1.5 text-[10px] text-emerald-300 tabular-nums">
+                          <Package className="h-3 w-3 shrink-0" />
+                          <span className="truncate">
+                            Đang lên kệ đồng bộ {est.coreGrSkuCount} mẫu Core GR (
+                            {est.coreGrAvailableUnits.toLocaleString('en-US')} sp · +{est.coreGrBonusPct}%/ngày)
+                          </span>
+                        </div>
+                      )}
                       <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-400">
                         <Users className="h-3 w-3 shrink-0 text-sky-300" />
                         <span className="truncate">

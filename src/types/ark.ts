@@ -611,6 +611,9 @@ export interface ShowbizVentureProductItem {
   /** Nhà mốt / Thương hiệu được gán khi đưa sản phẩm ra thị trường */
   fashionHouseId?: string;
   fashionHouseName?: string;
+  /** Số lần đã nhập thêm kho (Restock / Re-release) */
+  restockCount?: number;
+  lastRestockedAt?: number;
 }
 
 export interface ShowbizBusinessVenture {
