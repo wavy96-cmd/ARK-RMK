@@ -4,8 +4,12 @@ import {
   Award,
   Camera,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
+  ChevronUp,
   ClipboardCheck,
+  ClipboardPaste,
+  Layers,
   Lightbulb,
   Lock,
   Palette,
@@ -56,6 +60,14 @@ import {
   REAL_FASHION_HOUSES,
   makeMcOwnHouseId,
 } from '../utils/showbizWardrobeShop';
+import {
+  parsedItemToVentureProductItem,
+  type ParsedBstFromAi,
+} from '../utils/showbizFashionParser';
+import {
+  FashionOutfitLookbookPanel,
+  FashionSmartPastePanel,
+} from './ShowbizFashionSmartTools';
 
 export type VentureStudioTab = 'quick' | 'custom';
 
@@ -78,6 +90,7 @@ interface ShowbizVentureFashionStudioProps {
     bridgeToStory: boolean;
     publishToMxh: boolean;
   }) => boolean;
+  onBatchCommitItems?: (items: ShowbizVentureProductItem[], label?: string) => boolean;
   onUpdateItem?: (itemId: string, patch: ShowbizVentureProductEditPatch) => boolean;
   onDeleteItem?: (itemId: string) => boolean;
   onShowBanner?: (text: string, type?: 'info' | 'err') => void;
@@ -107,6 +120,7 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
     onChangeCoverImage,
     onClose,
     onCommitItem,
+    onBatchCommitItems,
     onUpdateItem,
     onDeleteItem,
     onShowBanner,
@@ -139,6 +153,20 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
       editSeedItem || cloneSeedItem ? 'custom' : initialTab,
     );
     const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+    const [smartPasteOpen, setSmartPasteOpen] = useState(false);
+    const [outfitSetOpen, setOutfitSetOpen] = useState(false);
+    const [openSections, setOpenSections] = useState<{
+      identity: boolean;
+      materials: boolean;
+      pricing: boolean;
+    }>({
+      identity: true,
+      materials: false,
+      pricing: true,
+    });
+    const toggleSection = (key: 'identity' | 'materials' | 'pricing') => {
+      setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+    };
     const ownHouseId = useMemo(
       () => makeMcOwnHouseId(companyName || `${mcName} Atelier`),
       [companyName, mcName],
@@ -626,6 +654,93 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
       commitCurrentCustomDraft(null);
     };
 
+    const handleApplySmartPaste = (
+      parsed: ParsedBstFromAi,
+      strategy: 'append' | 'replace' | 'fill_single',
+    ) => {
+      if (parsed.items.length === 0) {
+        onShowBanner?.('Không tìm thấy thông số sản phẩm hợp lệ trong đoạn dán.', 'err');
+        return;
+      }
+
+      if (strategy === 'append' && !isEditMode && onBatchCommitItems && parsed.items.length > 1) {
+        const mappedItems = parsed.items.map((pi) => {
+          const forcedType: ShowbizFashionProductType =
+            lockedDomain === 'shoes'
+              ? 'shoes'
+              : lockedDomain === 'accessories'
+                ? 'accessories'
+                : pi.productType;
+          return parsedItemToVentureProductItem(
+            { ...pi, productType: forcedType },
+            {
+              storyDateLabel,
+              fashionHouseId: selectedHouseId,
+              fashionHouseName: selectedHouseName,
+              origin: 'custom_design',
+            },
+          );
+        });
+        const ok = onBatchCommitItems(mappedItems, 'Smart Paste AI');
+        if (ok) {
+          setSmartPasteOpen(false);
+        }
+        return;
+      }
+
+      const first = parsed.items[0];
+      const matchedSil =
+        domainSilhouettes.find((s) => s.id === first.silhouetteId) ||
+        domainSilhouettes.find((s) => s.productType === first.productType) ||
+        defaultSil;
+
+      setDraft((prev) => ({
+        ...prev,
+        name: first.name || prev.name,
+        silhouetteId: matchedSil.id,
+        productType:
+          lockedDomain === 'shoes'
+            ? 'shoes'
+            : lockedDomain === 'accessories'
+              ? 'accessories'
+              : matchedSil.productType,
+        subStyle: first.subStyle || matchedSil.subStyle,
+        material: first.material || prev.material,
+        colorPattern: first.colorPattern || prev.colorPattern,
+        styleVibe: first.styleVibe || prev.styleVibe,
+        keyDetails: first.keyDetails || prev.keyDetails,
+        conceptNote: first.conceptNote || prev.conceptNote,
+        unitPriceUsd: first.unitPriceUsd > 0 ? first.unitPriceUsd : prev.unitPriceUsd,
+        ...(isEditMode
+          ? {}
+          : {
+              unitCostUsd: first.unitCostUsd > 0 ? first.unitCostUsd : prev.unitCostUsd,
+              batchQty: first.batchQty > 0 ? first.batchQty : prev.batchQty,
+            }),
+      }));
+      setEditionTier(first.editionTier);
+      setEvaluation(null);
+      setSmartPasteOpen(false);
+      onShowBanner?.(
+        `Đã tự bóc tách & điền thông số "${first.name}" từ AI vào form — bạn có thể rà lại và lưu ngay.`,
+        'info',
+      );
+    };
+
+    const handleConfirmStudioOutfitSet = (res: {
+      setLabel: string;
+      colorway: string;
+      styleVibe: string;
+      lore: string;
+      items: ShowbizVentureProductItem[];
+    }) => {
+      if (!onBatchCommitItems) return;
+      const ok = onBatchCommitItems(res.items, `Bộ Outfit ${res.setLabel}`);
+      if (ok) {
+        setOutfitSetOpen(false);
+      }
+    };
+
     return (
       <div className="space-y-2.5 rounded-xl border border-sky-400/30 bg-[#09101f] p-2.5">
         <input
@@ -749,60 +864,25 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
           </div>
         )}
 
-        {/* Linked Fashion House Storefront Selector */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#0d1628] px-2.5 py-1.5 ring-1 ring-white/[0.07]">
-          <div className="min-w-0">
-            <div className="text-[10px] font-bold text-slate-200">
-              Nhà mốt / Shop phát hành tự động
-            </div>
-            <div className="text-[9.5px] text-slate-400">
-              {isEditMode
-                ? 'Thay đổi lưu xong sẽ cập nhật đồng bộ tại Shop và toàn chuỗi Flagship Store'
-                : 'Sản phẩm thêm/mở bán sẽ tự động niêm yết trong cửa hàng này'}
-            </div>
-          </div>
-          <select
-            value={selectedHouseId}
-            onChange={(e) => setSelectedHouseId(e.target.value)}
-            className="min-h-[30px] max-w-[205px] rounded-lg bg-[#131d31] px-2 text-[10.5px] font-semibold text-emerald-200 ring-1 ring-inset ring-emerald-400/35 focus:outline-none"
-          >
-            <option value={ownHouseId}>{ownHouseName} (Nhà mốt của Main)</option>
-            {venture.fashionHouseId &&
-              venture.fashionHouseId !== ownHouseId &&
-              !REAL_FASHION_HOUSES.some((h) => h.id === venture.fashionHouseId) && (
-                <option value={venture.fashionHouseId}>
-                  {venture.fashionHouseName || venture.name}
-                </option>
-              )}
-            <optgroup label="Collab với 36 Nhà mốt thực tế">
-              {REAL_FASHION_HOUSES.map((h) => (
-                <option key={h.id} value={h.id}>
-                  {h.name} ({h.originCountry})
-                </option>
-              ))}
-            </optgroup>
-          </select>
-        </div>
-
         {/* 2-Tab Switcher: Quick Catalog vs Custom Design (Hidden in Edit Mode) */}
         {!isEditMode && (
           <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[#0d1629] p-1 ring-1 ring-white/[0.07]">
             <button
               type="button"
               onClick={() => setActiveTab('quick')}
-              className={`inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-lg px-2 text-[11px] font-bold transition ${
+              className={`inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg px-2 text-[11px] font-bold transition ${
                 activeTab === 'quick'
                   ? 'bg-sky-500/25 text-sky-100 ring-1 ring-sky-400/45'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
               <Plus className="h-3.5 w-3.5 shrink-0" />
-              <span>Mẫu thời trang nhanh</span>
+              <span>Mẫu nhanh</span>
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('custom')}
-              className={`inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-lg px-2 text-[11px] font-bold transition ${
+              className={`inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg px-2 text-[11px] font-bold transition ${
                 activeTab === 'custom'
                   ? 'bg-amber-500/24 text-amber-100 ring-1 ring-amber-400/45'
                   : 'text-slate-400 hover:text-slate-200'
@@ -817,17 +897,40 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
         {/* ================= TAB 1: QUICK FASHION CATALOG ================= */}
         {!isEditMode && activeTab === 'quick' && (
           <div className="space-y-2">
-            {/* Domain Lock Indicator */}
-            {lockedDomain !== 'all' && (
-              <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-sky-500/10 px-2.5 py-1.5 text-[10px] ring-1 ring-inset ring-sky-400/25">
-                <span className="font-semibold text-sky-200">
-                  Khóa đúng danh mục dự án:{' '}
-                  <strong className="text-white">{VENTURE_FASHION_DOMAIN_LABELS[lockedDomain]}</strong>
-                </span>
-                <span className="text-slate-400">
-                  {filteredPresets.length} mẫu chuẩn dòng
-                </span>
-              </div>
+            {/* Domain Lock Indicator + Optional Outfit Set Trigger */}
+            <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-[#0d1628] px-2.5 py-1.5 text-[10px] ring-1 ring-inset ring-white/[0.08]">
+              <span className="text-slate-300">
+                Danh mục:{' '}
+                <strong className="text-white">{VENTURE_FASHION_DOMAIN_LABELS[lockedDomain]}</strong>
+                {' · '}
+                <span className="text-slate-400">{filteredPresets.length} mẫu</span>
+              </span>
+              {onBatchCommitItems && (lockedDomain === 'apparel' || lockedDomain === 'all') && (
+                <button
+                  type="button"
+                  onClick={() => setOutfitSetOpen((v) => !v)}
+                  className={`inline-flex min-h-[26px] items-center gap-1 rounded-md px-2 text-[10px] font-bold ring-1 ring-inset transition ${
+                    outfitSetOpen
+                      ? 'bg-fuchsia-500/28 text-fuchsia-50 ring-fuchsia-400/55'
+                      : 'bg-fuchsia-500/15 text-fuchsia-200 ring-fuchsia-400/35 hover:bg-fuchsia-500/25'
+                  }`}
+                >
+                  <Layers className="h-3 w-3 shrink-0" />
+                  <span>+ Bộ Outfit / Lookbook</span>
+                </button>
+              )}
+            </div>
+
+            {outfitSetOpen && onBatchCommitItems && (
+              <FashionOutfitLookbookPanel
+                brandName={mcName || 'Wavy'}
+                storyDateLabel={storyDateLabel}
+                fashionHouseId={selectedHouseId}
+                fashionHouseName={selectedHouseName}
+                allowShoesInSet={lockedDomain === 'all'}
+                onConfirmSet={handleConfirmStudioOutfitSet}
+                onClose={() => setOutfitSetOpen(false)}
+              />
             )}
 
             {/* Group filter strip */}
@@ -1023,494 +1126,614 @@ export const ShowbizVentureFashionStudio: React.FC<ShowbizVentureFashionStudioPr
             )}
 
             {isEditMode || customStep === 'edit' ? (
-              <div className="space-y-2.5">
-                {/* Domain-Adaptive Custom Form Header */}
-                <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[10px] ring-1 ring-inset ring-amber-400/25">
-                  <span className="font-semibold text-amber-100">
-                    Form chuyên biệt theo loại dự án:{' '}
+              <div className="space-y-2">
+                {/* Top Utility Strip: Smart Paste from AI + Domain Label */}
+                <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-[#0d1628] px-2.5 py-1.5 ring-1 ring-inset ring-white/[0.08]">
+                  <span className="text-[10px] text-slate-300">
+                    Dòng:{' '}
                     <strong className="text-white">
                       {VENTURE_FASHION_DOMAIN_LABELS[lockedDomain]}
                     </strong>
                   </span>
-                  <span className="text-slate-300">
-                    {lockedDomain === 'shoes'
-                      ? '7 phom giày · Vật liệu thân & đế · Phối màu Sneaker'
-                      : lockedDomain === 'apparel'
-                        ? 'Phom trang phục · Vải cao cấp · Bảng màu Apparel'
-                        : lockedDomain === 'accessories'
-                          ? 'Dòng phụ kiện · Kim loại/Da/Acetate · Bảng màu'
-                          : 'Đa danh mục tự do'}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSmartPasteOpen((v) => !v)}
+                      className={`inline-flex min-h-[28px] items-center gap-1 rounded-lg px-2.5 text-[10.5px] font-bold ring-1 ring-inset transition ${
+                        smartPasteOpen
+                          ? 'bg-sky-500/30 text-sky-50 ring-sky-400/60'
+                          : 'bg-sky-500/18 text-sky-100 ring-sky-400/40 hover:bg-sky-500/28'
+                      }`}
+                    >
+                      <ClipboardPaste className="h-3 w-3 shrink-0" />
+                      <span>Dán &amp; Nhập nhanh từ AI</span>
+                    </button>
+                    {!isEditMode && onBatchCommitItems && (lockedDomain === 'apparel' || lockedDomain === 'all') && (
+                      <button
+                        type="button"
+                        onClick={() => setOutfitSetOpen((v) => !v)}
+                        className={`inline-flex min-h-[28px] items-center gap-1 rounded-lg px-2 text-[10px] font-bold ring-1 ring-inset transition ${
+                          outfitSetOpen
+                            ? 'bg-fuchsia-500/28 text-fuchsia-50 ring-fuchsia-400/55'
+                            : 'bg-fuchsia-500/15 text-fuchsia-200 ring-fuchsia-400/35 hover:bg-fuchsia-500/25'
+                        }`}
+                      >
+                        <Layers className="h-3 w-3 shrink-0" />
+                        <span>+ Bộ Outfit</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
+
+                {smartPasteOpen && (
+                  <FashionSmartPastePanel
+                    mode="single_item"
+                    brandName={mcName || 'Wavy'}
+                    defaultDomain={lockedDomain}
+                    defaultProductType={draft.productType}
+                    allowBatchCommitInSingleMode={!isEditMode && Boolean(onBatchCommitItems)}
+                    onApplyParsed={handleApplySmartPaste}
+                    onClose={() => setSmartPasteOpen(false)}
+                  />
+                )}
+
+                {!isEditMode && outfitSetOpen && onBatchCommitItems && (
+                  <FashionOutfitLookbookPanel
+                    brandName={mcName || 'Wavy'}
+                    storyDateLabel={storyDateLabel}
+                    fashionHouseId={selectedHouseId}
+                    fashionHouseName={selectedHouseName}
+                    allowShoesInSet={lockedDomain === 'all'}
+                    onConfirmSet={handleConfirmStudioOutfitSet}
+                    onClose={() => setOutfitSetOpen(false)}
+                  />
+                )}
 
                 {cloneSeedItem && (
                   <div className="rounded-lg bg-amber-500/12 px-2.5 py-1.5 text-[10px] text-amber-100 ring-1 ring-inset ring-amber-400/35">
                     Đang nhân bản phối màu mới từ{' '}
-                    <strong className="text-white">"{cloneSeedItem.name}"</strong> — chọn phối màu, phân hạng Core / Limited và bấm <strong>Tạo & Thêm vào BST</strong>.
+                    <strong className="text-white">"{cloneSeedItem.name}"</strong> — chọn phối màu, phân hạng Core / Limited và bấm <strong>Tạo &amp; Thêm vào BST</strong>.
                   </div>
                 )}
 
-                {/* Row 1: Image + Name */}
-                <div className="flex items-center gap-2">
+                {/* SECTION 1: Định danh, Phom dáng & Phân hạng */}
+                <div className="overflow-hidden rounded-xl bg-[#0d1628] ring-1 ring-white/[0.08]">
                   <button
                     type="button"
-                    onClick={() => customImgInputRef.current?.click()}
-                    title="Gắn ảnh bản phác thảo / mẫu tự thiết kế"
-                    className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#131d31] ring-1 ring-white/15 hover:ring-amber-400/50"
+                    onClick={() => toggleSection('identity')}
+                    className="flex min-h-[38px] w-full items-center justify-between gap-2 px-2.5 py-2 text-left hover:bg-white/[0.03]"
                   >
-                    {draft.imageData ? (
-                      <img
-                        src={draft.imageData}
-                        alt="Mẫu tự thiết kế"
-                        className="h-full w-full object-cover object-[50%_20%]"
-                      />
-                    ) : (
-                      <Camera className="h-4 w-4 text-slate-400" />
-                    )}
-                  </button>
-                  <div className="min-w-0 flex-1">
-                    <div className="mb-0.5 flex items-center justify-between gap-2">
-                      <label className="block text-[9.5px] font-semibold text-slate-400">
-                        {lockedDomain === 'shoes'
-                          ? 'Tên mẫu giày tự thiết kế *'
-                          : lockedDomain === 'accessories'
-                            ? 'Tên mẫu phụ kiện tự thiết kế *'
-                            : 'Tên mẫu tự thiết kế *'}
-                      </label>
-                      {draft.colorPattern.trim() && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const base =
-                              draft.name.trim() ||
-                              `${mcName} ${draft.subStyle.trim() || defaultSil.subStyle} 01`;
-                            const stripped = base.replace(/\s*—\s*[^—]+$/, '').trim();
-                            updateDraft({ name: `${stripped} — ${draft.colorPattern.trim()}` });
-                          }}
-                          className="text-[9px] font-semibold text-sky-300 hover:text-sky-200"
-                        >
-                          + Ghép màu vào tên
-                        </button>
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-bold text-slate-100">
+                        1. Định danh, Phom dáng &amp; Phân hạng
+                      </div>
+                      {!openSections.identity && (
+                        <div className="truncate text-[9.5px] text-slate-400">
+                          {[
+                            draft.name.trim() || 'Chưa đặt tên',
+                            draft.subStyle || defaultSil.subStyle,
+                            FASHION_EDITION_TIER_LABELS[editionTier],
+                          ].join(' · ')}
+                        </div>
                       )}
                     </div>
-                    <input
-                      type="text"
-                      value={draft.name}
-                      onChange={(e) => updateDraft({ name: e.target.value })}
-                      placeholder={
-                        lockedDomain === 'shoes'
-                          ? `VD: ${mcName} Court Low 01 — Sail / Mocha`
-                          : lockedDomain === 'accessories'
-                            ? `VD: ${mcName} Obsidian Acetate Shades 01`
-                            : `VD: ${mcName} Midnight Cashmere Trench 01`
-                      }
-                      className="min-h-[34px] w-full rounded-lg bg-[#131d31] px-2.5 text-[11.5px] font-semibold text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.09] focus:outline-none focus:ring-amber-400/50"
-                    />
-                  </div>
-                </div>
+                    {openSections.identity ? (
+                      <ChevronUp className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    )}
+                  </button>
 
-                {/* Row 2: Domain-Specialized Silhouette + Specific Substyle */}
-                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                  <label className="block">
-                    <span className="mb-0.5 block text-[9.5px] font-semibold text-slate-400">
-                      {lockedDomain === 'shoes'
-                        ? 'Kiểu phom giày (Silhouette)'
-                        : lockedDomain === 'apparel'
-                          ? 'Kiểu dáng trang phục (Silhouette)'
-                          : lockedDomain === 'accessories'
-                            ? 'Loại phụ kiện (Category)'
-                            : 'Danh mục / Phom dáng'}
-                    </span>
-                    <select
-                      value={draft.silhouetteId}
-                      onChange={(e) => handleSelectSilhouette(e.target.value)}
-                      className="min-h-[34px] w-full rounded-lg bg-[#131d31] px-2 text-[11px] font-semibold text-slate-100 ring-1 ring-inset ring-white/[0.09] focus:outline-none focus:ring-amber-400/50"
-                    >
-                      {domainSilhouettes.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="block">
-                    <span className="mb-0.5 block text-[9.5px] font-semibold text-slate-400">
-                      {lockedDomain === 'shoes'
-                        ? 'Tên phom giày cụ thể'
-                        : lockedDomain === 'accessories'
-                          ? 'Kiểu phụ kiện cụ thể'
-                          : 'Kiểu dáng / Phom cụ thể'}
-                    </span>
-                    <input
-                      type="text"
-                      value={draft.subStyle}
-                      onChange={(e) => updateDraft({ subStyle: e.target.value })}
-                      placeholder={
-                        lockedDomain === 'shoes'
-                          ? 'VD: Low-Top Court Sneaker, Chunky Dad Runner, Penny Loafer...'
-                          : lockedDomain === 'accessories'
-                            ? 'VD: Structured Crossbody, Acetate Shades, Cuban Chain...'
-                            : 'VD: Cropped Boxy Blazer, Oversized Hoodie 500gsm...'
-                      }
-                      className="min-h-[34px] w-full rounded-lg bg-[#131d31] px-2.5 text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.09] focus:outline-none"
-                    />
-                  </label>
-                </div>
-
-                {/* Row 3: Domain-Specialized Materials (Footwear Upper & Sole vs Apparel vs Accessories) */}
-                <div className="space-y-1.5">
-                  <label className="block">
-                    <span className="mb-0.5 block text-[9.5px] font-semibold text-slate-400">
-                      {lockedDomain === 'shoes'
-                        ? 'Chất liệu thân giày & Đế (Upper & Sole Materials)'
-                        : lockedDomain === 'accessories'
-                          ? 'Chất liệu chế tác phụ kiện (Kim loại / Da / Acetate)'
-                          : 'Chất liệu vải / Da trang phục'}
-                    </span>
-                    <input
-                      type="text"
-                      value={draft.material}
-                      onChange={(e) => updateDraft({ material: e.target.value })}
-                      placeholder={
-                        lockedDomain === 'shoes'
-                          ? 'VD: Da bê Ý Full-Grain (Italian Calfskin) + Đế cao su lưu hóa / Đế Vibram dày'
-                          : lockedDomain === 'accessories'
-                            ? 'VD: Bạc 925, Titan nguyên khối, Da Epsom, Kính Acetate Nhật...'
-                            : 'VD: Cotton Heavyweight 500gsm, Denim Nhật 14oz, Da cừu Ý, Len Cashmere...'
-                      }
-                      className="min-h-[32px] w-full rounded-lg bg-[#131d31] px-2.5 text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none"
-                    />
-                  </label>
-                  {lockedDomain === 'shoes' ? (
-                    <div className="space-y-1.5 rounded-lg bg-[#0d1628] p-2 ring-1 ring-white/[0.06]">
-                      <div>
-                        <div className="mb-1 text-[9px] font-bold uppercase tracking-wide text-sky-300">
-                          Thân giày (Upper) — chạm để chọn
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          {CUSTOM_FOOTWEAR_UPPER_MATERIALS.map((mat) => {
-                            const active = draft.material
-                              .toLowerCase()
-                              .includes(mat.toLowerCase());
-                            return (
-                              <button
-                                key={mat}
-                                type="button"
-                                onClick={() => handlePickFootwearMaterial(mat, 'upper')}
-                                className={`rounded-md px-2 py-1 text-[9.5px] font-medium transition ${
-                                  active
-                                    ? 'bg-sky-500/25 text-sky-100 ring-1 ring-sky-400/50'
-                                    : 'bg-white/[0.04] text-slate-300 hover:bg-white/[0.08] hover:text-white'
-                                }`}
-                              >
-                                {mat}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="mb-1 text-[9px] font-bold uppercase tracking-wide text-amber-300">
-                          Đế & Đệm giày (Sole & Cushion) — chạm để phối cùng thân giày
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          {CUSTOM_FOOTWEAR_SOLE_MATERIALS.map((mat) => {
-                            const active = draft.material
-                              .toLowerCase()
-                              .includes(mat.toLowerCase());
-                            return (
-                              <button
-                                key={mat}
-                                type="button"
-                                onClick={() => handlePickFootwearMaterial(mat, 'sole')}
-                                className={`rounded-md px-2 py-1 text-[9.5px] font-medium transition ${
-                                  active
-                                    ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-400/50'
-                                    : 'bg-white/[0.04] text-slate-300 hover:bg-white/[0.08] hover:text-white'
-                                }`}
-                              >
-                                {mat}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex flex-wrap gap-1">
-                      {domainMaterials.map((mat) => (
+                  {openSections.identity && (
+                    <div className="space-y-2 border-t border-white/[0.06] p-2.5">
+                      {/* Image + Name */}
+                      <div className="flex items-center gap-2">
                         <button
-                          key={mat}
                           type="button"
-                          onClick={() => updateDraft({ material: mat })}
-                          className={`rounded-md px-1.5 py-0.5 text-[9.5px] transition ${
-                            draft.material === mat
-                              ? 'bg-sky-500/25 text-sky-100 ring-1 ring-sky-400/40'
-                              : 'bg-white/[0.04] text-slate-400 hover:text-slate-200'
-                          }`}
+                          onClick={() => customImgInputRef.current?.click()}
+                          title="Gắn ảnh bản phác thảo / mẫu tự thiết kế"
+                          className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#131d31] ring-1 ring-white/15 hover:ring-amber-400/50"
                         >
-                          {mat}
+                          {draft.imageData ? (
+                            <img
+                              src={draft.imageData}
+                              alt="Mẫu tự thiết kế"
+                              className="h-full w-full object-cover object-[50%_20%]"
+                            />
+                          ) : (
+                            <Camera className="h-4 w-4 text-slate-400" />
+                          )}
                         </button>
-                      ))}
+                        <div className="min-w-0 flex-1">
+                          <div className="mb-0.5 flex items-center justify-between gap-2">
+                            <label className="block text-[9.5px] font-semibold text-slate-400">
+                              {lockedDomain === 'shoes'
+                                ? 'Tên mẫu giày *'
+                                : lockedDomain === 'accessories'
+                                  ? 'Tên mẫu phụ kiện *'
+                                  : 'Tên sản phẩm *'}
+                            </label>
+                            {draft.colorPattern.trim() && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const base =
+                                    draft.name.trim() ||
+                                    `${mcName} ${draft.subStyle.trim() || defaultSil.subStyle} 01`;
+                                  const stripped = base.replace(/\s*—\s*[^—]+$/, '').trim();
+                                  updateDraft({ name: `${stripped} — ${draft.colorPattern.trim()}` });
+                                }}
+                                className="text-[9px] font-semibold text-sky-300 hover:text-sky-200"
+                              >
+                                + Ghép màu
+                              </button>
+                            )}
+                          </div>
+                          <input
+                            type="text"
+                            value={draft.name}
+                            onChange={(e) => updateDraft({ name: e.target.value })}
+                            placeholder={
+                              lockedDomain === 'shoes'
+                                ? `VD: ${mcName} Court Low 01 — Sail / Mocha`
+                                : lockedDomain === 'accessories'
+                                  ? `VD: ${mcName} Obsidian Acetate Shades 01`
+                                  : `VD: ${mcName} Trench Storm Shell 01`
+                            }
+                            className="min-h-[34px] w-full rounded-lg bg-[#131d31] px-2.5 text-[11.5px] font-semibold text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.09] focus:outline-none focus:ring-amber-400/50"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Silhouette + Specific Substyle */}
+                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                        <label className="block">
+                          <span className="mb-0.5 block text-[9.5px] font-semibold text-slate-400">
+                            {lockedDomain === 'shoes'
+                              ? 'Kiểu phom giày (Silhouette)'
+                              : lockedDomain === 'accessories'
+                                ? 'Loại phụ kiện'
+                                : 'Kiểu dáng (Silhouette)'}
+                          </span>
+                          <select
+                            value={draft.silhouetteId}
+                            onChange={(e) => handleSelectSilhouette(e.target.value)}
+                            className="min-h-[34px] w-full rounded-lg bg-[#131d31] px-2 text-[11px] font-semibold text-slate-100 ring-1 ring-inset ring-white/[0.09] focus:outline-none focus:ring-amber-400/50"
+                          >
+                            {domainSilhouettes.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="block">
+                          <span className="mb-0.5 block text-[9.5px] font-semibold text-slate-400">
+                            Tên phom cụ thể
+                          </span>
+                          <input
+                            type="text"
+                            value={draft.subStyle}
+                            onChange={(e) => updateDraft({ subStyle: e.target.value })}
+                            placeholder={
+                              lockedDomain === 'shoes'
+                                ? 'Low-Top Court, Chunky Runner...'
+                                : 'Technical Trench, Boxy Tee, Cargo...'
+                            }
+                            className="min-h-[34px] w-full rounded-lg bg-[#131d31] px-2.5 text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.09] focus:outline-none"
+                          />
+                        </label>
+                      </div>
+
+                      {/* Edition Tier Picker */}
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-[9.5px]">
+                          <span className="font-semibold text-slate-400">Phân hạng phiên bản</span>
+                          <span className="text-slate-400">
+                            {editionTier === 'gr'
+                              ? 'Phân phối toàn chuỗi Flagship'
+                              : editionTier === 'limited'
+                                ? 'Bản hiếm · Dễ Sold Out'
+                                : 'Hợp tác đặc biệt · Đẩy Hype'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {(['gr', 'limited', 'collab'] as ShowbizFashionEditionTier[]).map(
+                            (tier) => (
+                              <button
+                                key={tier}
+                                type="button"
+                                onClick={() => setEditionTier(tier)}
+                                className={`min-h-[32px] rounded-lg px-2 text-[10px] font-bold border transition-colors ${
+                                  editionTier === tier
+                                    ? tier === 'limited'
+                                      ? 'bg-amber-500/25 border-amber-400/55 text-amber-100'
+                                      : tier === 'collab'
+                                        ? 'bg-fuchsia-500/25 border-fuchsia-400/55 text-fuchsia-100'
+                                        : 'bg-sky-500/25 border-sky-400/55 text-sky-100'
+                                    : 'bg-[#131d31] border-white/[0.08] text-slate-400 hover:text-slate-200'
+                                }`}
+                              >
+                                {FASHION_EDITION_TIER_LABELS[tier]}
+                              </button>
+                            ),
+                          )}
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>
 
-                {/* Row 4: Colorway + Style Vibe */}
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <div className="space-y-1">
-                    <label className="block">
-                      <span className="mb-0.5 block text-[9.5px] font-semibold text-slate-400">
-                        {lockedDomain === 'shoes'
-                          ? 'Phối màu (Colorway) — Chọn nhanh hoặc tự gõ'
-                          : 'Bảng màu / Họa tiết'}
-                      </span>
-                      <input
-                        type="text"
-                        value={draft.colorPattern}
-                        onChange={(e) => updateDraft({ colorPattern: e.target.value })}
-                        placeholder={
-                          lockedDomain === 'shoes'
-                            ? 'VD: Triple Black, Sail / Mocha, Bred / Infrared...'
-                            : lockedDomain === 'accessories'
-                              ? 'VD: Đen Matte / Khóa vàng Champagne, Bạc Gương...'
-                              : 'VD: Đen Obsidian phối chỉ bạc, Trắng Kem...'
-                        }
-                        className="min-h-[32px] w-full rounded-lg bg-[#131d31] px-2.5 text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none"
-                      />
-                    </label>
-                    <div className="flex flex-wrap gap-1">
-                      {domainColors.map((col) => (
-                        <button
-                          key={col}
-                          type="button"
-                          onClick={() => updateDraft({ colorPattern: col })}
-                          className={`rounded-md px-1.5 py-0.5 text-[9.5px] transition ${
-                            draft.colorPattern === col
-                              ? 'bg-sky-500/25 text-sky-100 ring-1 ring-sky-400/40'
-                              : 'bg-white/[0.04] text-slate-400 hover:text-slate-200'
-                          }`}
-                        >
-                          {col}
-                        </button>
-                      ))}
+                {/* SECTION 2: Chất liệu, Phối màu & Vibe (Collapsible to keep mobile clean) */}
+                <div className="overflow-hidden rounded-xl bg-[#0d1628] ring-1 ring-white/[0.08]">
+                  <button
+                    type="button"
+                    onClick={() => toggleSection('materials')}
+                    className="flex min-h-[38px] w-full items-center justify-between gap-2 px-2.5 py-2 text-left hover:bg-white/[0.03]"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-bold text-slate-100">
+                        2. Chất liệu, Phối màu &amp; Vibe
+                      </div>
+                      <div className="truncate text-[9.5px] text-slate-400">
+                        {[
+                          draft.colorPattern.trim() || 'Chưa chọn màu',
+                          draft.material.trim() || 'Chưa chọn chất liệu',
+                        ].join(' · ')}
+                      </div>
                     </div>
-                  </div>
+                    {openSections.materials ? (
+                      <ChevronUp className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    )}
+                  </button>
 
-                  <div className="space-y-1">
-                    <label className="block">
-                      <span className="mb-0.5 block text-[9.5px] font-semibold text-slate-400">
-                        Phong cách / Vibe
-                      </span>
-                      <input
-                        type="text"
-                        value={draft.styleVibe}
-                        onChange={(e) => updateDraft({ styleVibe: e.target.value })}
-                        placeholder={
-                          lockedDomain === 'shoes'
-                            ? 'VD: Street-Luxury / Sneakerhead, Retro Court...'
-                            : 'VD: Street-Luxury, Quiet Luxury, Couture...'
-                        }
-                        className="min-h-[32px] w-full rounded-lg bg-[#131d31] px-2.5 text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none"
-                      />
-                    </label>
-                    <div className="flex flex-wrap gap-1">
-                      {domainVibes.slice(0, 5).map((vibe) => (
-                        <button
-                          key={vibe}
-                          type="button"
-                          onClick={() => updateDraft({ styleVibe: vibe })}
-                          className={`rounded-md px-1.5 py-0.5 text-[9.5px] transition ${
-                            draft.styleVibe === vibe
-                              ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-400/40'
-                              : 'bg-white/[0.04] text-slate-400 hover:text-slate-200'
-                          }`}
-                        >
-                          {vibe}
-                        </button>
-                      ))}
+                  {openSections.materials && (
+                    <div className="space-y-2 border-t border-white/[0.06] p-2.5">
+                      {/* Materials */}
+                      <div className="space-y-1.5">
+                        <label className="block">
+                          <span className="mb-0.5 block text-[9.5px] font-semibold text-slate-400">
+                            {lockedDomain === 'shoes'
+                              ? 'Chất liệu thân giày & Đế (Upper & Sole)'
+                              : lockedDomain === 'accessories'
+                                ? 'Chất liệu chế tác phụ kiện'
+                                : 'Chất liệu vải / Da trang phục'}
+                          </span>
+                          <input
+                            type="text"
+                            value={draft.material}
+                            onChange={(e) => updateDraft({ material: e.target.value })}
+                            placeholder={
+                              lockedDomain === 'shoes'
+                                ? 'Da bê Ý Full-Grain + Đế Vibram dày...'
+                                : 'Cotton Heavyweight 500gsm, Gore-Tech, Cashmere...'
+                            }
+                            className="min-h-[34px] w-full rounded-lg bg-[#131d31] px-2.5 text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none"
+                          />
+                        </label>
+                        {lockedDomain === 'shoes' ? (
+                          <div className="space-y-1.5 rounded-lg bg-[#091122] p-2 ring-1 ring-white/[0.06]">
+                            <div>
+                              <div className="mb-1 text-[9px] font-semibold text-sky-300">
+                                Thân giày (Upper)
+                              </div>
+                              <div className="flex flex-wrap gap-1">
+                                {CUSTOM_FOOTWEAR_UPPER_MATERIALS.map((mat) => {
+                                  const active = draft.material
+                                    .toLowerCase()
+                                    .includes(mat.toLowerCase());
+                                  return (
+                                    <button
+                                      key={mat}
+                                      type="button"
+                                      onClick={() => handlePickFootwearMaterial(mat, 'upper')}
+                                      className={`rounded-md px-2 py-1 text-[9.5px] font-medium transition ${
+                                        active
+                                          ? 'bg-sky-500/25 text-sky-100 ring-1 ring-sky-400/50'
+                                          : 'bg-white/[0.04] text-slate-300 hover:bg-white/[0.08]'
+                                      }`}
+                                    >
+                                      {mat}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="mb-1 text-[9px] font-semibold text-amber-300">
+                                Đế &amp; Đệm giày (Sole)
+                              </div>
+                              <div className="flex flex-wrap gap-1">
+                                {CUSTOM_FOOTWEAR_SOLE_MATERIALS.map((mat) => {
+                                  const active = draft.material
+                                    .toLowerCase()
+                                    .includes(mat.toLowerCase());
+                                  return (
+                                    <button
+                                      key={mat}
+                                      type="button"
+                                      onClick={() => handlePickFootwearMaterial(mat, 'sole')}
+                                      className={`rounded-md px-2 py-1 text-[9.5px] font-medium transition ${
+                                        active
+                                          ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-400/50'
+                                          : 'bg-white/[0.04] text-slate-300 hover:bg-white/[0.08]'
+                                      }`}
+                                    >
+                                      {mat}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap gap-1">
+                            {domainMaterials.map((mat) => (
+                              <button
+                                key={mat}
+                                type="button"
+                                onClick={() => updateDraft({ material: mat })}
+                                className={`rounded-md px-1.5 py-0.5 text-[9.5px] transition ${
+                                  draft.material === mat
+                                    ? 'bg-sky-500/25 text-sky-100 ring-1 ring-sky-400/40'
+                                    : 'bg-white/[0.04] text-slate-400 hover:text-slate-200'
+                                }`}
+                              >
+                                {mat}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Colorway + Vibe */}
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <div className="space-y-1">
+                          <label className="block">
+                            <span className="mb-0.5 block text-[9.5px] font-semibold text-slate-400">
+                              Phối màu (Colorway)
+                            </span>
+                            <input
+                              type="text"
+                              value={draft.colorPattern}
+                              onChange={(e) => updateDraft({ colorPattern: e.target.value })}
+                              placeholder="Triple Black, Panda, Sail / Grey..."
+                              className="min-h-[32px] w-full rounded-lg bg-[#131d31] px-2.5 text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none"
+                            />
+                          </label>
+                          <div className="flex flex-wrap gap-1">
+                            {domainColors.map((col) => (
+                              <button
+                                key={col}
+                                type="button"
+                                onClick={() => updateDraft({ colorPattern: col })}
+                                className={`rounded-md px-1.5 py-0.5 text-[9.5px] transition ${
+                                  draft.colorPattern === col
+                                    ? 'bg-sky-500/25 text-sky-100 ring-1 ring-sky-400/40'
+                                    : 'bg-white/[0.04] text-slate-400 hover:text-slate-200'
+                                }`}
+                              >
+                                {col}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="block">
+                            <span className="mb-0.5 block text-[9.5px] font-semibold text-slate-400">
+                              Phong cách / Vibe
+                            </span>
+                            <input
+                              type="text"
+                              value={draft.styleVibe}
+                              onChange={(e) => updateDraft({ styleVibe: e.target.value })}
+                              placeholder="Street-Luxury, Techwear, Quiet Luxury..."
+                              className="min-h-[32px] w-full rounded-lg bg-[#131d31] px-2.5 text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none"
+                            />
+                          </label>
+                          <div className="flex flex-wrap gap-1">
+                            {domainVibes.slice(0, 5).map((vibe) => (
+                              <button
+                                key={vibe}
+                                type="button"
+                                onClick={() => updateDraft({ styleVibe: vibe })}
+                                className={`rounded-md px-1.5 py-0.5 text-[9.5px] transition ${
+                                  draft.styleVibe === vibe
+                                    ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-400/40'
+                                    : 'bg-white/[0.04] text-slate-400 hover:text-slate-200'
+                                }`}
+                              >
+                                {vibe}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
 
-                {/* Row 5: Pricing & Batch Quantity (Edit Mode focuses on Retail Price + Margin) */}
-                {isEditMode && editSeedItem ? (
-                  <div className="grid grid-cols-3 gap-1.5">
-                    <label className="col-span-2 flex flex-col rounded-lg bg-[#131d31] px-2.5 py-1.5 ring-1 ring-emerald-400/35">
-                      <span className="text-[9.5px] font-semibold text-emerald-200">
-                        Giá bán lẻ đề xuất ($)
-                      </span>
+                {/* SECTION 3: Định giá, Tồn lô & Mô tả Lookbook */}
+                <div className="overflow-hidden rounded-xl bg-[#0d1628] ring-1 ring-white/[0.08]">
+                  <button
+                    type="button"
+                    onClick={() => toggleSection('pricing')}
+                    className="flex min-h-[38px] w-full items-center justify-between gap-2 px-2.5 py-2 text-left hover:bg-white/[0.03]"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-bold text-slate-100">
+                        3. Định giá, Chi tiết &amp; Mô tả Lookbook
+                      </div>
+                      <div className="truncate text-[9.5px] text-slate-400 tabular-nums">
+                        Bán {formatUsd(draft.unitPriceUsd)} · Biên lãi {customMarginPct}%
+                        {!isEditMode
+                          ? ` · ${Math.round(draft.batchQty).toLocaleString('en-US')} sp · Vốn ${formatUsd(customTotalCost, { compact: true })}`
+                          : ''}
+                      </div>
+                    </div>
+                    {openSections.pricing ? (
+                      <ChevronUp className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    )}
+                  </button>
+
+                  {openSections.pricing && (
+                    <div className="space-y-2 border-t border-white/[0.06] p-2.5">
+                      {isEditMode && editSeedItem ? (
+                        <div className="grid grid-cols-3 gap-1.5">
+                          <label className="col-span-2 flex flex-col rounded-lg bg-[#131d31] px-2.5 py-1.5 ring-1 ring-emerald-400/35">
+                            <span className="text-[9.5px] font-semibold text-emerald-200">
+                              Giá bán lẻ đề xuất ($)
+                            </span>
+                            <input
+                              type="number"
+                              min={1}
+                              value={draft.unitPriceUsd}
+                              onChange={(e) =>
+                                updateDraft({
+                                  unitPriceUsd: Math.max(1, Number(e.target.value) || 0),
+                                })
+                              }
+                              className="mt-0.5 w-full bg-transparent text-[13px] font-bold text-emerald-300 tabular-nums focus:outline-none"
+                            />
+                          </label>
+                          <div className="flex flex-col justify-center rounded-lg bg-[#0a1222] px-2 py-1.5 ring-1 ring-white/[0.07] tabular-nums">
+                            <span className="text-[9px] text-slate-400">Biên lãi / Vốn</span>
+                            <span
+                              className={`mt-0.5 text-[11px] font-bold ${
+                                customMarginPct < 40 ? 'text-amber-300' : 'text-emerald-300'
+                              }`}
+                            >
+                              {customMarginPct}%{' '}
+                              <span className="text-[9.5px] font-normal text-slate-400">
+                                ({formatUsd(editSeedItem.unitCostUsd)})
+                              </span>
+                            </span>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-3 gap-1.5">
+                          <label className="flex flex-col rounded-lg bg-[#131d31] px-2 py-1.5 ring-1 ring-white/[0.09]">
+                            <span className="text-[9px] text-slate-400">Giá vốn SX ($)</span>
+                            <input
+                              type="number"
+                              min={1}
+                              value={draft.unitCostUsd}
+                              onChange={(e) =>
+                                updateDraft({
+                                  unitCostUsd: Math.max(0, Number(e.target.value) || 0),
+                                })
+                              }
+                              className="mt-0.5 w-full bg-transparent text-[11.5px] font-bold text-amber-200 tabular-nums focus:outline-none"
+                            />
+                          </label>
+                          <label className="flex flex-col rounded-lg bg-[#131d31] px-2 py-1.5 ring-1 ring-white/[0.09]">
+                            <span className="text-[9px] text-slate-400">Giá bán lẻ ($)</span>
+                            <input
+                              type="number"
+                              min={1}
+                              value={draft.unitPriceUsd}
+                              onChange={(e) =>
+                                updateDraft({
+                                  unitPriceUsd: Math.max(1, Number(e.target.value) || 0),
+                                })
+                              }
+                              className="mt-0.5 w-full bg-transparent text-[11.5px] font-bold text-emerald-300 tabular-nums focus:outline-none"
+                            />
+                          </label>
+                          <label className="flex flex-col rounded-lg bg-[#131d31] px-2 py-1.5 ring-1 ring-white/[0.09]">
+                            <span className="text-[9px] text-slate-400">
+                              SL lô ({lockedDomain === 'shoes' ? 'đôi' : 'sp'})
+                            </span>
+                            <input
+                              type="number"
+                              min={1}
+                              value={draft.batchQty}
+                              onChange={(e) =>
+                                updateDraft({
+                                  batchQty: Math.max(1, Math.round(Number(e.target.value) || 0)),
+                                })
+                              }
+                              className="mt-0.5 w-full bg-transparent text-[11.5px] font-bold text-sky-200 tabular-nums focus:outline-none"
+                            />
+                          </label>
+                        </div>
+                      )}
+
                       <input
-                        type="number"
-                        min={1}
-                        value={draft.unitPriceUsd}
-                        onChange={(e) =>
-                          updateDraft({ unitPriceUsd: Math.max(1, Number(e.target.value) || 0) })
-                        }
-                        className="mt-0.5 w-full bg-transparent text-[13px] font-bold text-emerald-300 tabular-nums focus:outline-none"
+                        type="text"
+                        value={draft.keyDetails}
+                        onChange={(e) => updateDraft({ keyDetails: e.target.value })}
+                        placeholder="Chi tiết nổi bật (khóa kéo rãnh đôi, dây sáp, logo dập gót...)"
+                        className="min-h-[32px] w-full rounded-lg bg-[#131d31] px-2.5 text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none"
                       />
-                    </label>
-                    <div className="flex flex-col justify-center rounded-lg bg-[#0d1628] px-2 py-1.5 ring-1 ring-white/[0.07] tabular-nums">
-                      <span className="text-[9px] text-slate-400">Biên lãi / Vốn gốc</span>
-                      <span
-                        className={`mt-0.5 text-[11px] font-bold ${
-                          customMarginPct < 40 ? 'text-amber-300' : 'text-emerald-300'
-                        }`}
-                      >
-                        {customMarginPct}%{' '}
-                        <span className="text-[9.5px] font-normal text-slate-400">
-                          ({formatUsd(editSeedItem.unitCostUsd)})
+                      <textarea
+                        rows={2}
+                        value={draft.conceptNote}
+                        onChange={(e) => updateDraft({ conceptNote: e.target.value })}
+                        placeholder="Mô tả Lookbook / câu chuyện thiết kế..."
+                        className="w-full resize-none rounded-lg bg-[#131d31] px-2.5 py-1.5 text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none"
+                      />
+
+                      {/* Compact Storefront selector */}
+                      <div className="flex items-center justify-between gap-2 rounded-lg bg-[#0a1222] px-2 py-1.5 ring-1 ring-white/[0.06]">
+                        <span className="text-[10px] font-semibold text-slate-400">
+                          Shop niêm yết
                         </span>
-                      </span>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-3 gap-1.5">
-                    <label className="flex flex-col rounded-lg bg-[#131d31] px-2 py-1.5 ring-1 ring-white/[0.09]">
-                      <span className="text-[9px] text-slate-400">Giá vốn SX ($)</span>
-                      <input
-                        type="number"
-                        min={1}
-                        value={draft.unitCostUsd}
-                        onChange={(e) =>
-                          updateDraft({ unitCostUsd: Math.max(0, Number(e.target.value) || 0) })
-                        }
-                        className="mt-0.5 w-full bg-transparent text-[11.5px] font-bold text-amber-200 tabular-nums focus:outline-none"
-                      />
-                    </label>
-                    <label className="flex flex-col rounded-lg bg-[#131d31] px-2 py-1.5 ring-1 ring-white/[0.09]">
-                      <span className="text-[9px] text-slate-400">Giá bán lẻ ($)</span>
-                      <input
-                        type="number"
-                        min={1}
-                        value={draft.unitPriceUsd}
-                        onChange={(e) =>
-                          updateDraft({ unitPriceUsd: Math.max(1, Number(e.target.value) || 0) })
-                        }
-                        className="mt-0.5 w-full bg-transparent text-[11.5px] font-bold text-emerald-300 tabular-nums focus:outline-none"
-                      />
-                    </label>
-                    <label className="flex flex-col rounded-lg bg-[#131d31] px-2 py-1.5 ring-1 ring-white/[0.09]">
-                      <span className="text-[9px] text-slate-400">
-                        SL đợt đầu ({lockedDomain === 'shoes' ? 'đôi' : 'sp'})
-                      </span>
-                      <input
-                        type="number"
-                        min={1}
-                        value={draft.batchQty}
-                        onChange={(e) =>
-                          updateDraft({
-                            batchQty: Math.max(1, Math.round(Number(e.target.value) || 0)),
-                          })
-                        }
-                        className="mt-0.5 w-full bg-transparent text-[11.5px] font-bold text-sky-200 tabular-nums focus:outline-none"
-                      />
-                    </label>
-                  </div>
-                )}
-
-                {/* Edition Tier Picker: Core (GR) / Limited / Collab */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 text-[10px]">
-                    <span className="font-semibold text-slate-300">
-                      Phân hạng phiên bản mẫu sản phẩm
-                    </span>
-                    <span className="text-[9.5px] text-slate-400">
-                      {editionTier === 'gr'
-                        ? 'Tự động phân phối toàn chuỗi Flagship'
-                        : editionTier === 'limited'
-                          ? 'Bản hiếm sưu tầm · Dễ Sold Out'
-                          : 'Bản hợp tác đặc biệt · Đẩy Hype mạnh'}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(['gr', 'limited', 'collab'] as ShowbizFashionEditionTier[]).map(
-                      (tier) => (
-                        <button
-                          key={tier}
-                          type="button"
-                          onClick={() => setEditionTier(tier)}
-                          className={`min-h-[30px] rounded-lg px-2 text-[10px] font-bold border transition-colors ${
-                            editionTier === tier
-                              ? tier === 'limited'
-                                ? 'bg-amber-500/25 border-amber-400/55 text-amber-100'
-                                : tier === 'collab'
-                                  ? 'bg-fuchsia-500/25 border-fuchsia-400/55 text-fuchsia-100'
-                                  : 'bg-sky-500/25 border-sky-400/55 text-sky-100'
-                              : 'bg-[#131d31] border-white/[0.08] text-slate-400 hover:text-slate-200'
-                          }`}
+                        <select
+                          value={selectedHouseId}
+                          onChange={(e) => setSelectedHouseId(e.target.value)}
+                          className="min-h-[28px] max-w-[195px] rounded-md bg-[#131d31] px-2 text-[10.5px] font-semibold text-emerald-200 ring-1 ring-inset ring-emerald-400/30 focus:outline-none"
                         >
-                          {FASHION_EDITION_TIER_LABELS[tier]}
-                        </button>
-                      ),
-                    )}
-                  </div>
+                          <option value={ownHouseId}>{ownHouseName} (Nhà mốt của Main)</option>
+                          {venture.fashionHouseId &&
+                            venture.fashionHouseId !== ownHouseId &&
+                            !REAL_FASHION_HOUSES.some((h) => h.id === venture.fashionHouseId) && (
+                              <option value={venture.fashionHouseId}>
+                                {venture.fashionHouseName || venture.name}
+                              </option>
+                            )}
+                          <optgroup label="Collab với 36 Nhà mốt thực tế">
+                            {REAL_FASHION_HOUSES.map((h) => (
+                              <option key={h.id} value={h.id}>
+                                {h.name} ({h.originCountry})
+                              </option>
+                            ))}
+                          </optgroup>
+                        </select>
+                      </div>
+
+                      {!isEditMode && (
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-0.5 text-[10.5px] text-slate-300">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5">
+                            <input
+                              type="checkbox"
+                              checked={customBridgeToStory}
+                              onChange={(e) => setCustomBridgeToStory(e.target.checked)}
+                              className="h-3.5 w-3.5 rounded accent-emerald-400"
+                            />
+                            <span>Đưa vào mạch truyện</span>
+                          </label>
+                          {hasMxhPublisher && (
+                            <label className="inline-flex cursor-pointer items-center gap-1.5">
+                              <input
+                                type="checkbox"
+                                checked={customPublishToMxh}
+                                onChange={(e) => setCustomPublishToMxh(e.target.checked)}
+                                className="h-3.5 w-3.5 rounded accent-sky-400"
+                              />
+                              <span>Đăng giới thiệu lên MXH</span>
+                            </label>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
-
-                {/* Live Margin / Cap / Budget feedback strip (Create mode only) */}
-                {!isEditMode && (
-                  <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-[#0d1628] px-2.5 py-1.5 text-[10px] tabular-nums ring-1 ring-white/[0.06]">
-                    <span className={customMarginPct < 40 ? 'text-amber-300' : 'text-emerald-300'}>
-                      Biên lãi dự kiến: <strong>{customMarginPct}%</strong>
-                    </span>
-                    <span className={customExceedsBalance ? 'text-rose-300 font-semibold' : 'text-slate-300'}>
-                      Tổng vốn SX: <strong>{formatUsd(customTotalCost)}</strong>
-                    </span>
-                    <span className={customExceedsCap ? 'text-rose-300 font-semibold' : 'text-sky-200'}>
-                      Mẫu trong BST: {capacity.usedSlots + 1}/{capacity.maxSlots}
-                    </span>
-                  </div>
-                )}
-
-                {/* Row 6: Key details + Concept Note */}
-                <div className="grid grid-cols-1 gap-1.5">
-                  <input
-                    type="text"
-                    value={draft.keyDetails}
-                    onChange={(e) => updateDraft({ keyDetails: e.target.value })}
-                    placeholder={
-                      lockedDomain === 'shoes'
-                        ? 'Chi tiết giày (VD: Lưỡi gà dập nổi chữ ký, dây sáp, tag gót kim loại, hộp nam châm đánh số...)'
-                        : lockedDomain === 'accessories'
-                          ? 'Chi tiết chế tác (VD: Khắc laser logo, bản lề 5 khớp, khóa nam châm, hộp nhung...)'
-                          : 'Chi tiết nổi bật (VD: Khóa bạc rãnh đôi, thêu nổi chữ ký ở gấu áo, đánh số series...)'
-                    }
-                    className="min-h-[32px] w-full rounded-lg bg-[#131d31] px-2.5 text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none"
-                  />
-                  <textarea
-                    rows={2}
-                    value={draft.conceptNote}
-                    onChange={(e) => updateDraft({ conceptNote: e.target.value })}
-                    placeholder="Mô tả chi tiết / câu chuyện thiết kế (cảm hứng từ album, phong cách sân khấu, tệp khách hàng mục tiêu...)"
-                    className="w-full resize-none rounded-lg bg-[#131d31] px-2.5 py-1.5 text-[11px] text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none"
-                  />
-                </div>
-
-                {/* Story / MXH release toggles (Create mode only) */}
-                {!isEditMode && (
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[10.5px] text-slate-300">
-                    <label className="inline-flex cursor-pointer items-center gap-1.5">
-                      <input
-                        type="checkbox"
-                        checked={customBridgeToStory}
-                        onChange={(e) => setCustomBridgeToStory(e.target.checked)}
-                        className="h-3.5 w-3.5 rounded accent-emerald-400"
-                      />
-                      <span>Đưa vào mạch truyện khi mở bán</span>
-                    </label>
-                    {hasMxhPublisher && (
-                      <label className="inline-flex cursor-pointer items-center gap-1.5">
-                        <input
-                          type="checkbox"
-                          checked={customPublishToMxh}
-                          onChange={(e) => setCustomPublishToMxh(e.target.checked)}
-                          className="h-3.5 w-3.5 rounded accent-sky-400"
-                        />
-                        <span>Đăng giới thiệu lên MXH</span>
-                      </label>
-                    )}
-                  </div>
-                )}
 
                 {/* Inline Delete Confirmation Dialog (Edit mode only — zero window.confirm) */}
                 {isEditMode && editSeedItem && confirmDeleteOpen && (

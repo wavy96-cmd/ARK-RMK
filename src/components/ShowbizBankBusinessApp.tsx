@@ -12,6 +12,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  ClipboardPaste,
   Clock,
   Copy,
   CreditCard,
@@ -22,6 +23,7 @@ import {
   Home,
   ImagePlus,
   Landmark,
+  Layers,
   Link2,
   Loader2,
   Lock,
@@ -141,6 +143,15 @@ import {
   getVentureCapacityInfo,
   type VentureFashionDomain,
 } from '../utils/showbizFashionStudio';
+import {
+  computeBalancedBstBudget,
+  parsedItemToVentureProductItem,
+  type ParsedBstFromAi,
+} from '../utils/showbizFashionParser';
+import {
+  FashionOutfitLookbookPanel,
+  FashionSmartPastePanel,
+} from './ShowbizFashionSmartTools';
 import {
   VEHICLE_TYPE_OPTIONS,
   getVehicleTypeLabel,
@@ -470,7 +481,20 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
   const [ventureMetaColors, setVentureMetaColors] = useState('');
   const [ventureMetaStyle, setVentureMetaStyle] = useState('');
   const [ventureMetaDetails, setVentureMetaDetails] = useState('');
+  const [ventureLore, setVentureLore] = useState('');
   const [ventureLinkedIds, setVentureLinkedIds] = useState<string[]>([]);
+  const [bstSmartPasteOpen, setBstSmartPasteOpen] = useState(false);
+  const [bstOutfitSetOpen, setBstOutfitSetOpen] = useState(false);
+  const [bstAccordion, setBstAccordion] = useState<{
+    identity: boolean;
+    items: boolean;
+    budget: boolean;
+  }>({
+    identity: true,
+    items: true,
+    budget: false,
+  });
+  const [expandedDraftItemId, setExpandedDraftItemId] = useState<string | null>(null);
 
   // Inline fashion product studio (Quick catalog + Custom design + Expert review) per active venture
   const [editingVentureId, setEditingVentureId] = useState<string | null>(null);
@@ -1216,14 +1240,152 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
 
   const handleAddDraftItem = (type?: ShowbizFashionProductType) => {
     const t = type || ventureFashionLine;
-    setVentureItems((prev) => [
-      ...prev,
-      createDefaultFashionDraftItem(t, prev.length, mc.name || 'Wavy'),
-    ]);
+    const created = createDefaultFashionDraftItem(t, ventureItems.length, mc.name || 'Wavy');
+    setVentureItems((prev) => [...prev, created]);
+    setExpandedDraftItemId(created.id);
+    setBstAccordion((prev) => ({ ...prev, items: true }));
   };
 
   const handleRemoveDraftItem = (itemId: string) => {
     setVentureItems((prev) => prev.filter((it) => it.id !== itemId));
+    if (expandedDraftItemId === itemId) {
+      setExpandedDraftItemId(null);
+    }
+  };
+
+  const handleAutoBalanceBstBudget = (
+    itemsOverride?: ShowbizVentureProductItem[],
+    silent = false,
+  ) => {
+    const sourceItems = itemsOverride || ventureItems;
+    const bal = computeBalancedBstBudget(sourceItems);
+    setVentureMarketingUsd(bal.marketingCostUsd);
+    setVentureOperatingPerCycleUsd(bal.operatingCostPerCycleUsd);
+    setVentureMaxSlots(bal.maxSlots);
+    setVentureMaxUnitsCap(bal.maxUnitsCap);
+    if (!silent) {
+      onShowBanner?.(
+        `Đã tự cân bằng ngân sách & trần SP khớp ${sourceItems.length} mẫu (${bal.totalBatch.toLocaleString('en-US')} sp): Marketing ${formatUsd(bal.marketingCostUsd)}, Vận hành ${formatUsd(bal.operatingCostPerCycleUsd)}/kỳ, Trần ${bal.maxUnitsCap.toLocaleString('en-US')} sp.`,
+        'info',
+      );
+    }
+  };
+
+  const handleApplyBstSmartPaste = (
+    parsed: ParsedBstFromAi,
+    strategy: 'append' | 'replace' | 'fill_single',
+  ) => {
+    const stamp = getStoryClockStamp(state.memory?.storyClock);
+    const ownHouseId = makeMcOwnHouseId(economy.companyName || `${mc.name || 'Wavy'} Atelier`);
+    const resolvedHouseId = ventureFashionHouseId || ownHouseId;
+    const resolvedHouseName =
+      resolvedHouseId === ownHouseId
+        ? economy.companyName || `${mc.name || 'Wavy'} Atelier`
+        : REAL_FASHION_HOUSES.find((h) => h.id === resolvedHouseId)?.name ||
+          economy.companyName ||
+          `${mc.name || 'Wavy'} Atelier`;
+
+    if (parsed.bstName) setVentureName(parsed.bstName);
+    if (parsed.dropCode) setVentureDropCode(parsed.dropCode);
+    if (parsed.colors) setVentureMetaColors(parsed.colors);
+    if (parsed.style) setVentureMetaStyle(parsed.style);
+    if (parsed.details) setVentureMetaDetails(parsed.details);
+    if (parsed.lore) setVentureLore(parsed.lore);
+
+    const mappedItems = parsed.items.map((pi) =>
+      parsedItemToVentureProductItem(pi, {
+        storyDateLabel: stamp.dateLabel,
+        fashionHouseId: resolvedHouseId,
+        fashionHouseName: resolvedHouseName,
+        origin: 'custom_design',
+      }),
+    );
+
+    let nextItems = ventureItems;
+    if (mappedItems.length > 0) {
+      nextItems =
+        strategy === 'replace' ? mappedItems : [...ventureItems, ...mappedItems];
+      setVentureItems(nextItems);
+      setExpandedDraftItemId(null);
+
+      // Update fashion line if replaced or if mixed types
+      const uniqueTypes = new Set(nextItems.map((it) => it.productType));
+      if (uniqueTypes.size === 1) {
+        setVentureFashionLine(Array.from(uniqueTypes)[0]);
+      } else if (Array.from(uniqueTypes).every((t) => t === 'tops' || t === 'bottoms_set')) {
+        setVentureFashionLine('bottoms_set');
+      } else {
+        setVentureFashionLine('custom');
+      }
+    }
+
+    const bal = computeBalancedBstBudget(nextItems);
+    setVentureMarketingUsd(
+      parsed.marketingCostUsd && parsed.marketingCostUsd > 0
+        ? parsed.marketingCostUsd
+        : bal.marketingCostUsd,
+    );
+    setVentureOperatingPerCycleUsd(
+      parsed.operatingCostPerCycleUsd && parsed.operatingCostPerCycleUsd > 0
+        ? parsed.operatingCostPerCycleUsd
+        : bal.operatingCostPerCycleUsd,
+    );
+    setVentureMaxSlots(bal.maxSlots);
+    setVentureMaxUnitsCap(
+      parsed.maxUnitsCap && parsed.maxUnitsCap >= bal.totalBatch
+        ? parsed.maxUnitsCap
+        : bal.maxUnitsCap,
+    );
+
+    setBstSmartPasteOpen(false);
+    setBstAccordion((prev) => ({ ...prev, items: true }));
+    onShowBanner?.(
+      `Đã bóc tách & điền ${mappedItems.length > 0 ? `${mappedItems.length} mẫu sản phẩm` : 'thông tin BST'} từ AI, đồng thời tự cân bằng ngân sách & trần sản lượng!`,
+      'info',
+    );
+  };
+
+  const handleAddBstOutfitSet = (res: {
+    setLabel: string;
+    colorway: string;
+    styleVibe: string;
+    lore: string;
+    items: ShowbizVentureProductItem[];
+  }) => {
+    const nextItems = [...ventureItems, ...res.items];
+    setVentureItems(nextItems);
+    setExpandedDraftItemId(null);
+
+    // Ensure fashion line matches the coordinated Lookbook set
+    const uniqueTypes = new Set(nextItems.map((it) => it.productType));
+    if (uniqueTypes.has('shoes') && (uniqueTypes.has('tops') || uniqueTypes.has('bottoms_set'))) {
+      setVentureFashionLine('custom');
+    } else if (Array.from(uniqueTypes).every((t) => t === 'tops' || t === 'bottoms_set')) {
+      setVentureFashionLine('bottoms_set');
+    }
+
+    if (!ventureMetaColors.trim()) setVentureMetaColors(res.colorway);
+    if (!ventureMetaStyle.trim()) setVentureMetaStyle(res.styleVibe);
+    if (!ventureLore.trim()) setVentureLore(res.lore);
+
+    // Auto-link with an existing active footwear BST if this set is 3 apparel pieces without shoes
+    const hasShoesInSet = res.items.some((it) => it.productType === 'shoes');
+    if (!hasShoesInSet) {
+      const matchingShoeVenture = economy.ventures.find(
+        (ev) => ev.status === 'active' && ev.category === 'fashion_brand' && ev.fashionLine === 'shoes',
+      );
+      if (matchingShoeVenture && !ventureLinkedIds.includes(matchingShoeVenture.id)) {
+        setVentureLinkedIds((prev) => [...prev, matchingShoeVenture.id]);
+      }
+    }
+
+    handleAutoBalanceBstBudget(nextItems, true);
+    setBstOutfitSetOpen(false);
+    setBstAccordion((prev) => ({ ...prev, items: true }));
+    onShowBanner?.(
+      `Đã thêm nhanh bộ Lookbook ${res.items.length} món (${res.setLabel} · ${res.colorway}) và tự động cân bằng trần SP!`,
+      'info',
+    );
   };
 
   const handleVentureCoverFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1365,7 +1527,10 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
       return;
     }
     const composedMeta: ShowbizVisualImageMeta | undefined =
-      ventureMetaColors.trim() || ventureMetaStyle.trim() || ventureMetaDetails.trim()
+      ventureMetaColors.trim() ||
+      ventureMetaStyle.trim() ||
+      ventureMetaDetails.trim() ||
+      ventureLore.trim()
         ? {
             objectType: isFashionBuilderMode
               ? `BST Thời trang — ${SHOWBIZ_FASHION_LINE_LABELS[ventureFashionLine]}`
@@ -1373,6 +1538,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
             ...(ventureMetaColors.trim() ? { colors: ventureMetaColors.trim() } : {}),
             ...(ventureMetaStyle.trim() ? { styleOrMaterial: ventureMetaStyle.trim() } : {}),
             ...(ventureMetaDetails.trim() ? { keyDetails: ventureMetaDetails.trim() } : {}),
+            ...(ventureLore.trim() ? { caption: ventureLore.trim() } : {}),
           }
         : undefined;
 
@@ -1419,7 +1585,7 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
         ? ventureOperatingPerCycleUsd
         : undefined,
       aiDemandScore: ventureAiDemandScore,
-      aiProjectionNote: ventureAiProjectionNote || undefined,
+      aiProjectionNote: ventureAiProjectionNote || ventureLore.trim() || undefined,
       coverImageData: ventureCoverImageData || validItems?.[0]?.imageData || undefined,
       coverThumbData: ventureCoverThumbData || validItems?.[0]?.thumbData || undefined,
       imageMeta: composedMeta,
@@ -1439,9 +1605,13 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
     setVentureMetaColors('');
     setVentureMetaStyle('');
     setVentureMetaDetails('');
+    setVentureLore('');
     setVentureLinkedIds([]);
     setVentureAiDemandScore(undefined);
     setVentureAiProjectionNote('');
+    setBstSmartPasteOpen(false);
+    setBstOutfitSetOpen(false);
+    setExpandedDraftItemId(null);
     setVentureItems([createDefaultFashionDraftItem(ventureFashionLine, 0, mc.name || 'Wavy')]);
     setTemplatesExpanded(false);
     setDrawer('none');
@@ -1473,6 +1643,47 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
       `Đã đồng bộ ngày ${stamp.dateLabel}: ${res.settledCount} dự án bán hàng & hạch toán ${formatUsd(res.totalNetUsd, { signed: true })} (${res.summaryNotes.slice(0, 2).join(' · ')}).`,
       res.totalNetUsd >= 0 ? 'info' : 'err',
     );
+  };
+
+  const handleBatchCommitStudioItems = (
+    venture: ShowbizBusinessVenture,
+    items: ShowbizVentureProductItem[],
+    label?: string,
+  ): boolean => {
+    if (items.length === 0) return false;
+    let curEco = economy;
+    let addedCount = 0;
+    let totalCostUsd = 0;
+    let stopError = '';
+    let lastAddedId = '';
+
+    for (const item of items) {
+      const res = addProductItemToShowbizVenture(curEco, venture.id, item);
+      if (!res.ok) {
+        stopError = res.error;
+        break;
+      }
+      curEco = res.nextEconomy;
+      addedCount += 1;
+      totalCostUsd += res.productionCostUsd;
+      lastAddedId = res.addedItem.id;
+    }
+
+    if (addedCount === 0) {
+      onShowBanner?.(stopError || 'Không thể nhập lô mẫu sản phẩm vào BST.', 'err');
+      return false;
+    }
+
+    onUpdateEconomy(() => curEco);
+    if (lastAddedId) {
+      setSelectedQuickProductKey(`${venture.id}::${lastAddedId}`);
+    }
+    const partialNote = stopError ? ` (dừng giữa chừng: ${stopError})` : '';
+    onShowBanner?.(
+      `Đã nhập nhanh ${addedCount}/${items.length} mẫu (${label || 'Batch'}) vào "${venture.name}" · Vốn SX -${formatUsd(totalCostUsd)}${partialNote}.`,
+      stopError ? 'err' : 'info',
+    );
+    return true;
   };
 
   const handleCommitStudioItem = (
@@ -2753,73 +2964,16 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
             </div>
           )}
 
-          {/* Core Name + Drop Code / Capital */}
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <input
-              type="text"
-              value={ventureName}
-              onChange={(e) => setVentureName(e.target.value)}
-              placeholder={
-                isFashionBuilderMode
-                  ? 'Tên BST / Dự án (VD: Wavy Footwear Drop 01)'
-                  : `Tên dự án (VD: ${selectedTemplate.name})`
-              }
-              className="min-h-[38px] w-full rounded-xl bg-[#0a101e] px-3 text-xs text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.1] focus:outline-none focus:ring-emerald-400/50"
-            />
-            {isFashionBuilderMode ? (
-              <div className="grid grid-cols-2 gap-1.5">
-                <input
-                  type="text"
-                  value={ventureDropCode}
-                  onChange={(e) => setVentureDropCode(e.target.value)}
-                  placeholder="Mã đợt (VD: BST-01)"
-                  className="min-h-[38px] w-full rounded-xl bg-[#0a101e] px-2.5 text-xs font-semibold text-amber-200 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.1] focus:outline-none focus:ring-emerald-400/50"
-                />
-                <select
-                  value={ventureFashionLine}
-                  onChange={(e) => {
-                    const nextLine = e.target.value as ShowbizFashionProductType;
-                    setVentureFashionLine(nextLine);
-                    const nextDomain = mapFashionLineToDomain(nextLine);
-                    const nextPresets = SHOWBIZ_FASHION_SUBSTYLE_PRESETS[nextLine] || ['Limited'];
-                    const nextMat =
-                      nextLine === 'shoes'
-                        ? 'Da bê Ý Full-Grain (Italian Calfskin) + Đế cao su lưu hóa / Đế Vibram dày'
-                        : getCustomMaterialsForDomain(nextDomain)[0] || 'Cotton Heavyweight 500gsm';
-                    const nextColors = getCustomColorsForDomain(nextDomain);
-                    setVentureItems((prev) =>
-                      prev.map((item, idx) => {
-                        if (nextLine === 'custom') return item;
-                        const subStyle = nextPresets[idx % nextPresets.length] || nextPresets[0];
-                        const color = nextColors[idx % Math.max(1, nextColors.length)] || '';
-                        return {
-                          ...item,
-                          productType: nextLine,
-                          subStyle,
-                          material: nextMat,
-                          colorPattern: color,
-                          imageMeta: {
-                            ...(item.imageMeta || {}),
-                            objectType: `${SHOWBIZ_FASHION_LINE_LABELS[nextLine]} (${subStyle})`,
-                            colors: color,
-                            styleOrMaterial: nextMat,
-                          },
-                        };
-                      }),
-                    );
-                  }}
-                  className="min-h-[38px] w-full rounded-xl bg-[#0a101e] px-2 text-xs font-semibold text-slate-100 ring-1 ring-inset ring-white/[0.1] focus:outline-none focus:ring-emerald-400/50"
-                >
-                  {(
-                    Object.keys(SHOWBIZ_FASHION_LINE_LABELS) as ShowbizFashionProductType[]
-                  ).map((k) => (
-                    <option key={k} value={k}>
-                      {SHOWBIZ_FASHION_LINE_LABELS[k]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ) : (
+          {/* Non-Fashion Simple Launch Row */}
+          {!isFashionBuilderMode && (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <input
+                type="text"
+                value={ventureName}
+                onChange={(e) => setVentureName(e.target.value)}
+                placeholder={`Tên dự án (VD: ${selectedTemplate.name})`}
+                className="min-h-[38px] w-full rounded-xl bg-[#0a101e] px-3 text-xs text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.1] focus:outline-none focus:ring-emerald-400/50"
+              />
               <div className="flex items-center gap-1.5">
                 <CurrencyInput
                   value={ventureCapital}
@@ -2836,328 +2990,618 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                   <span>Giải ngân</span>
                 </button>
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
-          {/* FASHION BST FULL BUILDER */}
+          {/* FASHION BST STREAMLINED 3-BLOCK ACCORDION BUILDER */}
           {isFashionBuilderMode && (
             <div className="space-y-2.5 border-t border-white/[0.07] pt-2.5">
-              {/* BST Cover Image + Global Visual Metadata */}
-              <div className="rounded-xl bg-[#0a101e] p-2.5 ring-1 ring-white/[0.08] space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    {ventureCoverImageData ? (
-                      <img
-                        src={ventureCoverImageData}
-                        alt="Ảnh bìa BST"
-                        onClick={() => onOpenLightbox?.(ventureCoverImageData)}
-                        className="h-11 w-11 shrink-0 cursor-pointer rounded-lg object-cover object-[50%_20%] ring-1 ring-white/15"
-                      />
-                    ) : (
-                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-slate-900 ring-1 ring-white/10 text-slate-500">
-                        <Package className="h-4 w-4" />
-                      </div>
-                    )}
-                    <div className="min-w-0">
-                      <div className="text-[11px] font-bold text-slate-200 truncate">
-                        Ảnh Lookbook / Bìa BST & Mô tả nhận diện
-                      </div>
-                      <div className="text-[10px] text-slate-400 truncate">
-                        Giúp NPC, fan MXH & cốt truyện nhận diện đúng màu sắc, kiểu dáng
-                      </div>
-                    </div>
+              {/* Top Quick Action Bar: Smart Paste from AI */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#0a1120] px-2.5 py-2 ring-1 ring-inset ring-sky-400/25">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold text-sky-100">
+                    Nhập nhanh thiết kế BST từ AI
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => ventureCoverInputRef.current?.click()}
-                    className="inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-lg bg-sky-500/18 px-2.5 text-[10.5px] font-semibold text-sky-200 ring-1 ring-inset ring-sky-400/30 hover:bg-sky-500/28 whitespace-nowrap"
-                  >
-                    <ImagePlus className="h-3 w-3 shrink-0" />
-                    <span>{ventureCoverImageData ? 'Đổi ảnh' : 'Tải ảnh BST'}</span>
-                  </button>
+                  <div className="text-[9.5px] text-slate-400">
+                    Dán đoạn mô tả, bảng Markdown hoặc JSON từ Gemini để điền tự động cả BST
+                  </div>
                 </div>
-                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
-                  <input
-                    type="text"
-                    value={ventureMetaColors}
-                    onChange={(e) => setVentureMetaColors(e.target.value)}
-                    placeholder="Bảng màu (VD: Kem, Đỏ đô, Đen)"
-                    className="min-h-[30px] rounded-lg bg-[#131d31] px-2 text-[11px] text-slate-200 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.07] focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={ventureMetaStyle}
-                    onChange={(e) => setVentureMetaStyle(e.target.value)}
-                    placeholder="Phong cách/Chất liệu (VD: Da lộn, Streetwear)"
-                    className="min-h-[30px] rounded-lg bg-[#131d31] px-2 text-[11px] text-slate-200 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.07] focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={ventureMetaDetails}
-                    onChange={(e) => setVentureMetaDetails(e.target.value)}
-                    placeholder="Chi tiết đặc trưng (VD: Đế răng cưa, logo thêu)"
-                    className="min-h-[30px] rounded-lg bg-[#131d31] px-2 text-[11px] text-slate-200 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.07] focus:outline-none"
-                  />
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setBstSmartPasteOpen((v) => !v)}
+                  className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg px-3 text-[11px] font-bold ring-1 ring-inset transition whitespace-nowrap ${
+                    bstSmartPasteOpen
+                      ? 'bg-sky-500/30 text-sky-50 ring-sky-400/60'
+                      : 'bg-sky-500/20 text-sky-100 ring-sky-400/45 hover:bg-sky-500/30'
+                  }`}
+                >
+                  <ClipboardPaste className="h-3.5 w-3.5 shrink-0" />
+                  <span>Dán &amp; Nhập nhanh từ AI</span>
+                </button>
               </div>
 
-              {/* Concrete Product Items List */}
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold text-slate-200">
-                    Danh sách mẫu sản phẩm ({ventureItems.length} mẫu · {draftBstSummary.totalBatch.toLocaleString('en-US')} sp)
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => void handleRunAiEstimate()}
-                      disabled={ventureEstimating}
-                      className="inline-flex min-h-[30px] items-center gap-1 rounded-lg bg-amber-500/20 px-2.5 text-[10.5px] font-bold text-amber-200 ring-1 ring-inset ring-amber-400/35 hover:bg-amber-500/30 disabled:opacity-50 whitespace-nowrap"
-                    >
-                      {ventureEstimating ? (
-                        <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
-                      ) : (
-                        <Sparkles className="h-3 w-3 shrink-0" />
-                      )}
-                      <span>AI ước tính giá & sức bán</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleAddDraftItem()}
-                      className="inline-flex min-h-[30px] items-center gap-1 rounded-lg bg-white/[0.07] px-2.5 text-[10.5px] font-semibold text-emerald-200 ring-1 ring-inset ring-emerald-400/30 hover:bg-white/[0.12] whitespace-nowrap"
-                    >
-                      <Plus className="h-3 w-3 shrink-0" />
-                      <span>Thêm mẫu</span>
-                    </button>
-                  </div>
-                </div>
+              {bstSmartPasteOpen && (
+                <FashionSmartPastePanel
+                  mode="bst_batch"
+                  brandName={mc.name || 'Wavy'}
+                  defaultDomain={mapFashionLineToDomain(ventureFashionLine)}
+                  defaultProductType={ventureFashionLine}
+                  onApplyParsed={handleApplyBstSmartPaste}
+                  onClose={() => setBstSmartPasteOpen(false)}
+                />
+              )}
 
-                {ventureAiProjectionNote && (
-                  <div className="rounded-xl bg-amber-500/10 px-2.5 py-2 text-[11px] leading-snug text-amber-100 ring-1 ring-inset ring-amber-400/25">
-                    <span className="font-bold text-amber-300">
-                      Ước tính thị trường ({ventureAiDemandScore ?? 72}/100):{' '}
-                    </span>
-                    {ventureAiProjectionNote}
+              {/* ================= KHỐI 1: ĐỊNH DANH & LOOKBOOK BST ================= */}
+              <div className="overflow-hidden rounded-xl bg-[#0a101e] ring-1 ring-white/[0.08]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBstAccordion((prev) => ({ ...prev, identity: !prev.identity }))
+                  }
+                  className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-white/[0.03]"
+                >
+                  <div className="min-w-0">
+                    <div className="text-[11.5px] font-bold text-slate-100">
+                      1. Định danh &amp; Lookbook BST
+                    </div>
+                    <div className="truncate text-[10px] text-slate-400">
+                      {[
+                        ventureDropCode.trim() || 'BST-01',
+                        ventureName.trim() || 'Chưa đặt tên BST',
+                        SHOWBIZ_FASHION_LINE_LABELS[ventureFashionLine],
+                      ].join(' · ')}
+                    </div>
+                  </div>
+                  {bstAccordion.identity ? (
+                    <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+                  )}
+                </button>
+
+                {bstAccordion.identity && (
+                  <div className="space-y-2.5 border-t border-white/[0.06] p-3">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <input
+                        type="text"
+                        value={ventureName}
+                        onChange={(e) => setVentureName(e.target.value)}
+                        placeholder="Tên BST (VD: Wavy Storm Archive 01)"
+                        className="min-h-[36px] w-full rounded-lg bg-[#131d31] px-2.5 text-xs font-semibold text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.09] focus:outline-none focus:ring-emerald-400/50"
+                      />
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <input
+                          type="text"
+                          value={ventureDropCode}
+                          onChange={(e) => setVentureDropCode(e.target.value)}
+                          placeholder="Mã BST (BST-01)"
+                          className="min-h-[36px] w-full rounded-lg bg-[#131d31] px-2.5 text-xs font-semibold text-amber-200 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.09] focus:outline-none focus:ring-emerald-400/50"
+                        />
+                        <select
+                          value={ventureFashionLine}
+                          onChange={(e) => {
+                            const nextLine = e.target.value as ShowbizFashionProductType;
+                            setVentureFashionLine(nextLine);
+                            const nextDomain = mapFashionLineToDomain(nextLine);
+                            const nextPresets = SHOWBIZ_FASHION_SUBSTYLE_PRESETS[nextLine] || ['Limited'];
+                            const nextMat =
+                              nextLine === 'shoes'
+                                ? 'Da bê Ý Full-Grain (Italian Calfskin) + Đế cao su lưu hóa / Đế Vibram dày'
+                                : getCustomMaterialsForDomain(nextDomain)[0] || 'Cotton Heavyweight 500gsm';
+                            const nextColors = getCustomColorsForDomain(nextDomain);
+                            setVentureItems((prev) =>
+                              prev.map((item, idx) => {
+                                if (nextLine === 'custom') return item;
+                                const subStyle = nextPresets[idx % nextPresets.length] || nextPresets[0];
+                                const color = nextColors[idx % Math.max(1, nextColors.length)] || '';
+                                return {
+                                  ...item,
+                                  productType: nextLine,
+                                  subStyle,
+                                  material: nextMat,
+                                  colorPattern: color,
+                                  imageMeta: {
+                                    ...(item.imageMeta || {}),
+                                    objectType: `${SHOWBIZ_FASHION_LINE_LABELS[nextLine]} (${subStyle})`,
+                                    colors: color,
+                                    styleOrMaterial: nextMat,
+                                  },
+                                };
+                              }),
+                            );
+                          }}
+                          className="min-h-[36px] w-full rounded-lg bg-[#131d31] px-2 text-xs font-semibold text-slate-100 ring-1 ring-inset ring-white/[0.09] focus:outline-none focus:ring-emerald-400/50"
+                        >
+                          {(
+                            Object.keys(SHOWBIZ_FASHION_LINE_LABELS) as ShowbizFashionProductType[]
+                          ).map((k) => (
+                            <option key={k} value={k}>
+                              {SHOWBIZ_FASHION_LINE_LABELS[k]}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* Cover Image + Visual Direction */}
+                    <div className="flex items-center justify-between gap-2 rounded-lg bg-[#0d1628] p-2 ring-1 ring-white/[0.06]">
+                      <div className="flex min-w-0 items-center gap-2">
+                        {ventureCoverImageData ? (
+                          <img
+                            src={ventureCoverImageData}
+                            alt="Ảnh bìa BST"
+                            onClick={() => onOpenLightbox?.(ventureCoverImageData)}
+                            className="h-10 w-10 shrink-0 cursor-pointer rounded-lg object-cover object-[50%_20%] ring-1 ring-white/15"
+                          />
+                        ) : (
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-slate-500 ring-1 ring-white/10">
+                            <Package className="h-4 w-4" />
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="truncate text-[11px] font-semibold text-slate-200">
+                            Ảnh bìa / Lookbook BST
+                          </div>
+                          <div className="truncate text-[9.5px] text-slate-400">
+                            Dùng làm bìa bộ sưu tập &amp; nhận diện trên MXH / truyện
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => ventureCoverInputRef.current?.click()}
+                        className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg bg-sky-500/18 px-2.5 text-[10.5px] font-semibold text-sky-200 ring-1 ring-inset ring-sky-400/30 hover:bg-sky-500/28 whitespace-nowrap"
+                      >
+                        <ImagePlus className="h-3.5 w-3.5 shrink-0" />
+                        <span>{ventureCoverImageData ? 'Đổi ảnh' : 'Tải ảnh'}</span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                      <input
+                        type="text"
+                        value={ventureMetaColors}
+                        onChange={(e) => setVentureMetaColors(e.target.value)}
+                        placeholder="Bảng màu chủ đạo (VD: Obsidian, Sail, Slate)"
+                        className="min-h-[32px] rounded-lg bg-[#131d31] px-2.5 text-[11px] text-slate-200 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.07] focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={ventureMetaStyle}
+                        onChange={(e) => setVentureMetaStyle(e.target.value)}
+                        placeholder="Phong cách / Chất liệu (VD: Storm Tech-Luxe)"
+                        className="min-h-[32px] rounded-lg bg-[#131d31] px-2.5 text-[11px] text-slate-200 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.07] focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={ventureMetaDetails}
+                        onChange={(e) => setVentureMetaDetails(e.target.value)}
+                        placeholder="Chi tiết nhận diện (VD: Khóa rãnh đôi, logo nổi)"
+                        className="min-h-[32px] rounded-lg bg-[#131d31] px-2.5 text-[11px] text-slate-200 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.07] focus:outline-none"
+                      />
+                    </div>
+
+                    <textarea
+                      rows={2}
+                      value={ventureLore}
+                      onChange={(e) => setVentureLore(e.target.value)}
+                      placeholder="Câu chuyện chủ đề (Lore / Concept BST — cảm hứng âm nhạc, tinh thần Lookbook, thông điệp chiến dịch...)"
+                      className="w-full resize-none rounded-lg bg-[#131d31] px-2.5 py-1.5 text-[11px] leading-relaxed text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none focus:ring-emerald-400/45"
+                    />
                   </div>
                 )}
+              </div>
 
-                <div className="space-y-2">
-                  {ventureItems.map((it, idx) => {
-                    const subPresets =
-                      SHOWBIZ_FASHION_SUBSTYLE_PRESETS[it.productType] || ['Limited'];
-                    return (
-                      <div
-                        key={it.id}
-                        className="space-y-2 rounded-xl bg-[#0a101e] p-2.5 ring-1 ring-white/[0.08]"
+              {/* ================= KHỐI 2: DANH SÁCH MẪU SẢN PHẨM ================= */}
+              <div className="overflow-hidden rounded-xl bg-[#0a101e] ring-1 ring-white/[0.08]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBstAccordion((prev) => ({ ...prev, items: !prev.items }))
+                  }
+                  className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-white/[0.03]"
+                >
+                  <div className="min-w-0">
+                    <div className="text-[11.5px] font-bold text-slate-100">
+                      2. Danh sách mẫu sản phẩm ({ventureItems.length} mẫu)
+                    </div>
+                    <div className="truncate text-[10px] text-slate-400 tabular-nums">
+                      Tổng {draftBstSummary.totalBatch.toLocaleString('en-US')} sp · Vốn SX{' '}
+                      {formatUsd(draftBstSummary.prodCost, { compact: true })} · Chạm từng thẻ để sửa nhanh
+                    </div>
+                  </div>
+                  {bstAccordion.items ? (
+                    <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+                  )}
+                </button>
+
+                {bstAccordion.items && (
+                  <div className="space-y-2 border-t border-white/[0.06] p-3">
+                    {/* Compact Action Toolbar */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleAddDraftItem()}
+                        className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-emerald-500/18 px-2.5 text-[10.5px] font-bold text-emerald-100 ring-1 ring-inset ring-emerald-400/35 hover:bg-emerald-500/28 whitespace-nowrap"
                       >
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              pendingDraftItemIdRef.current = it.id;
-                              draftItemImgInputRef.current?.click();
-                            }}
-                            title="Tải ảnh sản phẩm"
-                            className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-slate-900 ring-1 ring-white/15 hover:ring-sky-400/50"
+                        <Plus className="h-3.5 w-3.5 shrink-0" />
+                        <span>Thêm mẫu</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBstOutfitSetOpen((v) => !v)}
+                        className={`inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2.5 text-[10.5px] font-bold ring-1 ring-inset transition whitespace-nowrap ${
+                          bstOutfitSetOpen
+                            ? 'bg-fuchsia-500/28 text-fuchsia-50 ring-fuchsia-400/55'
+                            : 'bg-fuchsia-500/16 text-fuchsia-200 ring-fuchsia-400/35 hover:bg-fuchsia-500/26'
+                        }`}
+                      >
+                        <Layers className="h-3.5 w-3.5 shrink-0" />
+                        <span>+ Thêm nhanh Bộ Outfit</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleRunAiEstimate()}
+                        disabled={ventureEstimating}
+                        className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-amber-500/16 px-2.5 text-[10.5px] font-bold text-amber-200 ring-1 ring-inset ring-amber-400/30 hover:bg-amber-500/26 disabled:opacity-50 whitespace-nowrap"
+                      >
+                        {ventureEstimating ? (
+                          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span>AI ước tính</span>
+                      </button>
+                    </div>
+
+                    {bstOutfitSetOpen && (
+                      <FashionOutfitLookbookPanel
+                        brandName={mc.name || 'Wavy'}
+                        storyDateLabel={getStoryClockStamp(state.memory?.storyClock).dateLabel}
+                        fashionHouseId={ventureFashionHouseId}
+                        fashionHouseName={
+                          REAL_FASHION_HOUSES.find((h) => h.id === ventureFashionHouseId)?.name ||
+                          economy.companyName ||
+                          `${mc.name || 'Wavy'} Atelier`
+                        }
+                        allowShoesInSet={true}
+                        onConfirmSet={handleAddBstOutfitSet}
+                        onClose={() => setBstOutfitSetOpen(false)}
+                      />
+                    )}
+
+                    {ventureAiProjectionNote && (
+                      <div className="rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-[10.5px] leading-snug text-amber-100 ring-1 ring-inset ring-amber-400/25">
+                        <span className="font-bold text-amber-300">
+                          Ước tính thị trường ({ventureAiDemandScore ?? 72}/100):{' '}
+                        </span>
+                        {ventureAiProjectionNote}
+                      </div>
+                    )}
+
+                    {/* Compact Cards — Click 1 card to expand inline editor */}
+                    <div className="space-y-1.5">
+                      {ventureItems.map((it, idx) => {
+                        const isExpanded = expandedDraftItemId === it.id;
+                        const tier = it.editionTier || 'gr';
+                        const subPresets =
+                          SHOWBIZ_FASHION_SUBSTYLE_PRESETS[it.productType] || ['Limited'];
+                        const itemDomain = mapFashionLineToDomain(it.productType);
+                        const domainColorChips = getCustomColorsForDomain(itemDomain).slice(0, 5);
+                        const domainMatChips = getCustomMaterialsForDomain(itemDomain).slice(0, 4);
+
+                        return (
+                          <div
+                            key={it.id}
+                            className={`overflow-hidden rounded-xl ring-1 transition-colors ${
+                              isExpanded
+                                ? 'bg-[#0e172a] ring-sky-400/45'
+                                : 'bg-[#0d1526] ring-white/[0.07] hover:bg-[#111c32]'
+                            }`}
                           >
-                            {it.imageData ? (
-                              <img
-                                src={it.imageData}
-                                alt={it.name}
-                                className="h-full w-full object-cover object-[50%_20%]"
-                              />
-                            ) : (
-                              <Camera className="h-4 w-4 text-slate-400" />
-                            )}
-                          </button>
-                          <input
-                            type="text"
-                            value={it.name}
-                            onChange={(e) =>
-                              handleUpdateDraftItem(it.id, { name: e.target.value })
-                            }
-                            placeholder={`Tên mẫu #${idx + 1} (VD: Wavy Runner 01)`}
-                            className="min-h-[34px] min-w-0 flex-1 rounded-lg bg-[#131d31] px-2.5 text-xs font-semibold text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.08] focus:outline-none"
-                          />
-                          {ventureItems.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveDraftItem(it.id)}
-                              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/[0.05] text-slate-400 hover:bg-rose-500/20 hover:text-rose-200"
-                              aria-label="Xóa mẫu"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
-                          <select
-                            value={it.productType}
-                            onChange={(e) => {
-                              const nextType = e.target.value as ShowbizFashionProductType;
-                              const nextSub =
-                                SHOWBIZ_FASHION_SUBSTYLE_PRESETS[nextType]?.[0] || '';
-                              handleUpdateDraftItem(it.id, {
-                                productType: nextType,
-                                subStyle: nextSub,
-                                imageMeta: {
-                                  ...(it.imageMeta || {}),
-                                  objectType: `${SHOWBIZ_FASHION_LINE_LABELS[nextType]} (${nextSub})`,
-                                },
-                              });
-                            }}
-                            className="min-h-[32px] rounded-lg bg-[#131d31] px-2 text-[11px] text-slate-200 ring-1 ring-inset ring-white/[0.08] focus:outline-none"
-                          >
-                            {(
-                              Object.keys(
-                                SHOWBIZ_FASHION_LINE_LABELS,
-                              ) as ShowbizFashionProductType[]
-                            ).map((k) => (
-                              <option key={k} value={k}>
-                                {SHOWBIZ_FASHION_LINE_LABELS[k]}
-                              </option>
-                            ))}
-                          </select>
-
-                          <select
-                            value={it.subStyle || subPresets[0]}
-                            onChange={(e) =>
-                              handleUpdateDraftItem(it.id, {
-                                subStyle: e.target.value,
-                                imageMeta: {
-                                  ...(it.imageMeta || {}),
-                                  objectType: `${SHOWBIZ_FASHION_LINE_LABELS[it.productType]} (${e.target.value})`,
-                                },
-                              })
-                            }
-                            className="min-h-[32px] rounded-lg bg-[#131d31] px-2 text-[11px] text-slate-200 ring-1 ring-inset ring-white/[0.08] focus:outline-none"
-                          >
-                            {subPresets.map((sp) => (
-                              <option key={sp} value={sp}>
-                                {sp}
-                              </option>
-                            ))}
-                          </select>
-
-                          <label className="flex flex-col rounded-lg bg-[#131d31] px-2 py-1 ring-1 ring-inset ring-white/[0.08]">
-                            <span className="text-[9px] text-slate-400">Giá bán ($)</span>
-                            <input
-                              type="number"
-                              min={1}
-                              value={it.unitPriceUsd}
-                              onChange={(e) =>
-                                handleUpdateDraftItem(it.id, {
-                                  unitPriceUsd: Math.max(1, Number(e.target.value) || 0),
-                                })
-                              }
-                              className="w-full bg-transparent text-[11px] font-bold text-emerald-300 tabular-nums focus:outline-none"
-                            />
-                          </label>
-
-                          <label className="flex flex-col rounded-lg bg-[#131d31] px-2 py-1 ring-1 ring-inset ring-white/[0.08]">
-                            <span className="text-[9px] text-slate-400">Vốn SX/sp ($)</span>
-                            <input
-                              type="number"
-                              min={1}
-                              value={it.unitCostUsd}
-                              onChange={(e) =>
-                                handleUpdateDraftItem(it.id, {
-                                  unitCostUsd: Math.max(0, Number(e.target.value) || 0),
-                                })
-                              }
-                              className="w-full bg-transparent text-[11px] font-bold text-amber-200 tabular-nums focus:outline-none"
-                            />
-                          </label>
-
-                          <label className="col-span-2 flex flex-col rounded-lg bg-[#131d31] px-2 py-1 ring-1 ring-inset ring-white/[0.08] sm:col-span-1">
-                            <span className="text-[9px] text-slate-400">SL lô (sp)</span>
-                            <input
-                              type="number"
-                              min={1}
-                              value={it.batchQty}
-                              onChange={(e) =>
-                                handleUpdateDraftItem(it.id, {
-                                  batchQty: Math.max(1, Math.round(Number(e.target.value) || 0)),
-                                })
-                              }
-                              className="w-full bg-transparent text-[11px] font-bold text-sky-200 tabular-nums focus:outline-none"
-                            />
-                          </label>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 pt-0.5">
-                          <span className="text-[9.5px] font-semibold text-slate-400">
-                            Phiên bản:
-                          </span>
-                          {(['gr', 'limited', 'collab'] as const).map((tier) => (
-                            <button
-                              key={tier}
-                              type="button"
+                            {/* Collapsed / Header Summary Row */}
+                            <div
+                              role="button"
+                              tabIndex={0}
                               onClick={() =>
-                                handleUpdateDraftItem(it.id, { editionTier: tier })
+                                setExpandedDraftItemId((cur) => (cur === it.id ? null : it.id))
                               }
-                              className={`rounded-md px-2 py-0.5 text-[9.5px] font-bold border transition-colors ${
-                                (it.editionTier || 'gr') === tier
-                                  ? tier === 'limited'
-                                    ? 'bg-amber-500/25 border-amber-400/50 text-amber-100'
-                                    : tier === 'collab'
-                                      ? 'bg-fuchsia-500/25 border-fuchsia-400/50 text-fuchsia-100'
-                                      : 'bg-sky-500/25 border-sky-400/50 text-sky-100'
-                                  : 'bg-[#131d31] border-white/[0.07] text-slate-400 hover:text-slate-200'
-                              }`}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setExpandedDraftItemId((cur) =>
+                                    cur === it.id ? null : it.id,
+                                  );
+                                }
+                              }}
+                              className="flex min-h-[54px] cursor-pointer items-center gap-2.5 px-2.5 py-2"
                             >
-                              {FASHION_EDITION_TIER_LABELS[tier]}
-                            </button>
-                          ))}
-                        </div>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  pendingDraftItemIdRef.current = it.id;
+                                  draftItemImgInputRef.current?.click();
+                                }}
+                                title="Tải ảnh sản phẩm"
+                                className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-slate-900 ring-1 ring-white/15 hover:ring-sky-400/50"
+                              >
+                                {it.imageData ? (
+                                  <img
+                                    src={it.imageData}
+                                    alt={it.name}
+                                    className="h-full w-full object-cover object-[50%_20%]"
+                                  />
+                                ) : (
+                                  <Camera className="h-3.5 w-3.5 text-slate-400" />
+                                )}
+                              </button>
 
-                        {/* Item Visual Metadata — Domain-Specialized */}
-                        {(() => {
-                          const itemDomain = mapFashionLineToDomain(it.productType);
-                          const domainColorChips = getCustomColorsForDomain(itemDomain).slice(0, 5);
-                          const domainMatChips = getCustomMaterialsForDomain(itemDomain).slice(0, 4);
-                          return (
-                            <div className="space-y-1.5">
-                              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate text-[11.5px] font-bold text-slate-100">
+                                    {it.name.trim() || `Mẫu #${idx + 1} (chưa đặt tên)`}
+                                  </span>
+                                  <span
+                                    className={`shrink-0 text-[9.5px] font-bold ${
+                                      tier === 'limited'
+                                        ? 'text-amber-300'
+                                        : tier === 'collab'
+                                          ? 'text-fuchsia-300'
+                                          : 'text-sky-300'
+                                    }`}
+                                  >
+                                    {tier === 'limited'
+                                      ? 'Limited'
+                                      : tier === 'collab'
+                                        ? 'Collab'
+                                        : 'Core'}
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 truncate text-[10px] text-slate-400 tabular-nums">
+                                  {[
+                                    it.colorPattern || it.imageMeta?.colors || it.subStyle || 'Chưa rõ màu',
+                                    formatUsd(it.unitPriceUsd),
+                                    `${it.batchQty.toLocaleString('en-US')} sp`,
+                                  ].join(' · ')}
+                                </div>
+                              </div>
+
+                              <div className="flex shrink-0 items-center gap-1">
+                                {ventureItems.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleRemoveDraftItem(it.id);
+                                    }}
+                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-500/20 hover:text-rose-200"
+                                    aria-label="Xóa mẫu"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                                <span className="inline-flex h-8 w-7 items-center justify-center text-slate-400">
+                                  {isExpanded ? (
+                                    <ChevronUp className="h-4 w-4 text-sky-300" />
+                                  ) : (
+                                    <ChevronDown className="h-4 w-4" />
+                                  )}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Expanded Inline Detail Editor (Only 1 item open at a time) */}
+                            {isExpanded && (
+                              <div className="space-y-2 border-t border-white/[0.06] bg-[#0a1222] p-2.5">
                                 <input
                                   type="text"
-                                  value={it.colorPattern ?? it.imageMeta?.colors ?? ''}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    handleUpdateDraftItem(it.id, {
-                                      colorPattern: val,
-                                      imageMeta: { ...(it.imageMeta || {}), colors: val },
-                                    });
-                                  }}
-                                  placeholder={
-                                    itemDomain === 'shoes'
-                                      ? 'Phối màu (VD: Triple Black, Sail / Mocha...)'
-                                      : itemDomain === 'accessories'
-                                        ? 'Màu chế tác (VD: Bạc Gương, Khói Hổ Phách...)'
-                                        : 'Bảng màu (VD: Đen Obsidian, Trắng Kem...)'
+                                  value={it.name}
+                                  onChange={(e) =>
+                                    handleUpdateDraftItem(it.id, { name: e.target.value })
                                   }
-                                  className="min-h-[28px] rounded-lg bg-[#131d31] px-2 text-[10.5px] text-slate-200 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.06] focus:outline-none"
+                                  placeholder={`Tên mẫu #${idx + 1} (VD: Wavy Trench Coat)`}
+                                  className="min-h-[34px] w-full rounded-lg bg-[#131d31] px-2.5 text-xs font-semibold text-slate-100 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.09] focus:outline-none focus:ring-sky-400/50"
                                 />
-                                <input
-                                  type="text"
-                                  value={it.material ?? it.imageMeta?.styleOrMaterial ?? ''}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    handleUpdateDraftItem(it.id, {
-                                      material: val,
-                                      imageMeta: { ...(it.imageMeta || {}), styleOrMaterial: val },
-                                    });
-                                  }}
-                                  placeholder={
-                                    itemDomain === 'shoes'
-                                      ? 'Thân giày & Đế (VD: Da bê Ý Full-Grain, Đế Vibram...)'
-                                      : itemDomain === 'accessories'
-                                        ? 'Chất liệu (VD: Bạc 925, Titan, Da Epsom, Acetate...)'
-                                        : 'Chất liệu vải (VD: Cotton 500gsm, Denim Nhật, Cashmere...)'
-                                  }
-                                  className="min-h-[28px] rounded-lg bg-[#131d31] px-2 text-[10.5px] text-slate-200 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.06] focus:outline-none"
-                                />
+
+                                <div className="grid grid-cols-2 gap-1.5">
+                                  <select
+                                    value={it.productType}
+                                    onChange={(e) => {
+                                      const nextType = e.target.value as ShowbizFashionProductType;
+                                      const nextSub =
+                                        SHOWBIZ_FASHION_SUBSTYLE_PRESETS[nextType]?.[0] || '';
+                                      handleUpdateDraftItem(it.id, {
+                                        productType: nextType,
+                                        subStyle: nextSub,
+                                        imageMeta: {
+                                          ...(it.imageMeta || {}),
+                                          objectType: `${SHOWBIZ_FASHION_LINE_LABELS[nextType]} (${nextSub})`,
+                                        },
+                                      });
+                                    }}
+                                    className="min-h-[32px] rounded-lg bg-[#131d31] px-2 text-[11px] text-slate-200 ring-1 ring-inset ring-white/[0.08] focus:outline-none"
+                                  >
+                                    {(
+                                      Object.keys(
+                                        SHOWBIZ_FASHION_LINE_LABELS,
+                                      ) as ShowbizFashionProductType[]
+                                    ).map((k) => (
+                                      <option key={k} value={k}>
+                                        {SHOWBIZ_FASHION_LINE_LABELS[k]}
+                                      </option>
+                                    ))}
+                                  </select>
+
+                                  <select
+                                    value={
+                                      subPresets.includes(it.subStyle || '')
+                                        ? it.subStyle
+                                        : subPresets[0]
+                                    }
+                                    onChange={(e) =>
+                                      handleUpdateDraftItem(it.id, {
+                                        subStyle: e.target.value,
+                                        imageMeta: {
+                                          ...(it.imageMeta || {}),
+                                          objectType: `${SHOWBIZ_FASHION_LINE_LABELS[it.productType]} (${e.target.value})`,
+                                        },
+                                      })
+                                    }
+                                    className="min-h-[32px] rounded-lg bg-[#131d31] px-2 text-[11px] text-slate-200 ring-1 ring-inset ring-white/[0.08] focus:outline-none"
+                                  >
+                                    {subPresets.map((sp) => (
+                                      <option key={sp} value={sp}>
+                                        {sp}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+
+                                <div className="grid grid-cols-3 gap-1.5">
+                                  <label className="flex flex-col rounded-lg bg-[#131d31] px-2 py-1 ring-1 ring-inset ring-white/[0.08]">
+                                    <span className="text-[9px] text-slate-400">Giá bán ($)</span>
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      value={it.unitPriceUsd}
+                                      onChange={(e) =>
+                                        handleUpdateDraftItem(it.id, {
+                                          unitPriceUsd: Math.max(1, Number(e.target.value) || 0),
+                                        })
+                                      }
+                                      className="w-full bg-transparent text-[11.5px] font-bold text-emerald-300 tabular-nums focus:outline-none"
+                                    />
+                                  </label>
+                                  <label className="flex flex-col rounded-lg bg-[#131d31] px-2 py-1 ring-1 ring-inset ring-white/[0.08]">
+                                    <span className="text-[9px] text-slate-400">Vốn SX ($)</span>
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      value={it.unitCostUsd}
+                                      onChange={(e) =>
+                                        handleUpdateDraftItem(it.id, {
+                                          unitCostUsd: Math.max(0, Number(e.target.value) || 0),
+                                        })
+                                      }
+                                      className="w-full bg-transparent text-[11.5px] font-bold text-amber-200 tabular-nums focus:outline-none"
+                                    />
+                                  </label>
+                                  <label className="flex flex-col rounded-lg bg-[#131d31] px-2 py-1 ring-1 ring-inset ring-white/[0.08]">
+                                    <span className="text-[9px] text-slate-400">SL lô (sp)</span>
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      value={it.batchQty}
+                                      onChange={(e) =>
+                                        handleUpdateDraftItem(it.id, {
+                                          batchQty: Math.max(1, Math.round(Number(e.target.value) || 0)),
+                                        })
+                                      }
+                                      className="w-full bg-transparent text-[11.5px] font-bold text-sky-200 tabular-nums focus:outline-none"
+                                    />
+                                  </label>
+                                </div>
+
+                                <div className="grid grid-cols-3 gap-1">
+                                  {(['gr', 'limited', 'collab'] as const).map((tierOpt) => (
+                                    <button
+                                      key={tierOpt}
+                                      type="button"
+                                      onClick={() =>
+                                        handleUpdateDraftItem(it.id, { editionTier: tierOpt })
+                                      }
+                                      className={`min-h-[28px] rounded-md px-2 text-[9.5px] font-bold border transition-colors ${
+                                        tier === tierOpt
+                                          ? tierOpt === 'limited'
+                                            ? 'bg-amber-500/25 border-amber-400/50 text-amber-100'
+                                            : tierOpt === 'collab'
+                                              ? 'bg-fuchsia-500/25 border-fuchsia-400/50 text-fuchsia-100'
+                                              : 'bg-sky-500/25 border-sky-400/50 text-sky-100'
+                                          : 'bg-[#131d31] border-white/[0.07] text-slate-400 hover:text-slate-200'
+                                      }`}
+                                    >
+                                      {FASHION_EDITION_TIER_LABELS[tierOpt]}
+                                    </button>
+                                  ))}
+                                </div>
+
+                                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                                  <input
+                                    type="text"
+                                    value={it.colorPattern ?? it.imageMeta?.colors ?? ''}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      handleUpdateDraftItem(it.id, {
+                                        colorPattern: val,
+                                        imageMeta: { ...(it.imageMeta || {}), colors: val },
+                                      });
+                                    }}
+                                    placeholder="Phối màu (Panda, Triple Black, Sail/Grey...)"
+                                    className="min-h-[30px] rounded-lg bg-[#131d31] px-2.5 text-[10.5px] text-slate-200 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.07] focus:outline-none"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={it.material ?? it.imageMeta?.styleOrMaterial ?? ''}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      handleUpdateDraftItem(it.id, {
+                                        material: val,
+                                        imageMeta: { ...(it.imageMeta || {}), styleOrMaterial: val },
+                                      });
+                                    }}
+                                    placeholder={
+                                      itemDomain === 'shoes'
+                                        ? 'Thân giày & Đế (Da bê Ý, Vibram...)'
+                                        : 'Chất liệu vải / Da...'
+                                    }
+                                    className="min-h-[30px] rounded-lg bg-[#131d31] px-2.5 text-[10.5px] text-slate-200 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.07] focus:outline-none"
+                                  />
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-1">
+                                  {domainColorChips.map((c) => (
+                                    <button
+                                      key={c}
+                                      type="button"
+                                      onClick={() =>
+                                        handleUpdateDraftItem(it.id, {
+                                          colorPattern: c,
+                                          imageMeta: { ...(it.imageMeta || {}), colors: c },
+                                        })
+                                      }
+                                      className={`rounded px-1.5 py-0.5 text-[9px] transition ${
+                                        (it.colorPattern || it.imageMeta?.colors) === c
+                                          ? 'bg-sky-500/25 text-sky-100 ring-1 ring-sky-400/40'
+                                          : 'bg-white/[0.04] text-slate-400 hover:text-slate-200'
+                                      }`}
+                                    >
+                                      {c}
+                                    </button>
+                                  ))}
+                                  {domainMatChips.map((m) => (
+                                    <button
+                                      key={m}
+                                      type="button"
+                                      onClick={() =>
+                                        handleUpdateDraftItem(it.id, {
+                                          material: m,
+                                          imageMeta: { ...(it.imageMeta || {}), styleOrMaterial: m },
+                                        })
+                                      }
+                                      className={`rounded px-1.5 py-0.5 text-[9px] transition ${
+                                        (it.material || it.imageMeta?.styleOrMaterial) === m
+                                          ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-400/40'
+                                          : 'bg-white/[0.04] text-slate-400 hover:text-slate-200'
+                                      }`}
+                                    >
+                                      {m}
+                                    </button>
+                                  ))}
+                                </div>
+
                                 <input
                                   type="text"
                                   value={it.imageMeta?.keyDetails || ''}
@@ -3166,196 +3610,228 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                                       keyDetails: e.target.value,
                                     })
                                   }
-                                  placeholder={
-                                    itemDomain === 'shoes'
-                                      ? 'Chi tiết giày (VD: Tag gót kim loại, dây sáp...)'
-                                      : 'Chi tiết nổi bật (VD: Khóa bạc, logo thêu...)'
-                                  }
-                                  className="min-h-[28px] rounded-lg bg-[#131d31] px-2 text-[10.5px] text-slate-200 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.06] focus:outline-none"
+                                  placeholder="Chi tiết nổi bật (khóa kéo rãnh đôi, dây sáp, logo thêu...)"
+                                  className="min-h-[30px] w-full rounded-lg bg-[#131d31] px-2.5 text-[10.5px] text-slate-200 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.07] focus:outline-none"
                                 />
-                              </div>
-                              <div className="flex flex-wrap items-center gap-1">
-                                {domainColorChips.map((c) => (
-                                  <button
-                                    key={c}
-                                    type="button"
-                                    onClick={() =>
-                                      handleUpdateDraftItem(it.id, {
-                                        colorPattern: c,
-                                        imageMeta: { ...(it.imageMeta || {}), colors: c },
-                                      })
-                                    }
-                                    className={`rounded px-1.5 py-0.5 text-[9px] transition ${
-                                      (it.colorPattern || it.imageMeta?.colors) === c
-                                        ? 'bg-sky-500/25 text-sky-100 ring-1 ring-sky-400/40'
-                                        : 'bg-white/[0.04] text-slate-400 hover:text-slate-200'
-                                    }`}
-                                  >
-                                    {c}
-                                  </button>
-                                ))}
-                                {domainMatChips.map((m) => (
-                                  <button
-                                    key={m}
-                                    type="button"
-                                    onClick={() =>
-                                      handleUpdateDraftItem(it.id, {
-                                        material: m,
-                                        imageMeta: { ...(it.imageMeta || {}), styleOrMaterial: m },
-                                      })
-                                    }
-                                    className={`rounded px-1.5 py-0.5 text-[9px] transition ${
-                                      (it.material || it.imageMeta?.styleOrMaterial) === m
-                                        ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-400/40'
-                                        : 'bg-white/[0.04] text-slate-400 hover:text-slate-200'
-                                    }`}
-                                  >
-                                    {m}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          );
-                        })()}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
 
-              {/* Marketing & Operating Costs + Project Edition Caps */}
-              <div className="grid grid-cols-2 gap-2">
-                <label className="flex flex-col rounded-xl bg-[#0a101e] px-2.5 py-1.5 ring-1 ring-inset ring-white/[0.08]">
-                  <span className="text-[10px] text-slate-400">Ngân sách Marketing ($)</span>
-                  <CurrencyInput
-                    value={ventureMarketingUsd}
-                    onChangeValue={setVentureMarketingUsd}
-                    className="mt-0.5 w-full bg-transparent text-xs font-bold text-slate-100 tabular-nums focus:outline-none"
-                  />
-                </label>
-                <label className="flex flex-col rounded-xl bg-[#0a101e] px-2.5 py-1.5 ring-1 ring-inset ring-white/[0.08]">
-                  <span className="text-[10px] text-slate-400">Chi phí vận hành / kỳ ($)</span>
-                  <CurrencyInput
-                    value={ventureOperatingPerCycleUsd}
-                    onChangeValue={setVentureOperatingPerCycleUsd}
-                    className="mt-0.5 w-full bg-transparent text-xs font-bold text-slate-100 tabular-nums focus:outline-none"
-                  />
-                </label>
-                <label className="flex flex-col rounded-xl bg-[#0a101e] px-2.5 py-1.5 ring-1 ring-inset ring-white/[0.08]">
-                  <span className="text-[10px] text-slate-400">Giới hạn số mẫu / dự án</span>
-                  <input
-                    type="number"
-                    min={Math.max(1, ventureItems.length)}
-                    max={24}
-                    value={ventureMaxSlots}
-                    onChange={(e) =>
-                      setVentureMaxSlots(
-                        Math.max(ventureItems.length, Math.min(24, Math.round(Number(e.target.value) || 8))),
-                      )
-                    }
-                    className="mt-0.5 w-full bg-transparent text-xs font-bold text-amber-200 tabular-nums focus:outline-none"
-                  />
-                </label>
-                <label className="flex flex-col rounded-xl bg-[#0a101e] px-2.5 py-1.5 ring-1 ring-inset ring-white/[0.08]">
-                  <span className="text-[10px] text-slate-400">Trần sản lượng / dự án (sp)</span>
-                  <input
-                    type="number"
-                    min={Math.max(50, draftBstSummary.totalBatch)}
-                    max={100000}
-                    step={100}
-                    value={ventureMaxUnitsCap}
-                    onChange={(e) =>
-                      setVentureMaxUnitsCap(
-                        Math.max(draftBstSummary.totalBatch || 50, Math.round(Number(e.target.value) || 3000)),
-                      )
-                    }
-                    className="mt-0.5 w-full bg-transparent text-xs font-bold text-sky-200 tabular-nums focus:outline-none"
-                  />
-                </label>
-                <label className="col-span-2 flex flex-col rounded-xl bg-[#0a101e] px-2.5 py-1.5 ring-1 ring-inset ring-emerald-400/25">
-                  <span className="text-[10px] text-emerald-300">
-                    Nhà mốt / Cửa hàng phân phối (tự động niêm yết lên Shop khi mở bán)
-                  </span>
-                  <select
-                    value={ventureFashionHouseId}
-                    onChange={(e) => setVentureFashionHouseId(e.target.value)}
-                    className="mt-0.5 w-full bg-transparent text-xs font-bold text-slate-100 focus:outline-none"
-                  >
-                    <option
-                      value={makeMcOwnHouseId(economy.companyName || `${mc.name || 'Wavy'} Atelier`)}
-                      className="bg-[#0e1628]"
-                    >
-                      {economy.companyName || `${mc.name || 'Wavy'} Atelier`} (Nhà mốt của Main)
-                    </option>
-                    <optgroup label="Collab với 36 Nhà mốt thực tế" className="bg-[#0e1628]">
-                      {REAL_FASHION_HOUSES.map((h) => (
-                        <option key={h.id} value={h.id} className="bg-[#0e1628]">
-                          {h.name} ({h.originCountry})
-                        </option>
-                      ))}
-                    </optgroup>
-                  </select>
-                </label>
+                                <input
+                                  type="text"
+                                  value={it.conceptNote || ''}
+                                  onChange={(e) =>
+                                    handleUpdateDraftItem(it.id, {
+                                      conceptNote: e.target.value,
+                                      imageMeta: { ...(it.imageMeta || {}), caption: e.target.value },
+                                    })
+                                  }
+                                  placeholder="Mô tả Lookbook ngắn cho mẫu này (tùy chọn)..."
+                                  className="min-h-[30px] w-full rounded-lg bg-[#131d31] px-2.5 text-[10.5px] text-slate-200 placeholder:text-slate-500 ring-1 ring-inset ring-white/[0.07] focus:outline-none"
+                                />
 
-                {/* Cross-BST Full Lookbook Link Selector in Creation Form */}
-                {economy.ventures.some((ev) => ev.status === 'active') && (
-                  <div className="col-span-2 space-y-1.5 rounded-xl bg-[#0a101e] px-2.5 py-2 ring-1 ring-inset ring-sky-400/25">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-300">
-                        <Link2 className="h-3 w-3 shrink-0" />
-                        <span>Liên kết BST / Bộ phối đồ đồng bộ (Full Lookbook)</span>
-                      </span>
-                      <span className="text-[9.5px] text-emerald-300">+15% chuyển đổi đơn</span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {economy.ventures
-                        .filter((ev) => ev.status === 'active')
-                        .map((ev) => {
-                          const isChecked = ventureLinkedIds.includes(ev.id);
-                          return (
-                            <button
-                              key={ev.id}
-                              type="button"
-                              onClick={() =>
-                                setVentureLinkedIds((prev) =>
-                                  prev.includes(ev.id)
-                                    ? prev.filter((id) => id !== ev.id)
-                                    : [...prev, ev.id],
-                                )
-                              }
-                              className={`inline-flex min-h-[28px] items-center gap-1 rounded-lg px-2 text-[10px] font-semibold ring-1 ring-inset transition ${
-                                isChecked
-                                  ? 'bg-sky-500/25 text-sky-50 ring-sky-400/55'
-                                  : 'bg-[#131d31] text-slate-300 ring-white/[0.08] hover:text-white'
-                              }`}
-                            >
-                              {isChecked && <Check className="h-3 w-3 shrink-0 text-emerald-300" />}
-                              <span>
-                                {ev.dropCode ? `[${ev.dropCode}] ` : ''}
-                                {ev.name}
-                              </span>
-                            </button>
-                          );
-                        })}
+                                <div className="flex justify-end">
+                                  <button
+                                    type="button"
+                                    onClick={() => setExpandedDraftItemId(null)}
+                                    className="rounded-md bg-white/[0.07] px-2.5 py-1 text-[10px] font-semibold text-slate-200 hover:bg-white/[0.12]"
+                                  >
+                                    Thu gọn mẫu này
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-500/10 px-3 py-2 ring-1 ring-inset ring-emerald-400/25">
+              {/* ================= KHỐI 3: NGÂN SÁCH & PHÂN PHỐI ================= */}
+              <div className="overflow-hidden rounded-xl bg-[#0a101e] ring-1 ring-white/[0.08]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBstAccordion((prev) => ({ ...prev, budget: !prev.budget }))
+                  }
+                  className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-white/[0.03]"
+                >
+                  <div className="min-w-0">
+                    <div className="text-[11.5px] font-bold text-slate-100">
+                      3. Ngân sách &amp; Phân phối
+                    </div>
+                    <div className="truncate text-[10px] text-slate-400 tabular-nums">
+                      MKT {formatUsd(ventureMarketingUsd, { compact: true })} · Vận hành{' '}
+                      {formatUsd(ventureOperatingPerCycleUsd, { compact: true })}/kỳ · Trần{' '}
+                      {ventureMaxUnitsCap.toLocaleString('en-US')} sp
+                    </div>
+                  </div>
+                  {bstAccordion.budget ? (
+                    <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+                  )}
+                </button>
+
+                {bstAccordion.budget && (
+                  <div className="space-y-2.5 border-t border-white/[0.06] p-3">
+                    {/* 1-Tap Auto-Balance Budget & Caps */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-500/10 px-2.5 py-2 ring-1 ring-inset ring-emerald-400/25">
+                      <span className="text-[10px] text-emerald-100/90">
+                        Khớp tự động theo {ventureItems.length} mẫu ({draftBstSummary.totalBatch.toLocaleString('en-US')} sp)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleAutoBalanceBstBudget()}
+                        className="inline-flex min-h-[30px] items-center gap-1 rounded-lg bg-emerald-500/25 px-2.5 text-[10.5px] font-bold text-emerald-50 ring-1 ring-inset ring-emerald-400/45 hover:bg-emerald-500/35 whitespace-nowrap"
+                      >
+                        <Scale className="h-3 w-3 shrink-0" />
+                        <span>Tự động cân bằng ngân sách &amp; trần SP</span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="flex flex-col rounded-lg bg-[#131d31] px-2.5 py-1.5 ring-1 ring-inset ring-white/[0.08]">
+                        <span className="text-[10px] text-slate-400">Ngân sách Marketing ($)</span>
+                        <CurrencyInput
+                          value={ventureMarketingUsd}
+                          onChangeValue={setVentureMarketingUsd}
+                          className="mt-0.5 w-full bg-transparent text-xs font-bold text-slate-100 tabular-nums focus:outline-none"
+                        />
+                      </label>
+                      <label className="flex flex-col rounded-lg bg-[#131d31] px-2.5 py-1.5 ring-1 ring-inset ring-white/[0.08]">
+                        <span className="text-[10px] text-slate-400">Chi phí vận hành / kỳ ($)</span>
+                        <CurrencyInput
+                          value={ventureOperatingPerCycleUsd}
+                          onChangeValue={setVentureOperatingPerCycleUsd}
+                          className="mt-0.5 w-full bg-transparent text-xs font-bold text-slate-100 tabular-nums focus:outline-none"
+                        />
+                      </label>
+                      <label className="flex flex-col rounded-lg bg-[#131d31] px-2.5 py-1.5 ring-1 ring-inset ring-white/[0.08]">
+                        <span className="text-[10px] text-slate-400">Giới hạn số mẫu</span>
+                        <input
+                          type="number"
+                          min={Math.max(1, ventureItems.length)}
+                          max={24}
+                          value={ventureMaxSlots}
+                          onChange={(e) =>
+                            setVentureMaxSlots(
+                              Math.max(
+                                ventureItems.length,
+                                Math.min(24, Math.round(Number(e.target.value) || 8)),
+                              ),
+                            )
+                          }
+                          className="mt-0.5 w-full bg-transparent text-xs font-bold text-amber-200 tabular-nums focus:outline-none"
+                        />
+                      </label>
+                      <label className="flex flex-col rounded-lg bg-[#131d31] px-2.5 py-1.5 ring-1 ring-inset ring-white/[0.08]">
+                        <span className="text-[10px] text-slate-400">Trần sản lượng (sp)</span>
+                        <input
+                          type="number"
+                          min={Math.max(50, draftBstSummary.totalBatch)}
+                          max={100000}
+                          step={100}
+                          value={ventureMaxUnitsCap}
+                          onChange={(e) =>
+                            setVentureMaxUnitsCap(
+                              Math.max(
+                                draftBstSummary.totalBatch || 50,
+                                Math.round(Number(e.target.value) || 3000),
+                              ),
+                            )
+                          }
+                          className="mt-0.5 w-full bg-transparent text-xs font-bold text-sky-200 tabular-nums focus:outline-none"
+                        />
+                      </label>
+                    </div>
+
+                    <label className="flex flex-col rounded-lg bg-[#131d31] px-2.5 py-1.5 ring-1 ring-inset ring-emerald-400/25">
+                      <span className="text-[10px] text-emerald-300">
+                        Nhà mốt / Cửa hàng phân phối (tự động lên Shop khi mở bán)
+                      </span>
+                      <select
+                        value={ventureFashionHouseId}
+                        onChange={(e) => setVentureFashionHouseId(e.target.value)}
+                        className="mt-0.5 w-full bg-transparent text-xs font-bold text-slate-100 focus:outline-none"
+                      >
+                        <option
+                          value={makeMcOwnHouseId(economy.companyName || `${mc.name || 'Wavy'} Atelier`)}
+                          className="bg-[#0e1628]"
+                        >
+                          {economy.companyName || `${mc.name || 'Wavy'} Atelier`} (Nhà mốt của Main)
+                        </option>
+                        <optgroup label="Collab với 36 Nhà mốt thực tế" className="bg-[#0e1628]">
+                          {REAL_FASHION_HOUSES.map((h) => (
+                            <option key={h.id} value={h.id} className="bg-[#0e1628]">
+                              {h.name} ({h.originCountry})
+                            </option>
+                          ))}
+                        </optgroup>
+                      </select>
+                    </label>
+
+                    {/* Cross-BST Full Lookbook Link Selector */}
+                    {economy.ventures.some((ev) => ev.status === 'active') && (
+                      <div className="space-y-1.5 rounded-lg bg-[#0d1628] px-2.5 py-2 ring-1 ring-inset ring-sky-400/25">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-300">
+                            <Link2 className="h-3 w-3 shrink-0" />
+                            <span>Liên kết BST đồng bộ (Full Lookbook)</span>
+                          </span>
+                          <span className="text-[9.5px] text-emerald-300">+15% chuyển đổi</span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {economy.ventures
+                            .filter((ev) => ev.status === 'active')
+                            .map((ev) => {
+                              const isChecked = ventureLinkedIds.includes(ev.id);
+                              return (
+                                <button
+                                  key={ev.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setVentureLinkedIds((prev) =>
+                                      prev.includes(ev.id)
+                                        ? prev.filter((id) => id !== ev.id)
+                                        : [...prev, ev.id],
+                                    )
+                                  }
+                                  className={`inline-flex min-h-[28px] items-center gap-1 rounded-lg px-2 text-[10px] font-semibold ring-1 ring-inset transition ${
+                                    isChecked
+                                      ? 'bg-sky-500/25 text-sky-50 ring-sky-400/55'
+                                      : 'bg-[#131d31] text-slate-300 ring-white/[0.08] hover:text-white'
+                                  }`}
+                                >
+                                  {isChecked && <Check className="h-3 w-3 shrink-0 text-emerald-300" />}
+                                  <span>
+                                    {ev.dropCode ? `[${ev.dropCode}] ` : ''}
+                                    {ev.name}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Clean Bottom Summary & Launch Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-500/10 px-3 py-2.5 ring-1 ring-inset ring-emerald-400/30">
                 <div className="space-y-0.5 text-[10.5px] tabular-nums">
-                  <div className="text-slate-300">
-                    Vốn giải ngân (SX + MKT):{' '}
+                  <div className="text-slate-200">
+                    Giải ngân (SX + MKT):{' '}
                     <span className="font-bold text-amber-200">
                       {formatUsd(draftBstSummary.totalUpfront)}
                     </span>
                   </div>
                   <div className="text-slate-400">
-                    Doanh thu tối đa:{' '}
+                    DT tối đa{' '}
                     <span className="font-semibold text-emerald-300">
-                      {formatUsd(draftBstSummary.estRev)}
+                      {formatUsd(draftBstSummary.estRev, { compact: true })}
                     </span>{' '}
-                    · Lãi gộp ước tính:{' '}
+                    · Lãi gộp{' '}
                     <span
                       className={`font-semibold ${
                         draftBstSummary.estGrossProfit >= 0
@@ -3363,14 +3839,14 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                           : 'text-rose-300'
                       }`}
                     >
-                      {formatUsd(draftBstSummary.estGrossProfit, { signed: true })}
+                      {formatUsd(draftBstSummary.estGrossProfit, { signed: true, compact: true })}
                     </span>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={handleLaunchVenture}
-                  className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-emerald-500/28 px-4 text-xs font-bold text-emerald-50 ring-1 ring-inset ring-emerald-400/45 hover:bg-emerald-500/38 whitespace-nowrap"
+                  className="inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl bg-emerald-500/30 px-4 text-xs font-bold text-emerald-50 ring-1 ring-inset ring-emerald-400/50 hover:bg-emerald-500/40 whitespace-nowrap"
                 >
                   <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
                   <span>Mở bán BST</span>
@@ -6180,6 +6656,9 @@ export const ShowbizBankBusinessApp: React.FC<ShowbizBankBusinessAppProps> = Rea
                           setEditSeed(null);
                         }}
                         onCommitItem={(payload) => handleCommitStudioItem(v, payload)}
+                        onBatchCommitItems={(items, label) =>
+                          handleBatchCommitStudioItems(v, items, label)
+                        }
                         onUpdateItem={(itemId, patch) => handleUpdateStudioItem(v, itemId, patch)}
                         onDeleteItem={(itemId) => handleDeleteStudioItem(v, itemId)}
                         onShowBanner={onShowBanner}
